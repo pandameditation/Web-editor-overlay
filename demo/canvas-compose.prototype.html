@@ -1,0 +1,1888 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PROTOTYPE — Canvas: compose blocks from primitives, with slots</title>
+  <!--
+PROTOTYPE — throwaway, not part of the overlay build. Open the file directly in a browser.
+Question: what does a canvas look like where primitives (text, image, icon, button…) dropped and
+resized freely become a real block (HTML + CSS, flex / grid / absolute), and where any container
+block exposes slots other blocks drop into?
+  A — Sketch, then structure: place freely; HEO reads the sketch (XY-cut) and proposes layouts,
+      each rendered as real CSS, scored, and checked at 340px.
+  B — Live auto-layout: every drop lands in structure (insert, wrap in Row/Column, pin on image).
+  C — Slots: container blocks with named slots (accepts, max); compatible slots light up on drag.
+?variant=A|B|C, ?theme=light, ?seed=card|stats|overlay (A), ?mode=applied (A), ?sim=wrap|pin (B),
+?sim=drag (C), ?shot=1 (signals done for scripts/browser-check.mjs).
+-->
+  <style>
+    :root {
+      --heo-accent: #6366f1;
+      --heo-bg: oklch(19% .014 265);
+      --heo-raised: oklch(23.5% .016 265);
+      --heo-sunken: oklch(14% .012 265);
+      --heo-hover: oklch(28% .018 265);
+      --heo-text: oklch(96% .005 265);
+      --heo-dim: oklch(74% .012 265);
+      --heo-faint: oklch(62% .014 265);
+      --heo-line: oklch(100% 0 0/9%);
+      --heo-line2: oklch(100% 0 0/16%);
+      --lay: oklch(64% .19 300);
+      --heo-font: 'Inter var', Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+      --heo-mono: ui-monospace, 'SF Mono', Menlo, monospace
+    }
+
+    [data-theme=light] {
+      --heo-bg: oklch(99% .002 265);
+      --heo-raised: #fff;
+      --heo-sunken: oklch(95% .005 265);
+      --heo-hover: oklch(94% .006 265);
+      --heo-text: oklch(24% .014 265);
+      --heo-dim: oklch(45% .014 265);
+      --heo-faint: oklch(52% .012 265);
+      --heo-line: oklch(20% .02 265/11%);
+      --heo-line2: oklch(20% .02 265/20%)
+    }
+
+    * {
+      box-sizing: border-box
+    }
+
+    body {
+      margin: 0;
+      height: 100vh;
+      display: grid;
+      grid-template-rows: 44px 1fr;
+      background: var(--heo-sunken);
+      color: var(--heo-text);
+      font: 13px/1.4 var(--heo-font);
+      overflow: hidden
+    }
+
+    header.top {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--heo-line);
+      background: var(--heo-bg)
+    }
+
+    header.top b {
+      font-size: 13px
+    }
+
+    header.top #q {
+      color: var(--heo-dim)
+    }
+
+    main {
+      display: grid;
+      grid-template-columns: 224px 1fr 400px;
+      min-height: 0
+    }
+
+    .rail,
+    .panel {
+      background: var(--heo-bg);
+      overflow: auto;
+      min-height: 0
+    }
+
+    .rail {
+      border-right: 1px solid var(--heo-line)
+    }
+
+    .panel {
+      border-left: 1px solid var(--heo-line)
+    }
+
+    .sec {
+      padding: 14px;
+      border-bottom: 1px solid var(--heo-line)
+    }
+
+    .sec h3 {
+      margin: 0 0 10px;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      color: var(--heo-faint);
+      font-weight: 650
+    }
+
+    .hint {
+      margin: 8px 0 0;
+      color: var(--heo-faint);
+      font-size: 12px
+    }
+
+    .dim {
+      color: var(--heo-faint);
+      font-weight: 400;
+      text-transform: none;
+      letter-spacing: 0
+    }
+
+    kbd {
+      font: 600 10px var(--heo-mono);
+      padding: 1px 4px;
+      border: 1px solid var(--heo-line2);
+      border-radius: 4px
+    }
+
+    .prims {
+      display: grid;
+      gap: 2px
+    }
+
+    .prim {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      cursor: grab;
+      user-select: none;
+      touch-action: none
+    }
+
+    .prim:hover,
+    .prim:focus-visible {
+      background: var(--heo-hover);
+      outline: none
+    }
+
+    .glyph {
+      width: 26px;
+      height: 26px;
+      display: grid;
+      place-items: center;
+      border-radius: 7px;
+      background: var(--heo-raised);
+      border: 1px solid var(--heo-line);
+      font-weight: 700;
+      color: var(--heo-dim)
+    }
+
+    .col {
+      display: grid;
+      gap: 6px
+    }
+
+    button {
+      font: inherit;
+      color: inherit
+    }
+
+    .pill-btn,
+    .ghost-btn,
+    .seg button,
+    .chip {
+      border: 1px solid var(--heo-line2);
+      background: var(--heo-raised);
+      border-radius: 8px;
+      padding: 5px 10px;
+      cursor: pointer;
+      text-align: left
+    }
+
+    .pill-btn.on,
+    .seg button.on,
+    .chip.on {
+      border-color: var(--heo-accent);
+      background: color-mix(in oklab, var(--heo-accent) 20%, transparent)
+    }
+
+    .seg {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap
+    }
+
+    .seg button {
+      padding: 4px 9px;
+      font-size: 12px
+    }
+
+    .chips {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap
+    }
+
+    .chip {
+      padding: 2px 8px;
+      font-size: 11.5px;
+      border-radius: 999px
+    }
+
+    .field {
+      display: grid;
+      grid-template-columns: 84px 1fr;
+      gap: 8px;
+      align-items: center;
+      margin-top: 8px
+    }
+
+    .field>label {
+      color: var(--heo-faint);
+      font-size: 12px
+    }
+
+    .field input[type=text] {
+      width: 100%;
+      background: var(--heo-sunken);
+      border: 1px solid var(--heo-line2);
+      border-radius: 7px;
+      padding: 5px 8px;
+      color: inherit;
+      font: inherit
+    }
+
+    .ro {
+      color: var(--heo-dim);
+      font-size: 12px
+    }
+
+    .stage {
+      position: relative;
+      overflow: auto;
+      background: radial-gradient(circle at 1px 1px, var(--heo-line2) 1px, transparent 0) 0 0/20px 20px, var(--heo-sunken)
+    }
+
+    .stage-in {
+      min-height: 100%;
+      display: grid;
+      place-items: center;
+      padding: 70px 32px 110px
+    }
+
+    .board-col {
+      display: grid;
+      justify-items: center;
+      gap: 12px
+    }
+
+    .board-label {
+      justify-self: start;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      color: var(--heo-dim);
+      font-size: 12px
+    }
+
+    .tag {
+      font-size: 10.5px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--heo-line2);
+      color: var(--heo-faint)
+    }
+
+    .tag.on {
+      border-color: var(--lay);
+      color: var(--lay)
+    }
+
+    .ov {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 0;
+      height: 0;
+      overflow: visible;
+      pointer-events: none;
+      z-index: 5
+    }
+
+    .lay-box {
+      position: absolute;
+      border: 1px dashed color-mix(in oklab, var(--lay) 80%, transparent);
+      border-radius: 3px
+    }
+
+    .lay-box.root {
+      border-style: solid;
+      border-color: color-mix(in oklab, var(--lay) 45%, transparent)
+    }
+
+    .lay-box.user {
+      border-color: var(--heo-faint)
+    }
+
+    .lay-box.sel {
+      border: 2px solid var(--heo-accent)
+    }
+
+    .lay-tag {
+      position: absolute;
+      left: -1px;
+      top: 0;
+      transform: translateY(-100%);
+      font: 600 10px/1.5 var(--heo-font);
+      padding: 0 6px;
+      border-radius: 4px 4px 0 0;
+      background: var(--lay);
+      color: #fff;
+      white-space: nowrap
+    }
+
+    .sel>.lay-tag {
+      background: var(--heo-accent)
+    }
+
+    .gap-stripe {
+      position: absolute;
+      background: repeating-linear-gradient(45deg, oklch(66% .2 350/.4) 0 2px, transparent 2px 6px)
+    }
+
+    .preview {
+      position: absolute;
+      opacity: .62;
+      outline: 2px dashed var(--heo-accent);
+      outline-offset: 4px;
+      border-radius: 22px
+    }
+
+    .preview>.lay-tag {
+      background: var(--heo-accent);
+      top: -6px
+    }
+
+    .ind {
+      position: fixed;
+      z-index: 60;
+      pointer-events: none
+    }
+
+    .ind.bar {
+      background: var(--heo-accent);
+      border-radius: 2px;
+      box-shadow: 0 0 0 2px oklch(100% 0 0/.6)
+    }
+
+    .ind.box {
+      border: 2px dashed var(--heo-accent);
+      border-radius: 8px;
+      background: color-mix(in oklab, var(--heo-accent) 8%, transparent)
+    }
+
+    .ind.dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--heo-accent);
+      box-shadow: 0 0 0 3px #fff
+    }
+
+    .ind.pill {
+      background: var(--heo-accent);
+      color: #fff;
+      font: 600 11px var(--heo-font);
+      padding: 4px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+      box-shadow: 0 6px 18px rgb(0 0 0/.3)
+    }
+
+    .ind.pill.no {
+      background: oklch(56% .2 25)
+    }
+
+    .ghost {
+      position: fixed;
+      z-index: 70;
+      pointer-events: none;
+      padding: 5px 10px;
+      border-radius: 8px;
+      background: var(--heo-raised);
+      border: 1px solid var(--heo-accent);
+      font-weight: 600;
+      box-shadow: 0 10px 30px rgb(0 0 0/.35);
+      translate: -50% -50%
+    }
+
+    .suggest {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 5px 5px 5px 14px;
+      border-radius: 999px;
+      background: var(--heo-bg);
+      border: 1px solid var(--heo-line2);
+      box-shadow: 0 10px 30px rgb(0 0 0/.25)
+    }
+
+    .suggest button {
+      border: 1px solid var(--heo-line2);
+      background: var(--heo-raised);
+      border-radius: 999px;
+      padding: 5px 12px;
+      cursor: pointer
+    }
+
+    .suggest .primary {
+      background: var(--heo-accent);
+      border-color: var(--heo-accent);
+      color: #fff
+    }
+
+    .spark {
+      color: var(--lay);
+      font-weight: 700
+    }
+
+    .score {
+      color: var(--heo-faint);
+      font-variant-numeric: tabular-nums
+    }
+
+    .cands {
+      display: grid;
+      gap: 8px
+    }
+
+    .cand {
+      display: grid;
+      grid-template-columns: 140px 1fr;
+      gap: 10px;
+      padding: 8px;
+      border: 1px solid var(--heo-line);
+      border-radius: 10px;
+      background: var(--heo-raised);
+      cursor: pointer
+    }
+
+    .cand:hover,
+    .cand:focus-visible {
+      border-color: var(--heo-line2);
+      outline: none
+    }
+
+    .cand.on {
+      border-color: var(--heo-accent)
+    }
+
+    .thumb {
+      position: relative;
+      height: 96px;
+      overflow: hidden;
+      border-radius: 6px;
+      background: #eef1f7
+    }
+
+    .thumb-in {
+      position: absolute;
+      left: 0;
+      top: 0;
+      transform-origin: 0 0;
+      pointer-events: none
+    }
+
+    .cand-body {
+      display: grid;
+      gap: 3px;
+      align-content: start
+    }
+
+    .cand-body .sum {
+      color: var(--heo-dim);
+      font-size: 11.5px
+    }
+
+    .meter {
+      height: 4px;
+      border-radius: 2px;
+      background: var(--heo-line);
+      overflow: hidden;
+      margin-top: 4px
+    }
+
+    .meter i {
+      display: block;
+      height: 100%;
+      background: var(--lay)
+    }
+
+    .meta {
+      font-size: 11px;
+      color: var(--heo-faint)
+    }
+
+    .good {
+      color: oklch(72% .15 155);
+      font-style: normal
+    }
+
+    .bad {
+      color: oklch(70% .17 40);
+      font-style: normal
+    }
+
+    ol.why {
+      margin: 0;
+      padding-left: 18px;
+      display: grid;
+      gap: 6px;
+      color: var(--heo-dim);
+      font-size: 12px
+    }
+
+    ol.why b {
+      color: var(--heo-text)
+    }
+
+    .tabs {
+      display: flex;
+      gap: 4px;
+      align-items: center;
+      margin-bottom: 8px
+    }
+
+    .tabs .grow {
+      flex: 1
+    }
+
+    .tabs button {
+      border: 0;
+      background: none;
+      padding: 4px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+      color: var(--heo-faint);
+      font-weight: 600;
+      font-size: 11.5px
+    }
+
+    .tabs button.on {
+      background: var(--heo-hover);
+      color: var(--heo-text)
+    }
+
+    pre.code {
+      margin: 0;
+      padding: 10px 12px;
+      background: #0d1117;
+      color: #c9d1d9;
+      border-radius: 8px;
+      font: 11px/1.55 var(--heo-mono);
+      overflow: auto;
+      max-height: 300px;
+      white-space: pre
+    }
+
+    pre.code .t {
+      color: #7ee787;
+      font-weight: 400
+    }
+
+    pre.code .a {
+      color: #79c0ff;
+      font-style: normal
+    }
+
+    pre.code .s {
+      color: #a5d6ff;
+      font-style: normal
+    }
+
+    pre.code .v {
+      color: #d2a8ff;
+      font-style: normal
+    }
+
+    pre.code .k {
+      color: #ffa657;
+      font-style: normal
+    }
+
+    pre.state {
+      margin: 0;
+      max-height: 180px;
+      overflow: auto;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #0f1320;
+      color: #c7d2fe;
+      font: 10px/1.45 var(--heo-mono)
+    }
+
+    .layer {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      width: 100%;
+      border: 0;
+      background: none;
+      padding: 4px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+      text-align: left;
+      font-size: 12px;
+      color: var(--heo-dim)
+    }
+
+    .layer:hover {
+      background: var(--heo-hover)
+    }
+
+    .layer.on {
+      background: color-mix(in oklab, var(--heo-accent) 22%, transparent);
+      color: var(--heo-text)
+    }
+
+    .layer .lg {
+      width: 14px;
+      text-align: center;
+      color: var(--lay)
+    }
+
+    .layer em {
+      margin-left: auto;
+      font-style: normal;
+      font-size: 10px;
+      color: var(--lay)
+    }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 64px;
+      translate: -50% 0;
+      background: var(--heo-raised);
+      border: 1px solid var(--heo-line2);
+      padding: 8px 14px;
+      border-radius: 10px;
+      box-shadow: 0 10px 30px rgb(0 0 0/.3);
+      z-index: 80
+    }
+
+    .menu {
+      position: fixed;
+      z-index: 80;
+      background: var(--heo-bg);
+      border: 1px solid var(--heo-line2);
+      border-radius: 10px;
+      padding: 4px;
+      box-shadow: 0 14px 40px rgb(0 0 0/.35);
+      display: grid;
+      min-width: 160px
+    }
+
+    .menu button {
+      border: 0;
+      background: none;
+      text-align: left;
+      padding: 6px 10px;
+      border-radius: 6px;
+      cursor: pointer
+    }
+
+    .menu button:hover,
+    .menu button:focus-visible {
+      background: var(--heo-hover);
+      outline: none
+    }
+
+    .proto-bar {
+      position: fixed;
+      left: calc(224px + (100% - 624px)/2);
+      bottom: 16px;
+      translate: -50% 0;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 999px;
+      background: #111;
+      color: #fff;
+      font: 600 12px var(--heo-font);
+      z-index: 90;
+      box-shadow: 0 10px 30px rgb(0 0 0/.3)
+    }
+
+    .proto-bar button {
+      border: 0;
+      background: #333;
+      color: #fff;
+      border-radius: 999px;
+      min-width: 28px;
+      height: 28px;
+      cursor: pointer
+    }
+
+    .proto-bar span {
+      padding: 0 10px;
+      min-width: 220px;
+      text-align: center
+    }
+
+    #probe {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      visibility: hidden
+    }
+
+    /* ---- the page's own design tokens (what blocks are written against) ---- */
+    .page {
+      --ink: #0f172a;
+      --ink-muted: #4a5568;
+      --surface: #fff;
+      --surface-subtle: #f4f6fb;
+      --accent: #4f46e5;
+      --accent-soft: #eef0ff;
+      --accent-ink: #fff;
+      --border-color: #dfe4ee;
+      --space-xs: 4px;
+      --space-sm: 8px;
+      --space-md: 16px;
+      --space-lg: 24px;
+      --space-xl: 40px;
+      --space-2xl: 72px;
+      --radius-sm: 8px;
+      --radius-md: 14px;
+      --radius-lg: 22px;
+      --radius-full: 999px;
+      --font-body: 'Inter var', Inter, ui-sans-serif, system-ui, sans-serif;
+      color: var(--ink);
+      font-family: var(--font-body)
+    }
+
+    /* sketch (A) */
+    .artboard {
+      position: relative
+    }
+
+    .artboard.sk {
+      background: var(--surface);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      box-shadow: 0 20px 50px -20px rgb(0 0 0/.5)
+    }
+
+    .artboard.applied>article,
+    .b-host>article {
+      box-shadow: 0 20px 50px -20px rgb(0 0 0/.5)
+    }
+
+    .sk-item {
+      position: absolute;
+      cursor: move;
+      touch-action: none;
+      user-select: none
+    }
+
+    .sk-item:hover {
+      outline: 1px solid var(--heo-accent)
+    }
+
+    .sk-item.sel {
+      outline: 2px solid var(--heo-accent)
+    }
+
+    .sk-item>.pk-image,
+    .sk-item>.pk-icon,
+    .sk-item>.pk-button,
+    .sk-item>.pk-stat,
+    .sk-item>.pk-quote {
+      width: 100%;
+      height: 100%
+    }
+
+    .rh,
+    .fh {
+      position: absolute;
+      width: 10px;
+      height: 10px;
+      background: #fff;
+      border: 2px solid var(--heo-accent);
+      border-radius: 2px;
+      cursor: nwse-resize
+    }
+
+    .rh {
+      right: -6px;
+      bottom: -6px;
+      display: none
+    }
+
+    .sel>.rh {
+      display: block
+    }
+
+    .fh {
+      right: -5px;
+      bottom: -5px;
+      border-color: var(--heo-faint)
+    }
+
+    /* B */
+    .b-host [data-id] {
+      cursor: default
+    }
+
+    .b-host [data-id]:empty {
+      min-height: 64px;
+      min-width: 140px;
+      background: repeating-linear-gradient(45deg, #f4f6fb 0 6px, #fff 6px 12px);
+      border-radius: 8px;
+      display: grid;
+      place-items: center
+    }
+
+    .b-host [data-id]:empty::after {
+      content: 'Empty frame · drop here';
+      color: #8a94a8;
+      font-size: 12px
+    }
+
+    .dragging-src {
+      opacity: .3
+    }
+
+    /* C */
+    .c-host [data-path] {
+      outline: 1px dashed color-mix(in oklab, var(--lay) 55%, transparent);
+      outline-offset: 3px;
+      border-radius: 4px
+    }
+
+    .c-host [data-path][data-fixed] {
+      outline: none
+    }
+
+    .c-host.dragging [data-path].ok {
+      outline: 2px dashed var(--heo-accent);
+      background: color-mix(in oklab, var(--heo-accent) 7%, transparent)
+    }
+
+    .c-host.dragging [data-path].no:not(.ok-anc) {
+      opacity: .4
+    }
+
+    .c-host [data-path].hot {
+      outline: 2px solid var(--heo-accent) !important
+    }
+
+    .c-host [data-path].sel {
+      outline: 2px solid var(--lay)
+    }
+
+    .c-host [data-iid].isel {
+      outline: 2px solid var(--heo-accent);
+      outline-offset: 2px
+    }
+
+    .slot-add {
+      display: grid;
+      gap: 2px;
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px dashed color-mix(in oklab, var(--lay) 70%, transparent);
+      border-radius: 8px;
+      background: color-mix(in oklab, var(--lay) 6%, transparent);
+      color: oklch(48% .19 300);
+      font: 600 12px var(--font-body);
+      cursor: pointer;
+      text-align: left
+    }
+
+    .slot-add small {
+      font-weight: 400;
+      opacity: .85
+    }
+
+    .slot-chip {
+      position: absolute;
+      transform: translateY(calc(-100% - 4px));
+      font: 600 10px/1.5 var(--heo-font);
+      padding: 0 6px;
+      border-radius: 4px;
+      background: var(--lay);
+      color: #fff;
+      pointer-events: auto;
+      cursor: pointer;
+      white-space: nowrap;
+      border: 0
+    }
+
+    .slot-chip.ok {
+      background: var(--heo-accent)
+    }
+
+    .slot-chip.no {
+      background: #6b7280
+    }
+
+    .slot-chip.sel {
+      box-shadow: 0 0 0 2px #fff
+    }
+
+    .switch {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      margin-top: 10px;
+      cursor: pointer
+    }
+
+    .slot-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 2px 8px;
+      padding: 8px 0;
+      border-top: 1px solid var(--heo-line)
+    }
+
+    .slot-row small {
+      color: var(--heo-faint)
+    }
+  </style>
+  <style id="kinds"></style>
+</head>
+
+<body>
+  <header class="top"><b>Canvas</b><span class="tag on" id="vname"></span><span id="q"></span></header>
+  <main id="app"></main>
+  <div class="proto-bar" role="toolbar" aria-label="Prototype variant switcher">
+    <button type="button" data-step="-1" aria-label="Previous variant">←</button>
+    <span id="proto-label" aria-live="polite"></span>
+    <button type="button" data-step="1" aria-label="Next variant">→</button>
+    <button type="button" id="theme" aria-label="Switch theme" title="Switch theme">◐</button>
+  </div>
+  <div id="probe" class="page" aria-hidden="true"></div>
+  <div id="ind" aria-hidden="true"></div>
+  <pre id="out" hidden></pre>
+  <script>
+    /* =================== shared =================== */
+    const params = new URLSearchParams(location.search);
+    const VARIANTS = [
+      { k: 'A', name: 'Sketch, then structure', q: 'Place primitives freely. HEO reads the sketch and proposes Flex, Grid or Absolute as real CSS.' },
+      { k: 'B', name: 'Live auto-layout', q: 'Every drop lands in structure: insert, wrap in a Row or Column, or pin on an image.' },
+      { k: 'C', name: 'Slots', q: 'Container blocks expose named slots. Any block drops into a slot that accepts it.' },
+    ];
+    const state = { variant: (params.get('variant') || 'A').toUpperCase(), theme: params.get('theme') === 'light' ? 'light' : 'dark', codeTab: 'html', lastCode: '' };
+    if (!VARIANTS.some((v) => v.k === state.variant)) state.variant = 'A';
+    document.documentElement.dataset.theme = state.theme;
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const $ = (id) => document.getElementById(id);
+    const pct = (x) => Math.round(x * 100) + '%';
+    const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor((s.length - 1) / 2)] : 0; };
+    const rng = (a) => Math.max(...a) - Math.min(...a);
+
+    const IMG = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a5b4fc"/><stop offset="1" stop-color="#f0abfc"/></linearGradient></defs><rect width="400" height="300" fill="url(#g)"/><circle cx="300" cy="80" r="40" fill="#fff" opacity=".55"/><path d="M0 240 120 140 220 220 300 170 400 250V300H0Z" fill="#6366f1" opacity=".45"/></svg>');
+    const SPARK = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/></svg>';
+
+    /* Primitives. `css` is the look, written against the page's tokens; sizing comes from layout. */
+    const KIND = {
+      heading: { label: 'Heading', glyph: 'H', cls: 'title', css: ['margin: 0', 'font: 650 22px/1.2 var(--font-body)', 'letter-spacing: -0.01em', 'color: var(--ink)'], def: { text: 'Ship pages faster', w: 260, h: 30 } },
+      text: { label: 'Text', glyph: '¶', cls: 'text', css: ['margin: 0', 'font: 400 15px/1.5 var(--font-body)', 'color: var(--ink-muted)'], def: { text: 'Drop primitives on the canvas. HEO writes the HTML and CSS.', w: 280, h: 46 } },
+      image: { label: 'Image', glyph: '▣', cls: 'image', css: ['display: block', 'border-radius: var(--radius-md)', 'object-fit: cover'], def: { w: 200, h: 140 } },
+      icon: { label: 'Icon', glyph: '✦', cls: 'icon', css: ['display: grid', 'place-items: center', 'border-radius: var(--radius-sm)', 'background: var(--accent-soft)', 'color: var(--accent)'], def: { w: 36, h: 36 } },
+      button: { label: 'Button', glyph: '⬭', cls: 'cta', css: ['display: inline-flex', 'align-items: center', 'justify-content: center', 'padding: 10px 18px', 'border-radius: var(--radius-full)', 'background: var(--accent)', 'color: var(--accent-ink)', 'font: 600 14px/1 var(--font-body)', 'text-decoration: none', 'white-space: nowrap'], def: { text: 'Get started', w: 124, h: 38 } },
+      link: { label: 'Link', glyph: '→', cls: 'link', css: ['color: var(--accent)', 'font: 600 14px/1.4 var(--font-body)', 'text-decoration: none', 'white-space: nowrap'], def: { text: 'Learn more →', w: 110, h: 22 } },
+      badge: { label: 'Badge', glyph: '●', cls: 'badge', css: ['display: inline-block', 'padding: 4px 10px', 'border-radius: var(--radius-full)', 'background: var(--surface)', 'color: var(--ink)', 'font: 600 12px/1.2 var(--font-body)', 'box-shadow: 0 2px 8px rgb(15 23 42 / 18%)'], def: { text: 'New', w: 52, h: 24 } },
+      stat: { label: 'Stat', glyph: '#', cls: 'stat', css: ['display: grid', 'gap: 2px', 'padding: var(--space-md)', 'border-radius: var(--radius-md)', 'background: var(--surface-subtle)', 'font-family: var(--font-body)'], sub: [[' strong', ['font-size: 28px', 'color: var(--ink)']], [' span', ['font-size: 13px', 'color: var(--ink-muted)']]], def: { text: '98%', sub: 'Uptime', w: 220, h: 96 } },
+      quote: { label: 'Quote', glyph: '“', cls: 'quote', css: ['margin: 0', 'padding: var(--space-md)', 'border-left: 3px solid var(--accent)', 'background: var(--surface)', 'font: italic 15px/1.5 var(--font-body)', 'color: var(--ink)'], sub: [[' p', ['margin: 0']], [' span', ['display: block', 'margin-top: 6px', 'font: 500 13px var(--font-body)', 'color: var(--ink-muted)']]], def: { text: '“It feels like editing the real site.”', sub: '— A. Designer', w: 240, h: 96 } },
+    };
+    const FIXED_KINDS = ['image', 'icon', 'button', 'badge', 'link'];
+    const kindRules = (sel, kind, extra = []) => [[sel, [...KIND[kind].css, ...extra]], ...(KIND[kind].sub || []).map(([s, d]) => [sel + s, d])];
+    const cssText = (rules) => rules.map(([s, d]) => `${s} {\n${d.map((x) => '  ' + x + ';').join('\n')}\n}`).join('\n');
+    $('kinds').textContent = cssText(Object.keys(KIND).flatMap((k) => [...kindRules('.pk-' + k, k), ...kindRules('.c-' + k, k)]));
+
+    function leafMarkup(n, cls, attrs, code) {
+      const t = esc(n.text ?? KIND[n.kind].def.text), s = esc(n.sub ?? KIND[n.kind].def.sub);
+      switch (n.kind) {
+        case 'heading': return `<h3 class="${cls}"${attrs}>${t}</h3>`;
+        case 'text': return `<p class="${cls}"${attrs}>${t}</p>`;
+        case 'image': return `<img class="${cls}"${attrs} src="${code ? 'photo.jpg' : IMG}" alt="">`;
+        case 'icon': return `<span class="${cls}"${attrs} aria-hidden="true">${code ? '<svg>…</svg>' : SPARK}</span>`;
+        case 'button': case 'link': return `<a class="${cls}"${attrs} href="#">${t}</a>`;
+        case 'badge': return `<span class="${cls}"${attrs}>${t}</span>`;
+        case 'stat': return `<div class="${cls}"${attrs}><strong>${t}</strong><span>${s}</span></div>`;
+        case 'quote': return `<blockquote class="${cls}"${attrs}><p>${t}</p><span>${s}</span></blockquote>`;
+      }
+    }
+
+    /* Spacing tokens: every inferred gap and padding snaps to one of these. */
+    const TOKS = [['xs', 4], ['sm', 8], ['md', 16], ['lg', 24], ['xl', 40], ['2xl', 72]];
+    const TOKPX = Object.fromEntries(TOKS);
+    function snap(px) { if (px < 2) return null; let b = TOKS[0]; for (const t of TOKS) if (Math.abs(t[1] - px) < Math.abs(b[1] - px)) b = t; return b[0]; }
+    const tv = (t) => (t ? `var(--space-${t})` : '0');
+    const tokName = (t) => (t ? `${TOKPX[t]} (--space-${t})` : '0');
+    const AL = { start: 'flex-start', center: 'center', end: 'flex-end', stretch: 'stretch' };
+    const FRAME_CLS = { column: 'stack', row: 'row', grid: 'grid', layer: 'media', abs: 'layer' };
+    const FRAME_GLYPH = { column: '↓', row: '→', grid: '▦', layer: '◱', abs: '⌖' };
+    function frameLabel(f) {
+      if (f.dir === 'column') return `Column · gap ${f.gap || 0}${f.align && f.align !== 'stretch' ? ' · ' + f.align : ''}`;
+      if (f.dir === 'row') return `Row · gap ${f.gap || 0} · ${f.align || 'stretch'}`;
+      if (f.dir === 'grid') return `Grid ${f.cols} col · gap ${f.gap || 0}`;
+      if (f.dir === 'layer') return 'Layer · pinned';
+      return 'Absolute';
+    }
+    function padVal(p) {
+      if (!Array.isArray(p)) return tv(p);
+      const [t, r, b, l] = p;
+      if (t === r && r === b && b === l) return tv(t);
+      if (t === b && r === l) return `${tv(t)} ${tv(r)}`;
+      return p.map(tv).join(' ');
+    }
+
+    /*
+     * Node → HTML + CSS. One generator serves the inferred sketch (A), the live tree (B) and the
+     * thumbnails. frame: {t:'frame', dir, gap, align, pad, cols, size, children}; leaf: {t:'leaf',
+     * kind, size: hug|fill|fixed, w, h, pin?, x, y}.
+     */
+    function gen(root, base, o = {}) {
+      const rules = [], counts = {}, leafCls = new Map(), lines = [];
+      const uniq = (k) => { counts[k] = (counts[k] || 0) + 1; return counts[k] > 1 ? `${base}__${k}-${counts[k]}` : `${base}__${k}`; };
+      const attrs = (n) => (o.ids ? ` data-id="${n.id}"${n.t === 'leaf' ? ` data-leaf data-kind="${n.kind}"` : ''}` : '');
+      function own(n, p) {
+        if (p && p.dir === 'abs') return [];
+        if (n.kind === 'image') {
+          const fill = p && p.dir === 'layer' ? p.size === 'fill' : n.size === 'fill' || (p && p.dir === 'grid');
+          return [fill ? 'width: 100%' : `width: ${Math.round(n.w)}px`, `aspect-ratio: ${Math.round(n.w)} / ${Math.round(n.h)}`];
+        }
+        if (n.kind === 'icon') return [`width: ${Math.round(n.w)}px`, `height: ${Math.round(n.h)}px`];
+        if (n.size === 'fixed' && n.w && !FIXED_KINDS.includes(n.kind)) return [`width: ${Math.round(n.w)}px`];
+        return [];
+      }
+      function child(n, p) {
+        if (!p) return [];
+        if (p.dir === 'abs') return ['position: absolute', `left: ${Math.round(n.x)}px`, `top: ${Math.round(n.y)}px`, `width: ${Math.round(n.w)}px`, ...(['image', 'icon', 'stat', 'quote'].includes(n.kind) ? [`height: ${Math.round(n.h)}px`] : [])];
+        if (n.pin) return ['position: absolute', `${n.pin.v}: ${tv(n.pin.vt)}`, `${n.pin.h}: ${tv(n.pin.ht)}`];
+        const d = [];
+        if (p.dir === 'row') { if (n.size === 'fill') d.push('flex: 1', 'min-width: 0'); else if (n.size === 'fixed' || (n.t === 'leaf' && FIXED_KINDS.includes(n.kind))) d.push('flex: none'); }
+        if (p.dir === 'column') {
+          const st = (p.align || 'stretch') === 'stretch';
+          if (st && n.size !== 'fill') d.push('align-self: flex-start');
+          if (!st && n.size === 'fill') d.push('align-self: stretch');
+        }
+        return d;
+      }
+      function frameDecls(f) {
+        const d = [];
+        if (f.dir === 'column') d.push('display: flex', 'flex-direction: column', `gap: ${tv(f.gap)}`, ...(f.align && f.align !== 'stretch' ? [`align-items: ${AL[f.align]}`] : []));
+        else if (f.dir === 'row') d.push('display: flex', `gap: ${tv(f.gap)}`, `align-items: ${AL[f.align || 'stretch']}`);
+        else if (f.dir === 'grid') d.push('display: grid', `grid-template-columns: repeat(${f.cols || 2}, minmax(0, 1fr))`, `gap: ${f.rowGap && f.rowGap !== f.gap ? tv(f.rowGap) + ' ' + tv(f.gap) : tv(f.gap)}`);
+        else if (f.dir === 'layer') d.push('position: relative', ...(f.size === 'fill' ? [] : ['width: fit-content']));
+        else if (f.dir === 'abs') d.push('position: relative', `width: ${f.w}px`, `height: ${f.h}px`);
+        if (f.pad) d.push(`padding: ${padVal(f.pad)}`);
+        return d;
+      }
+      function visit(n, p, depth) {
+        const pad = '  '.repeat(depth);
+        if (n.t === 'leaf') {
+          const extra = [...own(n, p), ...child(n, p)];
+          const key = n.kind + '|' + extra.join(';');
+          let cls = leafCls.get(key);
+          if (!cls) { cls = uniq(KIND[n.kind].cls); leafCls.set(key, cls); rules.push(...kindRules('.' + cls, n.kind, extra)); }
+          lines.push(pad + leafMarkup(n, cls, attrs(n), o.code));
+          return;
+        }
+        const cls = p ? uniq(FRAME_CLS[n.dir]) : base;
+        const rootD = p ? [] : ['box-sizing: border-box', ...(n.dir === 'abs' ? [] : [`max-width: ${o.maxW || 520}px`]), 'background: var(--surface)', 'border: 1px solid var(--border-color)', 'border-radius: var(--radius-lg)', 'font-family: var(--font-body)'];
+        rules.push(['.' + cls, [...rootD, ...frameDecls(n), ...child(n, p)]]);
+        const tag = p ? 'div' : 'article';
+        if (!n.children.length) { lines.push(`${pad}<${tag} class="${cls}"${attrs(n)}></${tag}>`); return; }
+        lines.push(`${pad}<${tag} class="${cls}"${attrs(n)}>`);
+        n.children.forEach((c) => visit(c, n, depth + 1));
+        lines.push(`${pad}</${tag}>`);
+      }
+      visit(root, null, 0);
+      return { html: lines.join('\n'), css: cssText(rules) };
+    }
+
+    function hl(src, lang) {
+      let s = esc(src);
+      if (lang === 'html') s = s.replace(/(&lt;\/?)([\w-]+)/g, '$1<b class="t">$2</b>').replace(/ ([\w-:]+)=(&quot;.*?&quot;)/g, (m, a, v) => ` <i class="${a.startsWith('data-heo') ? 'k' : 'a'}">${a}</i>=<i class="s">${v}</i>`);
+      else if (lang === 'css') s = s.replace(/^([^\n{]+)\{/gm, '<b class="t">$1</b>{').replace(/^(\s+)([\w-]+):/gm, '$1<i class="a">$2</i>:').replace(/(var\(--[\w-]+\))/g, '<i class="v">$1</i>');
+      else s = s.replace(/(&quot;[\w-]+&quot;):/g, '<i class="a">$1</i>:');
+      return s;
+    }
+    function codeSec(tabs, extraHead = '') {
+      const keys = Object.keys(tabs);
+      if (!keys.includes(state.codeTab)) state.codeTab = keys[0];
+      const t = state.codeTab, lang = t === 'css' ? 'css' : t === 'slots' ? 'json' : 'html';
+      state.lastCode = tabs[t];
+      return `<div class="sec" id="code"><h3>Written for you${extraHead}</h3><div class="tabs" role="tablist">${keys.map((k) => `<button type="button" role="tab" aria-selected="${t === k}" class="${t === k ? 'on' : ''}" data-act="code-tab" data-v="${k}">${k.toUpperCase()}</button>`).join('')}<span class="grow"></span><button type="button" class="ghost-btn" data-act="copy">Copy</button></div><pre class="code">${hl(tabs[t], lang)}</pre></div>`;
+    }
+
+    /* FLIP: leaves glide from where they were to where the new layout puts them. */
+    function flip(fn) {
+      const before = new Map();
+      $('stage')?.querySelectorAll('[data-leaf]').forEach((e) => before.set(e.dataset.id || e.dataset.iid, e.getBoundingClientRect()));
+      fn();
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      $('stage').querySelectorAll('[data-leaf]').forEach((e) => {
+        const b = before.get(e.dataset.id || e.dataset.iid), a = e.getBoundingClientRect();
+        if (!b) { e.animate([{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'ease-out' }); return; }
+        const dx = b.left - a.left, dy = b.top - a.top, sx = b.width / a.width || 1, sy = b.height / a.height || 1;
+        const sc = e.dataset.kind === 'image';
+        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && (!sc || (Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01))) return;
+        e.animate([{ transformOrigin: '0 0', transform: `translate(${dx}px,${dy}px)${sc ? ` scale(${sx},${sy})` : ''}` }, { transformOrigin: '0 0', transform: 'none' }], { duration: 360, easing: 'cubic-bezier(.2,.8,.2,1)' });
+      });
+    }
+
+    /* Overlay helpers, in stage coordinates so they scroll with the canvas. */
+    function rel(r) { const st = $('stage'), s = st.getBoundingClientRect(); return { x: r.left - s.left + st.scrollLeft, y: r.top - s.top + st.scrollTop, w: r.width, h: r.height }; }
+    function ovBox(r, cls, label) {
+      const p = rel(r), d = document.createElement('div');
+      d.className = cls; Object.assign(d.style, { left: p.x + 'px', top: p.y + 'px', width: p.w + 'px', height: p.h + 'px' });
+      if (label) { const t = document.createElement('span'); t.className = 'lay-tag'; t.textContent = label; d.append(t); }
+      $('ov').append(d); return d;
+    }
+    function gapStripes(el, dir) {
+      if (dir !== 'row' && dir !== 'column') return;
+      const kids = [...el.children].filter((c) => c.dataset && c.dataset.id), f = el.getBoundingClientRect(), cs = getComputedStyle(el);
+      const pl = parseFloat(cs.paddingLeft), pr = parseFloat(cs.paddingRight), pt = parseFloat(cs.paddingTop), pb = parseFloat(cs.paddingBottom);
+      for (let i = 1; i < kids.length; i++) {
+        const a = kids[i - 1].getBoundingClientRect(), b = kids[i].getBoundingClientRect();
+        const r = dir === 'column' ? { left: f.left + pl, top: a.bottom, width: f.width - pl - pr, height: b.top - a.bottom } : { left: a.right, top: f.top + pt, width: b.left - a.right, height: f.height - pt - pb };
+        if (r.width > 0 && r.height > 0) ovBox(r, 'gap-stripe');
+      }
+    }
+    /* Drop indicators, fixed to the viewport. */
+    function ind(cls, r, text) {
+      const d = document.createElement('div'); d.className = 'ind ' + cls;
+      if (r) Object.assign(d.style, { left: r.left + 'px', top: r.top + 'px', ...(r.width != null ? { width: r.width + 'px' } : {}), ...(r.height != null ? { height: r.height + 'px' } : {}) });
+      if (text) d.textContent = text;
+      $('ind').append(d); return d;
+    }
+    const clearInd = () => { $('ind').innerHTML = ''; };
+    function ghost(text) { const g = document.createElement('div'); g.className = 'ghost'; g.textContent = text; document.body.append(g); return g; }
+    const placeGhost = (g, e) => { g.style.left = e.clientX + 'px'; g.style.top = e.clientY + 'px'; };
+    function toast(msg) { document.querySelector('.toast')?.remove(); const t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); t.innerHTML = msg; document.body.append(t); setTimeout(() => t.remove(), 3200); }
+    const primBtn = (k, attr = 'data-prim') => `<div class="prim" ${attr}="${k}" role="button" tabindex="0" aria-label="Add ${KIND[k]?.label || k}"><span class="glyph">${KIND[k]?.glyph || '▤'}</span>${KIND[k]?.label || k}</div>`;
+    const showState = (o) => { const s = $('state'); if (s) s.textContent = 'STATE ' + JSON.stringify(o, null, 1); };
+
+    /* =================== A — Sketch, then structure =================== */
+    const SEEDS = {
+      card: { label: 'Feature card', frame: { w: 520, h: 292 }, items: [['image', 22, 26, 180, 240], ['icon', 226, 24, 36, 36], ['heading', 228, 76, 250, 30], ['text', 225, 121, 268, 66, 'Drop primitives on the canvas. HEO reads the sketch and writes the HTML and CSS.'], ['button', 227, 207, 130, 40]] },
+      stats: { label: 'Four stats', frame: { w: 520, h: 262 }, items: [['stat', 26, 24, 222, 98, '98%', 'Uptime'], ['stat', 266, 22, 228, 100, '1.2s', 'Median load'], ['stat', 24, 140, 224, 98, '4.9', 'App rating'], ['stat', 268, 141, 226, 97, '12k', 'Teams']] },
+      overlay: { label: 'Photo with badge', frame: { w: 360, h: 346 }, items: [['image', 24, 24, 312, 190], ['badge', 254, 36, 58, 24], ['heading', 25, 232, 300, 30, 'Weekend in Lisbon'], ['text', 24, 276, 296, 46, 'Three days of tiles, trams and pastel de nata.']] },
+    };
+    const A = { seed: 'card', frame: null, items: [], sel: null, mode: 'sketch', pick: 0, cands: [] };
+    let aid = 0;
+    function seedA(name) {
+      const s = SEEDS[name] || SEEDS.card;
+      A.seed = SEEDS[name] ? name : 'card'; A.frame = { ...s.frame };
+      A.items = s.items.map(([kind, x, y, w, h, text, sub]) => ({ id: 'a' + ++aid, kind, x, y, w, h, text: text ?? KIND[kind].def.text, sub: sub ?? KIND[kind].def.sub }));
+      A.mode = 'sketch'; A.pick = 0; A.sel = null;
+    }
+
+    /* ---- inference: recursive XY-cut over the sketch's boxes ---- */
+    function bbox(l) { const x = Math.min(...l.map((b) => b.x)), y = Math.min(...l.map((b) => b.y)); return { x, y, w: Math.max(...l.map((b) => b.x + b.w)) - x, h: Math.max(...l.map((b) => b.y + b.h)) - y }; }
+    function bands(items, axis) {
+      const p = axis, s = axis === 'y' ? 'h' : 'w', out = []; let end = -1e9;
+      for (const it of [...items].sort((a, b) => a[p] - b[p])) {
+        if (out.length && it[p] < end - 2) { out[out.length - 1].push(it); end = Math.max(end, it[p] + it[s]); }
+        else { out.push([it]); end = it[p] + it[s]; }
+      }
+      return out;
+    }
+    function minGap(groups, axis) {
+      const s = axis === 'y' ? 'h' : 'w'; let m = 1e9;
+      for (let i = 1; i < groups.length; i++) { const a = bbox(groups[i - 1]), b = bbox(groups[i]); m = Math.min(m, b[axis] - (a[axis] + a[s])); }
+      return m;
+    }
+    const leafOf = (it) => ({ t: 'leaf', id: it.id, kind: it.kind, text: it.text, sub: it.sub, x: it.x, y: it.y, w: Math.round(it.w), h: Math.round(it.h), size: 'hug' });
+    const lab = (n) => (n.t === 'leaf' ? KIND[n.kind].label : n.dir === 'layer' ? 'Layer' : n.dir === 'grid' ? 'Grid' : n.dir === 'row' ? 'Row' : 'Column');
+
+    function infer(items, ctx) {
+      if (items.length === 1) return leafOf(items[0]);
+      const rows = bands(items, 'y'), cols = bands(items, 'x');
+      if (rows.length >= 2) {
+        const per = rows.map((r) => bands(r, 'x')), k = per[0].length;
+        if (k >= 2 && per.every((p) => p.length === k && p.every((g) => g.length === 1))) {
+          const xs = per[0].map((g) => g[0].x);
+          const drift = Math.max(...per.flatMap((p) => p.map((g, i) => Math.abs(g[0].x - xs[i]))));
+          if (drift <= 16) return gridNode(per, drift, ctx);
+        }
+      }
+      let axis = null;
+      if (rows.length > 1 && cols.length > 1) axis = minGap(rows, 'y') >= minGap(cols, 'x') ? 'y' : 'x';
+      else if (rows.length > 1) axis = 'y';
+      else if (cols.length > 1) axis = 'x';
+      if (!axis) return layerNode(items, ctx);
+      const groups = axis === 'y' ? rows : cols;
+      return flexNode(axis === 'y' ? 'column' : 'row', groups.map((g) => ({ node: infer(g, ctx), box: bbox(g) })), ctx);
+    }
+    function flexNode(dir, kids, ctx) {
+      const col = dir === 'column', p = col ? 'y' : 'x', s = col ? 'h' : 'w', q = col ? 'x' : 'y', t = col ? 'w' : 'h';
+      const box = bbox(kids.map((k) => k.box));
+      const gaps = kids.slice(1).map((k, i) => Math.round(k.box[p] - (kids[i].box[p] + kids[i].box[s])));
+      const gap = snap(median(gaps.map((g) => Math.max(0, g)))), spread = rng(gaps);
+      kids.forEach((k) => {
+        const n = k.node, fixed = n.t === 'leaf' && FIXED_KINDS.includes(n.kind);
+        n.size = col ? ((!fixed || n.kind === 'image') && k.box.w >= box.w * 0.8 ? 'fill' : 'hug') : fixed ? 'fixed' : 'hug';
+      });
+      if (!col) { const flex = kids.filter((k) => !(k.node.t === 'leaf' && FIXED_KINDS.includes(k.node.kind))).sort((a, b) => b.box.w - a.box.w); if (flex[0]) flex[0].node.size = 'fill'; }
+      const st = kids.map((k) => k.box[q] - box[q]), en = kids.map((k) => box[q] + box[t] - (k.box[q] + k.box[t])), ce = kids.map((k) => k.box[q] + k.box[t] / 2 - (box[q] + box[t] / 2));
+      let align, aSpread;
+      if (kids.every((k) => (col ? k.node.size === 'fill' : box[t] - k.box[t] <= 10))) { align = 'stretch'; aSpread = Math.max(rng(st), rng(en)); }
+      else[align, aSpread] = [['start', rng(st)], ['center', rng(ce)], ['end', rng(en)]].sort((a, b) => a[1] - b[1])[0];
+      const f = { t: 'frame', id: 'f' + ++ctx.n, dir, gap, align, box, children: kids.map((k) => k.node) };
+      f.score = Math.max(0.05, 1 - 0.4 * Math.min(1, spread / 20) - 0.3 * Math.min(1, aSpread / 24) - (Math.min(...gaps) < 0 ? 0.35 : 0));
+      const names = f.children.map(lab).join(', ');
+      ctx.why.push(`<b>${kids.length} ${col ? 'stacked top to bottom' : 'side by side'}</b> (${names}), ${col ? 'gaps' : 'gutter'} ${gaps.join(' / ')}px → <b>${col ? 'Column' : 'Row'}</b>, gap ${tokName(gap)}${spread > 3 ? `, the ${spread}px difference evened out` : ''}${Math.min(...gaps) < 0 ? ', <span class="bad">items overlap</span>' : ''}.`);
+      ctx.why.push(align === 'stretch' ? `All as ${col ? 'wide' : 'tall'} as the ${col ? 'column' : 'row'} → <b>stretch</b>.` : `${align === 'center' ? 'Centres' : align === 'start' ? (col ? 'Left edges' : 'Top edges') : col ? 'Right edges' : 'Bottom edges'} line up within ${aSpread}px → <b>align ${align}</b>${col && f.children.some((c) => c.size === 'fill') ? `; ${f.children.filter((c) => c.size === 'fill').map(lab).join(', ')} fill the width` : ''}.`);
+      return f;
+    }
+    function gridNode(per, drift, ctx) {
+      const k = per[0].length, rowsB = per.map((p) => bbox(p.map((g) => g[0])));
+      const colGaps = per.flatMap((p) => p.slice(1).map((g, i) => g[0].x - (p[i][0].x + p[i][0].w)));
+      const rowGaps = rowsB.slice(1).map((b, i) => b.y - (rowsB[i].y + rowsB[i].h));
+      const gap = snap(median(colGaps)), rowGap = snap(median(rowGaps));
+      const children = per.flatMap((p) => p.map((g) => ({ ...leafOf(g[0]), size: 'fill' })));
+      ctx.why.push(`<b>${per.length} rows × ${k}</b> on shared columns (drift ${drift}px) → <b>Grid</b>, ${k} equal columns, gap ${tokName(rowGap)}${rowGap !== gap ? ` / ${tokName(gap)}` : ''}.`);
+      return { t: 'frame', id: 'f' + ++ctx.n, dir: 'grid', cols: k, gap, rowGap, children, score: 1 - drift / 40 };
+    }
+    function layerNode(items, ctx) {
+      const area = (b) => b.w * b.h, base = [...items].sort((a, b) => area(b) - area(a))[0];
+      const inside = (o) => { const w = Math.min(o.x + o.w, base.x + base.w) - Math.max(o.x, base.x), h = Math.min(o.y + o.h, base.y + base.h) - Math.max(o.y, base.y); return w > 0 && h > 0 && (w * h) / area(o) >= 0.8; };
+      const others = items.filter((i) => i !== base);
+      if (others.every(inside)) {
+        const pins = others.map((o) => {
+          const top = o.y - base.y, bottom = base.y + base.h - (o.y + o.h), left = o.x - base.x, right = base.x + base.w - (o.x + o.w);
+          const pin = { v: top <= bottom ? 'top' : 'bottom', vt: snap(Math.min(top, bottom)), h: left <= right ? 'left' : 'right', ht: snap(Math.min(left, right)) };
+          ctx.why.push(`<b>${KIND[o.kind].label} sits on the ${KIND[base.kind].label}</b>, ${Math.round(Math.min(top, bottom))}px from the ${pin.v} and ${Math.round(Math.min(left, right))}px from the ${pin.h} → <b>pinned</b> (position: absolute, ${tokName(pin.vt)} / ${tokName(pin.ht)}).`);
+          return { ...leafOf(o), pin };
+        });
+        return { t: 'frame', id: 'f' + ++ctx.n, dir: 'layer', children: [leafOf(base), ...pins], score: 0.9 };
+      }
+      const b = bbox(items);
+      ctx.why.push(`<b>${items.length} items overlap</b> and none contains the others → <b>kept absolute</b> inside their group.`);
+      return { t: 'frame', id: 'f' + ++ctx.n, dir: 'abs', w: Math.round(b.w), h: Math.round(b.h), children: items.map((i) => ({ ...leafOf(i), x: i.x - b.x, y: i.y - b.y })), score: 0.4 };
+    }
+    function finalize(root, ctx) {
+      if (root.t === 'leaf') root = { t: 'frame', id: 'f' + ++ctx.n, dir: 'column', gap: null, align: 'stretch', children: [{ ...root, size: 'fill' }], score: 1 };
+      const b = bbox(A.items), fr = A.frame;
+      const m = [b.y, fr.w - (b.x + b.w), fr.h - (b.y + b.h), b.x].map((v) => Math.round(v));
+      root.pad = m.map(snap);
+      ctx.why.unshift(`Margins to the frame ${m.join(' / ')}px → <b>padding ${padVal(root.pad).replace(/var\(--space-(\w+)\)/g, (x, t) => TOKPX[t] + '')}</b>, each snapped to a spacing token.`);
+      return root;
+    }
+    function scoreOf(n) { const s = []; (function w(x) { if (x.t === 'frame') { s.push(x.score ?? 1); x.children.forEach(w); } })(n); return s.reduce((a, b) => a + b, 0) / s.length; }
+    function summary(n, d = 0) {
+      if (n.t === 'leaf') return KIND[n.kind].label;
+      const nm = { column: 'Column', row: 'Row', grid: `Grid ${n.cols}×${Math.ceil(n.children.length / n.cols)}`, layer: 'Layer', abs: 'Absolute' }[n.dir];
+      if (d >= 1) return n.dir === 'layer' ? `${KIND[n.children[0].kind].label} + pin` : `${nm} (${n.children.length})`;
+      const parts = []; n.children.map((c) => summary(c, d + 1)).forEach((s) => { const l = parts[parts.length - 1]; if (l && l.s === s) l.n++; else parts.push({ s, n: 1 }); });
+      return `${nm} › ${parts.map((x) => (x.n > 1 ? `${x.n} × ${x.s}` : x.s)).join(' + ')}`;
+    }
+    /* Real check, not a guess: render the candidate at 340px and measure what sticks out. */
+    function overflowAt(root, i) {
+      const g = gen(root, `p${i}-fc`, { maxW: A.frame.w }), host = $('probe');
+      host.innerHTML = `<style>${g.css}</style><div style="width:340px">${g.html}</div>`;
+      const el = host.querySelector('article');
+      return Math.max(0, Math.round(el.getBoundingClientRect().width - 340), el.scrollWidth - el.clientWidth);
+    }
+    function buildCands() {
+      const out = [];
+      const c1 = { why: [], n: 0 }, best = finalize(infer(A.items, c1), c1);
+      out.push({ key: 'fit', name: 'Best fit', root: best, why: c1.why });
+      const c2 = { why: [], n: 0 }, sorted = [...A.items].sort((a, b) => a.y - b.y || a.x - b.x);
+      const stack = finalize(flexNode('column', sorted.map((i) => ({ node: leafOf(i), box: i })), c2), c2);
+      if (summary(stack) !== summary(best)) out.push({ key: 'stack', name: 'One column', root: stack, why: c2.why });
+      const abs = { t: 'frame', id: 'f0', dir: 'abs', w: A.frame.w, h: A.frame.h, children: A.items.map(leafOf), score: 0.3 };
+      out.push({ key: 'abs', name: 'Keep absolute', root: abs, why: ['Every item keeps its x / y / width from the sketch: <b>pixel-exact</b>.', 'Nothing reflows: text that grows or a narrower screen overlaps or clips.'] });
+      out.forEach((c, i) => { c.score = scoreOf(c.root); c.overflow = overflowAt(c.root, i); if (c.overflow) c.score *= 0.75; });
+      $('probe').innerHTML = '';
+      return out;
+    }
+
+    function renderA() {
+      A.cands = A.items.length ? buildCands() : [];
+      if (A.pick >= A.cands.length) A.pick = 0;
+      if (!A.cands.length) A.mode = 'sketch';
+      const c = A.cands[A.pick];
+      $('rail').innerHTML = `
+    <div class="sec"><h3>Primitives</h3><div class="prims">${['heading', 'text', 'image', 'icon', 'button', 'badge', 'stat'].map((k) => primBtn(k)).join('')}</div>
+    <p class="hint">Drag onto the frame, anywhere. Precision is optional: HEO evens out gaps and edges.</p></div>
+    <div class="sec"><h3>Sketches</h3><div class="col">${Object.entries(SEEDS).map(([k, s]) => `<button type="button" class="pill-btn ${A.seed === k ? 'on' : ''}" data-act="a-seed" data-v="${k}">${s.label}</button>`).join('')}</div></div>
+    <div class="sec"><h3>Keys</h3><p class="hint"><kbd>Enter</kbd> apply best fit · <kbd>⌫</kbd> remove selected · <kbd>← →</kbd> variant</p></div>`;
+      const skItem = (it) => `<div class="sk-item ${A.sel === it.id ? 'sel' : ''}" data-id="${it.id}" data-leaf data-kind="${it.kind}" style="left:${it.x}px;top:${it.y}px;width:${it.w}px;height:${it.h}px">${leafMarkup(it, 'pk-' + it.kind, '', false)}<i class="rh" title="Resize"></i></div>`;
+      let board;
+      if (A.mode === 'sketch') {
+        board = `<div class="board-label"><b>Frame</b> ${A.frame.w} × ${A.frame.h}<span class="tag">sketch · free positions</span></div>
+      <div class="artboard page sk" id="board" style="width:${A.frame.w}px;height:${A.frame.h}px">${A.items.map(skItem).join('')}<i class="fh" title="Resize frame"></i></div>
+      ${c ? `<div class="suggest" role="status"><span class="spark">✦</span><span>Reads as <b>${esc(summary(c.root))}</b></span><span class="score">${pct(c.score)}</span><button type="button" class="primary" data-act="a-apply" data-v="0">Apply <kbd>⏎</kbd></button></div>` : ''}`;
+      } else {
+        const g = gen(c.root, 'feature-card', { ids: true, maxW: A.frame.w });
+        board = `<div class="board-label"><b>feature-card</b> ${esc(summary(c.root))}<span class="tag on">HTML + CSS</span></div>
+      <div class="artboard page applied" id="board"><style>${g.css}</style>${g.html}</div>
+      <div class="suggest" role="status"><span class="spark">✓</span><span>${esc(c.name)} · ${c.overflow ? `<span class="bad">overflows ${c.overflow}px at 340px</span>` : 'reflows down to 340px'}</span><button type="button" data-act="a-sketch">Back to sketch</button><button type="button" class="primary" data-act="a-save">Save as block</button></div>`;
+      }
+      $('stage').innerHTML = `<div class="ov" id="ov"></div><div class="stage-in"><div class="board-col">${board}</div></div>`;
+      const card = (x, i) => {
+        const t = gen(x.root, `t${i}-fc`, { maxW: A.frame.w });
+        return `<div class="cand ${A.mode === 'applied' && A.pick === i ? 'on' : ''}" role="button" tabindex="0" data-act="a-apply" data-v="${i}" data-cand="${i}">
+      <span class="thumb"><span class="thumb-in page" style="width:${A.frame.w}px;transform:scale(${140 / A.frame.w})"><style>${t.css}</style>${t.html}</span></span>
+      <span class="cand-body"><b>${esc(x.name)}</b><span class="sum">${esc(summary(x.root))}</span><span class="meter"><i style="width:${pct(x.score)}"></i></span>
+      <span class="meta">${pct(x.score)} fit · ${x.overflow ? `<em class="bad">overflows at 340px</em>` : '<em class="good">reflows to 340px</em>'}</span></span></div>`;
+      };
+      const code = c ? gen(c.root, 'feature-card', { code: true, maxW: A.frame.w }) : { html: '', css: '' };
+      $('panel').innerHTML = `
+    <div class="sec"><h3>Structure HEO suggests</h3><div class="cands" id="cands">${A.cands.map(card).join('') || '<p class="hint">Drop a primitive to start.</p>'}</div><p class="hint">Hover to preview on the frame, click to apply.</p></div>
+    <div class="sec"><h3>How HEO read the sketch <span class="dim">· ${esc(c?.name || '')}</span></h3><ol class="why">${(c?.why || []).map((w) => `<li>${w}</li>`).join('')}</ol></div>
+    ${codeSec({ html: code.html, css: code.css })}
+    <div class="sec"><pre class="state" id="state"></pre></div>`;
+      if (A.mode === 'applied') {
+        const frames = {}; (function w(n) { if (n.t === 'frame') { frames[n.id] = n; n.children.forEach(w); } })(c.root);
+        $('board').querySelectorAll('[data-id]:not([data-leaf])').forEach((el) => {
+          const n = frames[el.dataset.id]; if (!n) return;
+          ovBox(el.getBoundingClientRect(), 'lay-box' + (n === c.root ? ' root' : ''), (n === c.root ? 'feature-card · ' : '') + frameLabel(n));
+          gapStripes(el, n.dir);
+        });
+      }
+      showState({ variant: 'A', mode: A.mode, pick: A.cands[A.pick]?.key, frame: A.frame, items: A.items.map((i) => `${i.kind}@${i.x},${i.y} ${i.w}×${i.h}`), candidates: A.cands.map((x) => ({ key: x.key, summary: summary(x.root), score: +x.score.toFixed(2), overflow340: x.overflow })), sel: A.sel });
+    }
+    function previewA(i) {
+      document.querySelector('#ov .preview')?.remove();
+      const c = A.cands[i], b = $('board'); if (!c || !b || (A.mode === 'applied' && i === A.pick)) return;
+      const g = gen(c.root, 'pv-fc', { maxW: A.frame.w }), r = b.getBoundingClientRect();
+      const d = ovBox({ left: r.left, top: r.top, width: A.frame.w, height: 0 }, 'preview page', 'Preview · ' + c.name);
+      d.style.height = 'auto'; d.insertAdjacentHTML('beforeend', `<style>${g.css}</style>${g.html}`);
+    }
+    /* Back to sketch keeps what the layout did: positions are read back from the real boxes. */
+    function readBack() {
+      const root = $('board').querySelector('article'), rr = root.getBoundingClientRect();
+      root.querySelectorAll('[data-leaf]').forEach((el) => {
+        const it = A.items.find((i) => i.id === el.dataset.id), r = el.getBoundingClientRect();
+        if (it) Object.assign(it, { x: Math.round(r.left - rr.left), y: Math.round(r.top - rr.top), w: Math.round(r.width), h: Math.round(r.height) });
+      });
+      A.frame = { w: Math.round(rr.width), h: Math.round(rr.height) };
+    }
+    function addItemA(kind, px, py) {
+      if (A.mode === 'applied') { readBack(); A.mode = 'sketch'; }
+      const d = KIND[kind].def, bottom = A.items.length ? Math.max(...A.items.map((i) => i.y + i.h)) : 8;
+      const it = { id: 'a' + ++aid, kind, w: d.w, h: d.h, text: d.text, sub: d.sub };
+      it.x = Math.round(px != null ? px - d.w / 2 : 24); it.y = Math.round(py != null ? py - d.h / 2 : bottom + 16);
+      it.x = Math.max(0, Math.min(A.frame.w - 20, it.x)); it.y = Math.max(0, it.y);
+      if (it.y + it.h > A.frame.h - 16) A.frame.h = it.y + it.h + 24;
+      if (it.x + it.w > A.frame.w) it.w = Math.max(40, A.frame.w - it.x - 16);
+      A.items.push(it); A.sel = it.id; render();
+    }
+    function downA(e) {
+      const prim = e.target.closest('[data-prim]');
+      if (prim) {
+        e.preventDefault(); const kind = prim.dataset.prim, sx = e.clientX, sy = e.clientY; let g = null;
+        drag = {
+          move(ev) { if (!g && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 4) g = ghost(KIND[kind].label); if (g) placeGhost(g, ev); },
+          up(ev) {
+            if (!g) return addItemA(kind);
+            g.remove(); const b = $('board'), r = b.getBoundingClientRect();
+            if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom + 40) addItemA(kind, ev.clientX - r.left, ev.clientY - r.top);
+          },
+        };
+        return;
+      }
+      if (A.mode !== 'sketch') return;
+      const fh = e.target.closest('.fh'), rh = e.target.closest('.rh'), el = e.target.closest('.sk-item');
+      if (fh) {
+        e.preventDefault(); const sx = e.clientX, sy = e.clientY, w0 = A.frame.w, h0 = A.frame.h, b = $('board');
+        drag = { move(ev) { A.frame.w = Math.max(200, Math.round(w0 + ev.clientX - sx)); A.frame.h = Math.max(120, Math.round(h0 + ev.clientY - sy)); b.style.width = A.frame.w + 'px'; b.style.height = A.frame.h + 'px'; }, up: render };
+        return;
+      }
+      if (!el) { if (A.sel) { A.sel = null; render(); } return; }
+      e.preventDefault();
+      const it = A.items.find((i) => i.id === el.dataset.id), sx = e.clientX, sy = e.clientY, o = { ...it };
+      if (A.sel !== it.id) { document.querySelectorAll('.sk-item.sel').forEach((x) => x.classList.remove('sel')); el.classList.add('sel'); A.sel = it.id; }
+      drag = {
+        move(ev) {
+          const dx = Math.round(ev.clientX - sx), dy = Math.round(ev.clientY - sy);
+          if (rh) { it.w = Math.max(16, o.w + dx); it.h = Math.max(12, o.h + dy); el.style.width = it.w + 'px'; el.style.height = it.h + 'px'; }
+          else { it.x = o.x + dx; it.y = o.y + dy; el.style.left = it.x + 'px'; el.style.top = it.y + 'px'; }
+        },
+        up: render,
+      };
+    }
+
+    /* =================== B — Live auto-layout =================== */
+    const B = { root: null, sel: null };
+    let nid = 0;
+    const N = (o) => ({ id: 'n' + ++nid, ...o });
+    const L = (kind, o = {}) => N({ t: 'leaf', kind, text: KIND[kind].def.text, sub: KIND[kind].def.sub, w: KIND[kind].def.w, h: KIND[kind].def.h, size: ['heading', 'text', 'stat', 'quote', 'image'].includes(kind) ? 'fill' : 'hug', ...o });
+    function seedB() {
+      B.root = N({ t: 'frame', dir: 'column', gap: 'md', align: 'stretch', pad: 'lg', children: [L('image', { w: 470, h: 200 }), L('heading'), L('text'), N({ t: 'frame', dir: 'row', gap: 'md', align: 'center', auto: true, children: [L('button'), L('link')] })] });
+      B.sel = null;
+    }
+    function walkB(fn, n = B.root, p = null) { fn(n, p); (n.children || []).forEach((c) => walkB(fn, c, n)); }
+    const findB = (id) => { let r = null; walkB((n) => { if (n.id === id) r = n; }); return r; };
+    const parentB = (id) => { let r = null; walkB((n, p) => { if (n.id === id) r = p; }); return r; };
+    function removeB(id) { const p = parentB(id); if (p) p.children.splice(p.children.indexOf(findB(id)), 1); }
+    function normalizeB(f) {
+      if (!f.children) return;
+      f.children.forEach(normalizeB);
+      for (let i = f.children.length - 1; i >= 0; i--) {
+        const c = f.children[i];
+        if (c.t !== 'frame') continue;
+        const brokenLayer = c.dir === 'layer' && (c.children.length < 2 || c.children[0].pin);
+        if (brokenLayer || (c.auto && c.children.length <= 1)) { c.children.forEach((k) => delete k.pin); f.children.splice(i, 1, ...c.children); }
+      }
+    }
+    const nodeName = (n) => (n.t === 'leaf' ? KIND[n.kind].label : n === B.root ? 'Card' : lab(n));
+
+    /* Where would the drop land? Edges insert or wrap, an image's middle pins, a frame's inside inserts. */
+    function dropB(x, y, kind, dragId) {
+      const board = $('board'), dragEl = dragId ? board.querySelector(`[data-id="${dragId}"]`) : null;
+      let el = null;
+      for (const e of document.elementsFromPoint(x, y)) { const c = e.closest?.('[data-id]'); if (c && board.contains(c) && !(dragEl && dragEl.contains(c))) { el = c; break; } }
+      if (!el) return null;
+      let node = findB(el.dataset.id), r = el.getBoundingClientRect();
+      if (node.t === 'frame' && node.dir !== 'layer') {
+        const kids = [...el.children].filter((c) => c.dataset.id && c.dataset.id !== dragId);
+        if (!kids.length) return { type: 'inside', parent: node, index: 0, box: r, label: `Into empty ${nodeName(node)}` };
+        let index = 0;
+        for (const k of kids) { const kr = k.getBoundingClientRect(); if (node.dir === 'row' ? x > kr.left + kr.width / 2 : node.dir === 'grid' ? y > kr.bottom || (y >= kr.top && x > kr.left + kr.width / 2) : y > kr.top + kr.height / 2) index++; }
+        const rs = kids.map((k) => k.getBoundingClientRect()), horiz = node.dir === 'column';
+        let bar;
+        if (horiz) { const yy = index === 0 ? rs[0].top - 4 : index === rs.length ? rs[rs.length - 1].bottom + 4 : (rs[index - 1].bottom + rs[index].top) / 2; bar = { left: Math.min(...rs.map((q) => q.left)), top: yy - 1.5, width: Math.max(...rs.map((q) => q.right)) - Math.min(...rs.map((q) => q.left)), height: 3 }; }
+        else { const ref = rs[Math.min(index, rs.length - 1)], xx = index >= rs.length ? ref.right + 4 : index === 0 ? ref.left - 4 : node.dir === 'row' ? (rs[index - 1].right + ref.left) / 2 : ref.left - 4; bar = { left: xx - 1.5, top: ref.top, width: 3, height: ref.height }; }
+        return { type: 'inside', parent: node, index, bar, label: `Insert into ${nodeName(node)}` };
+      }
+      const px = (x - r.left) / r.width, py = (y - r.top) / r.height;
+      let parent = parentB(node.id);
+      if (node.t === 'leaf' && node.kind === 'image' && ['badge', 'icon', 'button', 'link'].includes(kind) && px > 0.2 && px < 0.8 && py > 0.2 && py < 0.8) {
+        const corner = (py < 0.5 ? 'top' : 'bottom') + '-' + (px < 0.5 ? 'left' : 'right');
+        return { type: 'pin', target: node, corner, box: r, dot: { left: (px < 0.5 ? r.left + 8 : r.right - 22), top: (py < 0.5 ? r.top + 8 : r.bottom - 22) }, label: `Pin ${corner.replace('-', ' ')} on Image` };
+      }
+      if (parent && parent.dir === 'layer') { node = parent; parent = parentB(node.id); r = board.querySelector(`[data-id="${node.id}"]`).getBoundingClientRect(); }
+      if (!parent) return null;
+      const side = [['left', px], ['right', 1 - px], ['top', py], ['bottom', 1 - py]].sort((a, b) => a[1] - b[1])[0][0];
+      const axis = side === 'left' || side === 'right' ? 'row' : 'column', after = side === 'right' || side === 'bottom';
+      const bar = axis === 'row' ? { left: (after ? r.right + 4 : r.left - 4) - 1.5, top: r.top, width: 3, height: r.height } : { left: r.left, top: (after ? r.bottom + 4 : r.top - 4) - 1.5, width: r.width, height: 3 };
+      if (parent.dir === axis || parent.dir === 'grid') return { type: 'insert', parent, ref: node, after, bar, label: `Insert into ${nodeName(parent)}` };
+      return { type: 'wrap', parent, ref: node, after, axis, bar, box: { left: r.left - 6, top: r.top - 6, width: r.width + 12, height: r.height + 12 }, label: `Wrap ${nodeName(node)} + ${KIND[kind]?.label || 'it'} in a ${axis === 'row' ? 'Row' : 'Column'}` };
+    }
+    function showDropB(op, x, y) {
+      clearInd(); if (!op) return;
+      if (op.box) ind('box', op.box);
+      if (op.bar) ind('bar', op.bar);
+      if (op.dot) ind('dot', op.dot);
+      ind('pill', { left: x + 16, top: y + 14 }, op.label);
+    }
+    function applyB(op, src) {
+      flip(() => {
+        let node;
+        if (src.id) { node = findB(src.id); removeB(src.id); }
+        else node = src.kind === 'frame' ? N({ t: 'frame', dir: 'row', gap: 'sm', align: 'center', pad: 'md', size: 'fill', children: [] }) : L(src.kind);
+        if (op.type !== 'pin') delete node.pin;
+        if (op.type === 'inside') op.parent.children.splice(op.index, 0, node);
+        else if (op.type === 'insert') op.parent.children.splice(op.parent.children.indexOf(op.ref) + (op.after ? 1 : 0), 0, node);
+        else if (op.type === 'wrap') {
+          const i = op.parent.children.indexOf(op.ref);
+          op.parent.children[i] = N({ t: 'frame', dir: op.axis, gap: op.axis === 'row' ? 'md' : 'sm', align: op.axis === 'row' ? 'center' : 'stretch', auto: true, size: op.ref.size === 'fill' ? 'fill' : 'hug', children: op.after ? [op.ref, node] : [node, op.ref] });
+        } else if (op.type === 'pin') {
+          const p = parentB(op.target.id), [v, h] = op.corner.split('-');
+          node.pin = { v, vt: 'sm', h, ht: 'sm' };
+          if (p.dir === 'layer') p.children.push(node);
+          else p.children[p.children.indexOf(op.target)] = N({ t: 'frame', dir: 'layer', auto: true, size: op.target.size === 'fill' ? 'fill' : 'hug', children: [op.target, node] });
+        }
+        const p = parentB(node.id);
+        if (node.t === 'leaf' && p) { if (node.kind === 'image') node.size = p.dir === 'row' ? 'fixed' : 'fill'; if (['heading', 'text'].includes(node.kind)) node.size = 'fill'; }
+        normalizeB(B.root); B.sel = node.id; render();
+      });
+    }
+    function downB(e) {
+      const prim = e.target.closest('[data-prim]'), el = e.target.closest('#board [data-id]');
+      if (!prim && !el) return;
+      e.preventDefault();
+      const sx = e.clientX, sy = e.clientY, src = prim ? { kind: prim.dataset.prim } : { id: el.dataset.id };
+      if (src.id === B.root.id) { B.sel = src.id; render(); return; }
+      const kind = src.kind || findB(src.id).kind;
+      let g = null, op = null;
+      drag = {
+        move(ev) {
+          if (!g && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 4) { g = ghost(KIND[kind]?.label || 'Frame'); el?.classList.add('dragging-src'); }
+          if (!g) return; placeGhost(g, ev); op = dropB(ev.clientX, ev.clientY, kind, src.id); showDropB(op, ev.clientX, ev.clientY);
+        },
+        up() {
+          clearInd(); el?.classList.remove('dragging-src');
+          if (!g) {
+            if (src.id) { B.sel = src.id; render(); return; }
+            const sel = B.sel && findB(B.sel), into = sel && sel.t === 'frame' && sel.dir !== 'layer' ? sel : B.root;
+            return applyB({ type: 'inside', parent: into, index: into.children.length }, src);
+          }
+          g.remove(); if (op) applyB(op, src);
+        },
+      };
+    }
+    function layersB(n, d = 0) {
+      const text = n.t === 'frame' ? (n === B.root ? 'promo-card · ' : '') + frameLabel(n) : `${KIND[n.kind].label}${n.text ? ` “${n.text.slice(0, 16)}${n.text.length > 16 ? '…' : ''}”` : ''}`;
+      return `<button type="button" class="layer ${B.sel === n.id ? 'on' : ''}" data-act="b-select" data-v="${n.id}" style="padding-left:${8 + d * 14}px"><span class="lg">${n.t === 'frame' ? FRAME_GLYPH[n.dir] : KIND[n.kind].glyph}</span>${esc(text)}${n.auto ? '<em>auto</em>' : ''}${n.pin ? `<em>pin ${n.pin.v} ${n.pin.h}</em>` : ''}</button>${(n.children || []).map((c) => layersB(c, d + 1)).join('')}`;
+    }
+    function inspectorB() {
+      const n = B.sel && findB(B.sel);
+      if (!n) return `<div class="sec"><h3>Inspector</h3><p class="hint">Select something on the canvas or in Layers. Drop on an <b>edge</b> to insert or wrap, on the <b>middle of an image</b> to pin.</p></div>`;
+      const seg = (act, opts, cur, fmt = (x) => x) => `<div class="seg">${opts.map((o) => `<button type="button" class="${cur === o ? 'on' : ''}" data-act="${act}" data-v="${o ?? ''}">${fmt(o)}</button>`).join('')}</div>`;
+      const tok = (o) => (o ? `${o} ${TOKPX[o]}` : '0');
+      const isRoot = n === B.root;
+      if (n.t === 'frame') return `<div class="sec"><h3>${isRoot ? 'promo-card' : 'Frame'} · ${esc(frameLabel(n))}</h3>
+    ${n.dir === 'layer' ? '<p class="hint">A layer stacks pinned items on its first child. It goes away when nothing is pinned.</p>' : `
+    <div class="field"><label>Direction</label>${seg('b-dir', ['column', 'row', 'grid'], n.dir)}</div>
+    ${n.dir === 'grid' ? `<div class="field"><label>Columns</label>${seg('b-cols', ['2', '3', '4'], String(n.cols))}</div>` : ''}
+    <div class="field"><label>Gap</label>${seg('b-gap', [null, 'xs', 'sm', 'md', 'lg', 'xl'], n.gap ?? null, tok)}</div>
+    ${n.dir !== 'grid' ? `<div class="field"><label>Align</label>${seg('b-align', ['start', 'center', 'end', 'stretch'], n.align || 'stretch')}</div>` : ''}
+    <div class="field"><label>Padding</label>${seg('b-pad', [null, 'sm', 'md', 'lg', 'xl'], n.pad ?? null, tok)}</div>`}
+    ${!isRoot ? `<div class="field"><label>Width</label>${seg('b-size', ['hug', 'fill'], n.size || 'hug')}</div>` : ''}
+    ${n.auto ? '<p class="hint">Made by a drop. HEO removes it again when it holds one item.</p>' : ''}
+    ${!isRoot ? '<div class="field"><label></label><div class="seg"><button type="button" data-act="b-unwrap">Unwrap</button><button type="button" data-act="b-remove">Remove</button></div></div>' : ''}</div>`;
+      return `<div class="sec"><h3>${KIND[n.kind].label}</h3>
+    ${n.text != null ? `<div class="field"><label>Text</label><input type="text" data-k="b-text" value="${esc(n.text)}"></div>` : ''}
+    ${n.pin ? `<div class="field"><label>Pinned</label>${seg('b-corner', ['top-left', 'top-right', 'bottom-left', 'bottom-right'], n.pin.v + '-' + n.pin.h)}</div>` : `<div class="field"><label>Width</label>${seg('b-size', ['hug', 'fill', 'fixed'], n.size)}</div>`}
+    <div class="field"><label></label><div class="seg"><button type="button" data-act="b-remove">Remove</button></div></div></div>`;
+    }
+    function stageB() {
+      const g = gen(B.root, 'promo-card', { ids: true, maxW: 520 });
+      $('stage').innerHTML = `<div class="ov" id="ov"></div><div class="stage-in"><div class="board-col"><div class="board-label"><b>promo-card</b> live auto-layout<span class="tag on">HTML + CSS</span></div><div class="page b-host" id="board" style="width:520px"><style>${g.css}</style>${g.html}</div></div></div>`;
+      const board = $('board');
+      walkB((n) => {
+        if (n.t !== 'frame') return;
+        const el = board.querySelector(`[data-id="${n.id}"]`); if (!el) return;
+        ovBox(el.getBoundingClientRect(), 'lay-box' + (n === B.root ? ' root' : n.auto ? '' : ' user') + (B.sel === n.id ? ' sel' : ''), (n === B.root ? 'promo-card · ' : '') + frameLabel(n));
+        if (B.sel === n.id) gapStripes(el, n.dir);
+      });
+      const s = B.sel && findB(B.sel);
+      if (s && s.t === 'leaf') { const el = board.querySelector(`[data-id="${s.id}"]`); if (el) ovBox(el.getBoundingClientRect(), 'lay-box sel', `${KIND[s.kind].label} · ${s.pin ? 'pinned' : s.size}`); }
+    }
+    function codeB() { const c = gen(B.root, 'promo-card', { code: true, maxW: 520 }); $('code').outerHTML = codeSec({ html: c.html, css: c.css }); }
+    function renderB() {
+      if (!B.root) seedB();
+      $('rail').innerHTML = `<div class="sec"><h3>Primitives</h3><div class="prims">${['heading', 'text', 'image', 'icon', 'button', 'link', 'badge', 'stat'].map((k) => primBtn(k)).join('')}${primBtn('frame')}</div><p class="hint">Click adds to the selected frame.</p></div>
+    <div class="sec"><h3>Layers</h3>${layersB(B.root)}</div>`;
+      stageB();
+      $('panel').innerHTML = `${inspectorB()}<div id="code"></div><div class="sec"><pre class="state" id="state"></pre></div>`;
+      codeB();
+      const tree = (n) => (n.t === 'leaf' ? `${n.kind}${n.pin ? '@' + n.pin.v + '-' + n.pin.h : ''}(${n.size})` : { [n.dir + (n.auto ? '*' : '')]: n.children.map(tree) });
+      showState({ variant: 'B', sel: B.sel, tree: tree(B.root) });
+    }
+    KIND.frame = { label: 'Frame', glyph: '▭', cls: 'frame', css: [], def: {} };
+
+    /* =================== C — Slots =================== */
+    const CK = { ...KIND, card: { label: 'Card', glyph: '▤' } };
+    KIND.card = CK.card; // library label only; Card is a container, never a primitive
+    const C_LEAVES = ['heading', 'text', 'badge', 'image', 'icon', 'stat', 'quote', 'button', 'link'];
+    const C = {
+      defs: {
+        section: {
+          name: 'Feature section', tag: 'section', cls: 'fsec', slots: [
+            { key: 'header', name: 'header', cls: 'fsec__header', accepts: ['badge', 'heading', 'text'], max: 3, on: true, layout: 'flex column, gap sm' },
+            { key: 'items', name: 'items', cls: 'fsec__items', accepts: ['card', 'stat', 'quote'], max: 6, on: true, layout: 'grid, 3 columns, gap md' },
+            { key: 'footer', name: 'footer', cls: 'fsec__footer', accepts: ['button', 'link'], max: 2, on: true, layout: 'flex row, gap md' }]
+        },
+        card: {
+          name: 'Card', tag: 'article', cls: 'card', slots: [
+            { key: 'media', name: 'media', cls: 'card__media', accepts: ['image', 'icon'], max: 1, on: true, layout: 'block' },
+            { key: 'body', name: 'body', cls: 'card__body', accepts: ['heading', 'text', 'badge', 'stat'], max: 4, on: true, layout: 'flex column, gap xs' },
+            { key: 'actions', name: 'actions', cls: 'card__actions', accepts: ['button', 'link'], max: 2, on: true, layout: 'flex row, gap sm' }]
+        },
+      },
+      root: null, sel: null, tab: 'inspect', menu: null,
+    };
+    const C_CSS = `.fsec { display: grid; gap: var(--space-lg); padding: var(--space-xl); background: var(--surface-subtle); border-radius: var(--radius-lg); font-family: var(--font-body); }
+.fsec__header { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-sm); max-width: 520px; }
+.fsec__header .c-heading { font-size: 28px; }
+.fsec__items { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-md); }
+.fsec__footer { display: flex; align-items: center; gap: var(--space-md); }
+.card { display: flex; flex-direction: column; gap: var(--space-md); padding: var(--space-md); background: var(--surface); border: 1px solid var(--border-color); border-radius: var(--radius-md); }
+.card__media .c-image { width: 100%; aspect-ratio: 16 / 10; }
+.card__media .c-icon { width: 40px; height: 40px; }
+.card__body { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-xs); }
+.card__body .c-heading { font-size: 18px; }
+.card__actions { display: flex; gap: var(--space-sm); margin-top: auto; }
+[data-heo-slot]:empty { display: none; }`;
+    let cid = 0;
+    function instC(b, o = {}) {
+      if (b === 'card') return { id: 'c' + ++cid, b, slots: { media: [instC('image')], body: [instC('heading', { text: 'New card' }), instC('text', { text: 'Say what it does in a sentence.' })], actions: [instC('link')] }, ...o };
+      return { id: 'c' + ++cid, b, text: KIND[b].def.text, sub: KIND[b].def.sub, ...o };
+    }
+    function seedC() {
+      C.root = {
+        id: 'c0', b: 'section', slots: {
+          header: [instC('badge'), instC('heading', { text: 'Everything you need to ship' }), instC('text', { text: 'Blocks with slots compose like bricks, and stay plain HTML.' })],
+          items: [
+            { id: 'c' + ++cid, b: 'card', slots: { media: [instC('image')], body: [instC('heading', { text: 'Visual editing' }), instC('text', { text: 'Edit the live page, not a copy.' })], actions: [instC('link')] } },
+            { id: 'c' + ++cid, b: 'card', slots: { media: [instC('icon')], body: [instC('heading', { text: 'Code-ready output' }), instC('text', { text: 'Every change becomes a patch or a prompt.' })], actions: [] } },
+            instC('stat', { text: '98%', sub: 'of edits need no code' })],
+          footer: [instC('button'), instC('link', { text: 'See all features →' })]
+        }
+      };
+    }
+    function walkC(fn, n = C.root, host = null, key = null) { fn(n, host, key); if (n.slots) for (const k in n.slots) n.slots[k].forEach((c) => walkC(fn, c, n, k)); }
+    const findC = (id) => { let r = null; walkC((n, h, k) => { if (n.id === id) r = { n, host: h, key: k }; }); return r; };
+    const slotDef = (b, key) => C.defs[b].slots.find((s) => s.key === key);
+    const isInside = (inner, outerId) => { const o = findC(outerId); let hit = false; if (o) walkC((n) => { if (n.id === inner) hit = true; }, o.n); return hit; };
+    function canAccept(path, kind, dragId) {
+      const [iid, key] = path.split(':'), host = findC(iid).n, sl = slotDef(host.b, key), def = C.defs[host.b];
+      if (!sl.on) return { ok: false, why: `${sl.name} is fixed in the ${def.name} template` };
+      if (!sl.accepts.includes(kind)) return { ok: false, why: `${sl.name} accepts ${sl.accepts.map((k) => CK[k].label).join(', ')}` };
+      if (dragId && isInside(iid, dragId)) return { ok: false, why: 'a block cannot go inside itself' };
+      const count = host.slots[key].filter((k) => k.id !== dragId).length;
+      if (count >= sl.max) return { ok: false, why: `${sl.name} is full (${sl.max} max)` };
+      return { ok: true, count, sl, def };
+    }
+    function cRender(inst, ed, d = 0) {
+      const nl = (k) => (ed ? '' : '\n' + '  '.repeat(k)), def = C.defs[inst.b];
+      if (def) {
+        const parts = def.slots.map((sl) => {
+          const kids = inst.slots[sl.key] || [];
+          const a = (sl.on ? ` data-heo-slot="${esc(sl.name)}"` : '') + (ed ? ` data-path="${inst.id}:${sl.key}"${sl.on ? '' : ' data-fixed'}` : '');
+          const add = ed && sl.on && !kids.length ? `<button type="button" class="slot-add" data-act="c-menu" data-v="${inst.id}:${sl.key}">+ ${esc(sl.name)}<small>${sl.accepts.map((k) => CK[k].label).join(' · ')}</small></button>` : '';
+          return `${nl(d + 1)}<div class="${sl.cls}"${a}>${kids.map((k) => cRender(k, ed, d + 2)).join('')}${add}${kids.length ? nl(d + 1) : ''}</div>`;
+        }).join('');
+        return `${nl(d)}<${def.tag} class="${def.cls}"${ed ? ` data-iid="${inst.id}"` : ''}>${parts}${nl(d)}</${def.tag}>`;
+      }
+      return nl(d) + leafMarkup({ kind: inst.b, text: inst.text, sub: inst.sub }, 'c-' + inst.b, ed ? ` data-iid="${inst.id}" data-leaf data-kind="${inst.b}"` : '', !ed);
+    }
+    function slotIndex(slotEl, x, y, dragId) {
+      const kids = [...slotEl.children].filter((c) => c.dataset.iid && c.dataset.iid !== dragId), cs = getComputedStyle(slotEl);
+      const flow = cs.display === 'grid' ? 'grid' : cs.display === 'flex' && !cs.flexDirection.startsWith('column') ? 'row' : 'column';
+      let index = 0; const rs = kids.map((k) => k.getBoundingClientRect());
+      rs.forEach((r) => { if (flow === 'column' ? y > r.top + r.height / 2 : flow === 'grid' ? y > r.bottom || (y >= r.top && x > r.left + r.width / 2) : x > r.left + r.width / 2) index++; });
+      let bar = null; const sr = slotEl.getBoundingClientRect();
+      if (!rs.length) bar = { left: sr.left, top: sr.top + sr.height / 2 - 1.5, width: sr.width, height: 3 };
+      else if (flow === 'column') { const yy = index === 0 ? rs[0].top - 3 : index === rs.length ? rs[rs.length - 1].bottom + 3 : (rs[index - 1].bottom + rs[index].top) / 2; bar = { left: sr.left, top: yy - 1.5, width: sr.width, height: 3 }; }
+      else { const r = rs[Math.min(index, rs.length - 1)], xx = index >= rs.length ? r.right + 6 : r.left - 6; bar = { left: xx - 1.5, top: r.top, width: 3, height: r.height }; }
+      return { index, bar };
+    }
+    function dropC(x, y, kind, dragId) {
+      const board = $('board'), dragEl = dragId ? board.querySelector(`[data-iid="${dragId}"]`) : null;
+      let first = null;
+      for (const e of document.elementsFromPoint(x, y)) {
+        let s = e.closest?.('[data-path]');
+        while (s && board.contains(s)) {
+          if (!(dragEl && dragEl.contains(s))) { const a = canAccept(s.dataset.path, kind, dragId); if (a.ok) return { ok: true, el: s, path: s.dataset.path, ...slotIndex(s, x, y, dragId), label: `Into ${a.def.name} › ${a.sl.name} · ${a.count + 1}/${a.sl.max}` }; first ??= { ok: false, el: s, label: a.why }; }
+          s = s.parentElement?.closest('[data-path]');
+        }
+        if (first) break;
+      }
+      return first;
+    }
+    function showDropC(op, x, y) {
+      clearInd(); document.querySelectorAll('[data-path].hot').forEach((s) => s.classList.remove('hot'));
+      if (!op) return;
+      if (op.ok) { op.el.classList.add('hot'); ind('bar', op.bar); }
+      ind('pill' + (op.ok ? '' : ' no'), { left: x + 16, top: y + 14 }, op.label);
+    }
+    function markC(kind, dragId) {
+      $('board').classList.add('dragging');
+      $('board').querySelectorAll('[data-path]').forEach((s) => { const ok = canAccept(s.dataset.path, kind, dragId).ok; s.classList.toggle('ok', ok); s.classList.toggle('no', !ok); });
+      document.querySelectorAll('.slot-chip').forEach((c) => { const ok = canAccept(c.dataset.v, kind, dragId).ok; c.classList.toggle('ok', ok); c.classList.toggle('no', !ok); });
+    }
+    function insertC(path, index, src) {
+      flip(() => {
+        let node;
+        if (src.id) { const f = findC(src.id); f.host.slots[f.key].splice(f.host.slots[f.key].indexOf(f.n), 1); node = f.n; } else node = instC(src.kind);
+        const [iid, key] = path.split(':'); findC(iid).n.slots[key].splice(index ?? 99, 0, node);
+        C.sel = { type: 'inst', id: node.id }; C.menu = null; render();
+      });
+    }
+    function downC(e) {
+      if (e.target.closest('[data-act]')) return;
+      const lib = e.target.closest('[data-lib]'), el = e.target.closest('#board [data-iid]'), slot = e.target.closest('#board [data-path]');
+      if (!lib && !el && !slot) return;
+      if (!lib && !el) { C.sel = { type: 'slot', path: slot.dataset.path }; render(); return; }
+      e.preventDefault();
+      const sx = e.clientX, sy = e.clientY, src = lib ? { kind: lib.dataset.lib } : { id: el.dataset.iid };
+      if (src.id === C.root.id) { C.sel = { type: 'inst', id: src.id }; render(); return; }
+      const kind = src.kind || findC(src.id).n.b;
+      let g = null, op = null;
+      drag = {
+        move(ev) {
+          if (!g && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 4) { g = ghost(CK[kind].label); el?.classList.add('dragging-src'); markC(kind, src.id); }
+          if (!g) return; placeGhost(g, ev); op = dropC(ev.clientX, ev.clientY, kind, src.id); showDropC(op, ev.clientX, ev.clientY);
+        },
+        up() {
+          clearInd(); el?.classList.remove('dragging-src');
+          if (!g) {
+            if (src.id) { C.sel = { type: 'inst', id: src.id }; return render(); }
+            if (C.sel?.type === 'slot' && canAccept(C.sel.path, kind).ok) return insertC(C.sel.path, null, src);
+            return toast(`Drag ${CK[kind].label} onto a slot, or select a slot that accepts it first.`);
+          }
+          g.remove();
+          if (op?.ok) insertC(op.path, op.index, src); else render();
+        },
+      };
+    }
+    function inspectorC() {
+      const s = C.sel;
+      if (!s) return `<p class="hint">Drag a block from the library: slots that accept it light up, the others dim and say why. Click a slot's tag to edit it.</p>`;
+      if (s.type === 'slot') {
+        const [iid, key] = s.path.split(':'), host = findC(iid).n, def = C.defs[host.b], sl = slotDef(host.b, key);
+        let uses = 0; walkC((n) => { if (n.b === host.b) uses++; });
+        return `<h3>Slot · ${esc(sl.name)} <span class="dim">in ${def.name}</span></h3>
+      <div class="field"><label>Name</label><input type="text" data-k="c-sname" value="${esc(sl.name)}"></div>
+      <div class="field"><label>Accepts</label><div class="chips">${['card', ...C_LEAVES].map((k) => `<button type="button" class="chip ${sl.accepts.includes(k) ? 'on' : ''}" data-act="c-acc" data-v="${k}" aria-pressed="${sl.accepts.includes(k)}">${CK[k].label}</button>`).join('')}</div></div>
+      <div class="field"><label>Max items</label><div class="seg">${[1, 2, 3, 4, 6].map((m) => `<button type="button" class="${sl.max === m ? 'on' : ''}" data-act="c-max" data-v="${m}">${m}</button>`).join('')}</div></div>
+      <div class="field"><label>Layout</label><span class="ro">from <code>.${sl.cls}</code> · ${sl.layout}</span></div>
+      <div class="field"><label>When empty</label><span class="ro">a placeholder here · hidden on the page</span></div>
+      <label class="switch"><input type="checkbox" data-act="c-on" data-v="${host.b}:${key}" ${sl.on ? 'checked' : ''}> Exposed as a slot</label>
+      <p class="hint">Part of the ${def.name} definition: applies to ${uses} instance${uses > 1 ? 's' : ''}.</p>`;
+      }
+      const f = findC(s.id); if (!f) return '';
+      const n = f.n, def = C.defs[n.b], where = f.host ? `in ${C.defs[f.host.b].name} › ${slotDef(f.host.b, f.key).name}` : 'on the page';
+      if (def) return `<h3>${def.name} <span class="dim">${where}</span></h3>
+    <p class="hint">Any inner container of a block can be a slot. Turn one off and its current content is frozen into the template.</p>
+    ${def.slots.map((sl) => `<div class="slot-row"><span><b>${esc(sl.name)}</b> · ${n.slots[sl.key].length}/${sl.max}<br><small>.${sl.cls} · ${sl.accepts.map((k) => CK[k].label).join(', ')}</small></span><label class="switch" style="margin:0"><input type="checkbox" data-act="c-on" data-v="${n.b}:${sl.key}" ${sl.on ? 'checked' : ''}> slot</label></div>`).join('')}
+    ${f.host ? '<div class="field"><label></label><div class="seg"><button type="button" data-act="c-remove">Remove</button></div></div>' : ''}`;
+      return `<h3>${CK[n.b].label} <span class="dim">${where}</span></h3>
+    ${n.text != null ? `<div class="field"><label>Text</label><input type="text" data-k="c-text" value="${esc(n.text)}"></div>` : ''}
+    <div class="field"><label></label><div class="seg"><button type="button" data-act="c-remove">Remove</button></div></div>`;
+    }
+    function stageC() {
+      $('stage').innerHTML = `<div class="ov" id="ov"></div><div class="stage-in"><div class="board-col"><div class="board-label"><b>Feature section</b> container block · 3 slots, one of them holding Cards with 3 slots each<span class="tag on">nested slots</span></div><div class="page c-host" id="board" style="width:720px"><style>${C_CSS}</style>${cRender(C.root, true)}</div></div></div>`;
+      const board = $('board');
+      board.querySelectorAll('[data-path]').forEach((s) => {
+        const [iid, key] = s.dataset.path.split(':'), host = findC(iid).n, sl = slotDef(host.b, key);
+        if (C.sel?.type === 'slot' && C.sel.path === s.dataset.path) s.classList.add('sel');
+        if (!sl.on) return;
+        const p = rel(s.getBoundingClientRect()), chip = document.createElement('button');
+        chip.type = 'button'; chip.className = 'slot-chip' + (C.sel?.path === s.dataset.path ? ' sel' : ''); chip.dataset.act = 'c-slot'; chip.dataset.v = s.dataset.path;
+        chip.textContent = `${sl.name} · ${host.slots[key].length}/${sl.max}`; chip.style.left = p.x - 3 + 'px'; chip.style.top = p.y + 'px';
+        $('ov').append(chip);
+      });
+      if (C.sel?.type === 'inst') board.querySelector(`[data-iid="${C.sel.id}"]`)?.classList.add('isel');
+    }
+    function codeC() {
+      const s = C.sel, f = s?.type === 'inst' ? findC(s.id) : null;
+      const b = s?.type === 'slot' ? findC(s.path.split(':')[0]).n.b : f && C.defs[f.n.b] ? f.n.b : 'card', def = C.defs[b];
+      const tpl = `<${def.tag} class="${def.cls}">\n${def.slots.map((sl) => `  <div class="${sl.cls}"${sl.on ? ` data-heo-slot="${sl.name}"` : ''}>${sl.on ? '' : '…fixed content…'}</div>`).join('\n')}\n</${def.tag}>`;
+      const spec = JSON.stringify({ id: b, kind: 'container', slots: Object.fromEntries(def.slots.filter((x) => x.on).map((x) => [x.name, { accepts: x.accepts, max: x.max }])) }, null, 2);
+      $('code').outerHTML = codeSec({ page: cRender(C.root, false).trim(), template: tpl, slots: spec, css: C_CSS }, ` <span class="dim">· template and slots of ${def.name}</span>`);
+    }
+    function renderC() {
+      if (!C.root) seedC();
+      $('rail').innerHTML = `<div class="sec"><h3>Containers</h3><div class="prims">${primBtn('card', 'data-lib')}</div></div>
+    <div class="sec"><h3>Content</h3><div class="prims">${['heading', 'text', 'badge', 'image', 'icon', 'stat', 'quote'].map((k) => primBtn(k, 'data-lib')).join('')}</div></div>
+    <div class="sec"><h3>Actions</h3><div class="prims">${['button', 'link'].map((k) => primBtn(k, 'data-lib')).join('')}</div><p class="hint">Click a block to add it to the selected slot.</p></div>`;
+      stageC();
+      $('panel').innerHTML = `<div class="sec">${inspectorC()}</div><div id="code"></div><div class="sec"><pre class="state" id="state"></pre></div>`;
+      codeC();
+      const slots = {}; walkC((n) => { if (n.slots) for (const k in n.slots) slots[`${n.b}#${n.id}.${k}`] = n.slots[k].map((c) => c.b).join(','); });
+      showState({ variant: 'C', sel: C.sel, slots, defs: Object.fromEntries(Object.entries(C.defs).map(([k, d]) => [k, d.slots.map((s) => `${s.name}${s.on ? '' : '(fixed)'}:${s.accepts.join('|')}≤${s.max}`)])) });
+    }
+    function menuC(path, anchor) {
+      document.querySelector('.menu')?.remove();
+      const [iid, key] = path.split(':'), sl = slotDef(findC(iid).n.b, key), r = anchor.getBoundingClientRect();
+      const m = document.createElement('div'); m.className = 'menu'; m.setAttribute('role', 'menu');
+      m.innerHTML = sl.accepts.map((k) => `<button type="button" role="menuitem" data-act="c-add" data-v="${path}|${k}">${CK[k].glyph} ${CK[k].label}</button>`).join('');
+      Object.assign(m.style, { left: r.left + 'px', top: r.bottom + 4 + 'px' }); document.body.append(m); m.querySelector('button')?.focus();
+    }
+
+    /* =================== wiring =================== */
+    let drag = null;
+    function mount() { $('app').innerHTML = `<aside class="rail" id="rail" aria-label="Library"></aside><section class="stage" id="stage" aria-label="Canvas"></section><aside class="panel" id="panel" aria-label="Inspector and code"></aside>`; }
+    function render() {
+      ({ A: renderA, B: renderB, C: renderC })[state.variant]();
+      const v = VARIANTS.find((x) => x.k === state.variant);
+      $('proto-label').textContent = `${v.k} — ${v.name}`; $('vname').textContent = v.k; $('q').textContent = v.q;
+    }
+    function go(step) {
+      const i = VARIANTS.findIndex((v) => v.k === state.variant);
+      state.variant = VARIANTS[(i + step + VARIANTS.length) % VARIANTS.length].k;
+      const url = new URL(location.href); url.searchParams.set('variant', state.variant); history.replaceState(null, '', url);
+      clearInd(); mount(); render();
+    }
+    document.addEventListener('pointerdown', (e) => { if (e.button !== 0 || !e.target.closest('main')) return; ({ A: downA, B: downB, C: downC })[state.variant](e); });
+    document.addEventListener('pointermove', (e) => drag?.move?.(e));
+    document.addEventListener('pointerup', (e) => { const d = drag; drag = null; d?.up?.(e); });
+    document.addEventListener('mouseover', (e) => { if (state.variant !== 'A') return; const c = e.target.closest('[data-cand]'); if (c) previewA(+c.dataset.cand); else document.querySelector('#ov .preview')?.remove(); });
+    document.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-act]');
+      if (!e.target.closest('.menu')) document.querySelector('.menu')?.remove();
+      if (!a) return;
+      const v = a.dataset.v, nb = B.sel && findB(B.sel);
+      const bset = (fn) => { flip(() => { fn(); normalizeB(B.root); render(); }); };
+      switch (a.dataset.act) {
+        case 'code-tab': state.codeTab = v; render(); break;
+        case 'copy': navigator.clipboard?.writeText(state.lastCode); toast('Copied'); break;
+        case 'a-seed': seedA(v); render(); break;
+        case 'a-apply': flip(() => { A.mode = 'applied'; A.pick = +v; A.sel = null; render(); }); break;
+        case 'a-sketch': flip(() => { readBack(); A.mode = 'sketch'; render(); }); break;
+        case 'a-save': {
+          const PROP = { heading: 'title', text: 'body', button: 'cta-label', image: 'image-src', badge: 'badge', stat: 'value', icon: 'icon' };
+          toast(`Saved <b>feature-card</b> to the library · props: ${[...new Set(A.items.map((i) => PROP[i.kind]))].join(', ')}`); break;
+        }
+        case 'b-select': B.sel = v; render(); break;
+        case 'b-dir': bset(() => { nb.dir = v; if (v === 'grid') nb.cols ||= 2; if (v === 'row' && nb.align === 'stretch') nb.align = 'center'; }); break;
+        case 'b-gap': bset(() => { nb.gap = v || null; }); break;
+        case 'b-pad': bset(() => { nb.pad = v || null; }); break;
+        case 'b-align': bset(() => { nb.align = v; }); break;
+        case 'b-cols': bset(() => { nb.cols = +v; }); break;
+        case 'b-size': bset(() => { nb.size = v; }); break;
+        case 'b-corner': bset(() => { const [vv, h] = v.split('-'); nb.pin.v = vv; nb.pin.h = h; }); break;
+        case 'b-unwrap': bset(() => { const p = parentB(nb.id); nb.children.forEach((k) => delete k.pin); p.children.splice(p.children.indexOf(nb), 1, ...nb.children); B.sel = p.id; }); break;
+        case 'b-remove': bset(() => { const p = parentB(nb.id); removeB(nb.id); B.sel = p.id; }); break;
+        case 'c-slot': C.sel = { type: 'slot', path: v }; render(); break;
+        case 'c-menu': C.sel = { type: 'slot', path: v }; render(); menuC(v, document.querySelector(`[data-act="c-slot"][data-v="${v}"]`) || $('board')); e.stopPropagation(); break;
+        case 'c-add': { const [path, k] = v.split('|'); document.querySelector('.menu')?.remove(); if (canAccept(path, k).ok) insertC(path, null, { kind: k }); break; }
+        case 'c-acc': case 'c-max': {
+          const [iid, key] = C.sel.path.split(':'), sl = slotDef(findC(iid).n.b, key);
+          if (a.dataset.act === 'c-max') sl.max = +v; else sl.accepts = sl.accepts.includes(v) ? sl.accepts.filter((x) => x !== v) : [...sl.accepts, v];
+          render(); break;
+        }
+        case 'c-on': { const [b, key] = v.split(':'); slotDef(b, key).on = a.checked; render(); break; }
+        case 'c-remove': { const f = findC(C.sel.id); flip(() => { f.host.slots[f.key].splice(f.host.slots[f.key].indexOf(f.n), 1); C.sel = null; render(); }); break; }
+      }
+    });
+    document.addEventListener('input', (e) => {
+      const k = e.target.dataset.k; if (!k) return;
+      if (k === 'b-text') { findB(B.sel).text = e.target.value; stageB(); codeB(); }
+      if (k === 'c-text') { findC(C.sel.id).n.text = e.target.value; stageC(); codeC(); }
+      if (k === 'c-sname') { const [iid, key] = C.sel.path.split(':'); slotDef(findC(iid).n.b, key).name = e.target.value.replace(/[^\w-]/g, '') || key; stageC(); codeC(); }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { document.querySelector('.menu')?.remove(); clearInd(); return; }
+      if (document.activeElement?.matches('input, textarea, select, [contenteditable]')) return;
+      const t = e.target;
+      if ((e.key === 'Enter' || e.key === ' ') && t.matches?.('[role=button][data-act]')) { e.preventDefault(); t.click(); return; }
+      if ((e.key === 'Enter' || e.key === ' ') && t.matches?.('[data-prim],[data-lib]')) {
+        e.preventDefault(); const k = t.dataset.prim || t.dataset.lib;
+        if (state.variant === 'A') addItemA(k);
+        else if (state.variant === 'B') { const sel = B.sel && findB(B.sel), into = sel && sel.t === 'frame' && sel.dir !== 'layer' ? sel : B.root; applyB({ type: 'inside', parent: into, index: into.children.length }, { kind: k }); }
+        else if (C.sel?.type === 'slot' && canAccept(C.sel.path, k).ok) insertC(C.sel.path, null, { kind: k });
+        else toast('Select a slot that accepts it first.');
+        return;
+      }
+      if (state.variant === 'A' && A.mode === 'sketch') {
+        if (e.key === 'Enter' && A.cands.length) { e.preventDefault(); flip(() => { A.mode = 'applied'; A.pick = 0; A.sel = null; render(); }); return; }
+        if ((e.key === 'Backspace' || e.key === 'Delete') && A.sel) { A.items = A.items.filter((i) => i.id !== A.sel); A.sel = null; render(); return; }
+      }
+      if (state.variant === 'B' && (e.key === 'Backspace' || e.key === 'Delete') && B.sel && B.sel !== B.root.id) { const p = parentB(B.sel); flip(() => { removeB(B.sel); normalizeB(B.root); B.sel = p.id; render(); }); return; }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') go(e.key === 'ArrowLeft' ? -1 : 1);
+    });
+    document.querySelectorAll('.proto-bar [data-step]').forEach((b) => b.addEventListener('click', () => go(+b.dataset.step)));
+    $('theme').addEventListener('click', () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = state.theme; });
+    addEventListener('resize', () => { if (drag) return; render(); runSim(); });
+
+    /* ---- boot + screenshot presets ---- */
+    seedA(params.get('seed') || 'card');
+    if (params.get('mode') === 'applied') A.mode = 'applied';
+    mount(); render();
+    const sim = params.get('sim');
+    function runSim() {
+      if (!sim) return;
+      clearInd(); document.querySelectorAll('.ghost').forEach((g) => g.remove());
+      if (state.variant === 'B') {
+        const b = $('board'), id = sim === 'pin' ? B.root.children[0].id : B.root.children[1].id, r = b.querySelector(`[data-id="${id}"]`).getBoundingClientRect();
+        const x = sim === 'pin' ? r.left + r.width * 0.72 : r.left + 6, y = sim === 'pin' ? r.top + r.height * 0.3 : r.top + r.height / 2, kind = sim === 'pin' ? 'badge' : 'icon';
+        const g = ghost(KIND[kind].label); placeGhost(g, { clientX: x, clientY: y }); showDropB(dropB(x, y, kind), x, y);
+      }
+      if (state.variant === 'C' && sim === 'drag') {
+        const s = $('board').querySelector('[data-path$=":actions"]'), r = s.getBoundingClientRect(), x = r.right - 10, y = r.top + r.height / 2;
+        markC('button'); const g = ghost('Button'); placeGhost(g, { clientX: x, clientY: y }); showDropC(dropC(x, y, 'button'), x, y);
+      }
+    }
+    runSim();
+    if (params.get('shot')) $('out').textContent = 'RESULTS:{"ok":true}:END';
+  </script>
+</body>
+
+</html>

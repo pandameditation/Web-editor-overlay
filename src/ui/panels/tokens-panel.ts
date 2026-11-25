@@ -1,6 +1,7 @@
 import { css, html, nothing, type TemplateResult } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
+import { styleMap } from 'lit/directives/style-map.js';
 import { normalizeClassName } from '../../core/classes.js';
 import { designRuleKey } from '../../core/rules.js';
 import { labelFor } from '../../core/dom.js';
@@ -37,17 +38,67 @@ import { CSS_PROPERTIES } from '../../core/css.js';
 import { EDITABLE_STATES, slotForMedia, slotsWith, type SizeSlot } from '../../core/breakpoints.js';
 import { normalizeMedia } from '../../core/rules.js';
 import { sizeStripStyles } from './styles/size-strip.js';
+import { cardArtStyles, tokensArt, TOKENS_HUE, type TokensSection } from './styles/card-art.js';
 import '../controls/search-field.js';
 import '../controls/segmented.js';
 import { classNameIssues, selectorIssues, type FieldIssue } from '../../core/validation.js';
 import { field, fieldLabel, FormErrors } from '../form-errors.js';
 
-/** Which of the three registries the panel's search is scoped to. */
-type Facet = 'all' | 'tokens' | 'classes' | 'rules';
+/** The three registries the chips show or hide. */
+type Family = 'tokens' | 'classes' | 'rules';
+
+/** The steps a scale of tokens is named in ("space-md"), smallest first. */
+const SCALE = ['3xs', '2xs', 'xs', 'sm', 'md', 'lg', 'xl', '2xl', '3xl', '4xl'];
+
+/** What "+ Add" starts a new token of a group with when the group has no scale to continue. */
+const FIRST_OF: Partial<Record<TokenGroup, string>> = {
+  color: 'accent',
+  space: 'space-md',
+  size: 'size-content',
+  radius: 'radius-md',
+  shadow: 'shadow-card',
+  font: 'text-base',
+  border: 'border-hair',
+  motion: 'duration-fast',
+};
+
+/**
+ * What typing a value says about its group, for "name: value" typed in the search: a colour, a
+ * duration, a border, a shadow, else by the name, else a length (a size from 200px up, else space).
+ */
+function guessGroup(value: string, name: string): TokenGroup {
+  const v = value.trim().toLowerCase();
+  const n = name.toLowerCase();
+  if (/^(#|rgba?\(|hsla?\(|oklch\(|oklab\(|lab\(|lch\(|color\()/.test(v)) return 'color';
+  if (/^-?\d*\.?\d+m?s$/.test(v) || /^(cubic-bezier|steps|ease)/.test(v)) return 'motion';
+  if (/\b(solid|dashed|dotted|double)\b/.test(v)) return 'border';
+  if (/(^|\s)-?\d+(px)?\s+-?\d+(px)?\s+-?\d+(px)?/.test(v) && /(#|rgba?|hsla?|oklch)/.test(v)) return 'shadow';
+  if (/radius|round/.test(n)) return 'radius';
+  if (/shadow|elevation/.test(n)) return 'shadow';
+  if (/font|text|leading|weight|family|type/.test(n) || /^[a-z"'][\w\s"'-]*,/.test(v)) return 'font';
+  if (/^-?\d*\.?\d+(px|rem|em|%|vw|vh|ch)?$/.test(v)) return (parseFloat(v) || 0) >= 200 && !/rem|em/.test(v) ? 'size' : 'space';
+  if (/color|colour|ink|bg|surface/.test(n)) return 'color';
+  return 'other';
+}
+
+/** The element, short, for a chip and a head: its tag and first class ("p.card"), else its id. */
+function shortLabel(el: HTMLElement): string {
+  const tag = el.tagName.toLowerCase();
+  const name = Array.from(el.classList).find((one) => !one.startsWith('heo-'));
+  return name ? `${tag}.${name}` : el.id ? `${tag}#${el.id}` : tag;
+}
+
+/** Whether what is typed is a value by itself (a colour, a length, a duration), not a name. */
+function looksLikeValue(text: string): boolean {
+  return /^(#[0-9a-f]{3,8}|rgba?\(|hsla?\(|oklch\(|oklab\(|-?\d+(\.\d+)?(px|rem|em|ms|s|%|vw|vh)?(\s|$))/i.test(text.trim());
+}
 
 const DIMENSIONAL_GROUPS = new Set<TokenGroup>(['space', 'size', 'radius']);
 
 const openGroups = new Set<string>(['component', 'color', 'space', 'classes', 'rules']);
+
+/** Where the new-token form is: under the search (what was typed), or at the foot of a group. */
+type DraftAt = 'search' | TokenGroup;
 
 /**
  * The design system panel: tokens, reusable classes and CSS rules.
@@ -78,7 +129,171 @@ export class HeoTokensPanel extends HeoElement {
     ClassEditor.styles,
     RuleEditor.styles,
     sizeStripStyles,
+    cardArtStyles,
     css`
+      /*
+       * The chips under the search: what the panel shows. The element's own (alone, when pressed),
+       * then each registry, with how many match; re-reading the stylesheets is the row's last icon.
+       */
+      /* One row: the element's chip gives way (its name ellipsed), the others and re-read do not. */
+      .chips {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        min-width: 0;
+      }
+      .chip-t {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        min-width: 0;
+        height: 24px;
+        padding: 0 8px;
+        border: 1px solid var(--heo-line-strong);
+        border-radius: 999px;
+        background: transparent;
+        color: var(--heo-text-dim);
+        font: inherit;
+        font-size: 11px;
+        cursor: pointer;
+        transition: background var(--heo-fast), color var(--heo-fast), border-color var(--heo-fast);
+      }
+      .chip-t:hover {
+        color: var(--heo-text);
+        background: var(--heo-hover);
+      }
+      .chip-t[aria-pressed='true'] {
+        border-color: var(--heo-accent-line);
+        background: var(--heo-accent-soft);
+        color: var(--heo-text);
+      }
+      .chip-t:focus-visible,
+      .rescan:focus-visible,
+      .addfoot:focus-visible,
+      .kinds button:focus-visible {
+        outline: 2px solid var(--heo-focus-ring);
+        outline-offset: 1px;
+      }
+      .chip-t b {
+        color: var(--heo-text-faint);
+        font-weight: 600;
+      }
+      .chip-t[aria-pressed='true'] b {
+        color: var(--heo-accent-text);
+      }
+      .rescan {
+        display: grid;
+        flex: none;
+        place-items: center;
+        width: 26px;
+        height: 24px;
+        margin-left: auto;
+        border: 0;
+        border-radius: var(--heo-r-sm);
+        background: transparent;
+        color: var(--heo-text-dim);
+        cursor: pointer;
+      }
+      .rescan:hover {
+        background: var(--heo-hover);
+        color: var(--heo-text);
+      }
+      .none-shown {
+        margin: 0;
+        padding: 14px 12px;
+      }
+
+      /* "+ Add color · accent": a group's foot, the next token on its scale shown before it is made. */
+      .addfoot {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        width: 100%;
+        height: 30px;
+        margin-top: 6px;
+        padding: 0 10px;
+        border: 1px dashed var(--heo-line-strong);
+        border-radius: var(--heo-r-sm);
+        background: transparent;
+        color: var(--heo-text-dim);
+        font: inherit;
+        font-size: 11px;
+        text-align: left;
+        cursor: pointer;
+      }
+      .addfoot:hover {
+        border-color: var(--heo-accent-line);
+        color: var(--heo-text);
+      }
+      .addfoot .nx {
+        min-width: 0;
+        margin-left: auto;
+        overflow: hidden;
+        color: var(--heo-text-faint);
+        font-family: var(--heo-mono);
+        font-size: 10px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      /* The groups with no token yet, in one line: each a way to start one. */
+      .kinds {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 5px;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--heo-line);
+        color: var(--heo-text-faint);
+        font-size: 11px;
+      }
+      .kinds button {
+        height: 22px;
+        padding: 0 8px;
+        border: 1px dashed var(--heo-line-strong);
+        border-radius: 999px;
+        background: transparent;
+        color: var(--heo-text-dim);
+        font: inherit;
+        cursor: pointer;
+      }
+      .kinds button:hover {
+        border-color: var(--heo-accent-line);
+        color: var(--heo-text);
+      }
+      /* The new token's form: a name, a value, then Add; under the search it says which group too. */
+      .draft {
+        margin-top: 6px;
+      }
+      .draft.at-search {
+        margin: 0 12px 10px;
+      }
+      .draft .dhead {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--heo-text-dim);
+        font-size: 10.5px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      .draft .dhead .x {
+        margin-left: auto;
+      }
+      .draft .dacts {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .draft .dacts .hint {
+        margin: 0;
+      }
+      .token .used.here {
+        color: var(--heo-accent-text);
+      }
+
       /* Text styles: each drawn in its own look, then the picked one's rows. */
       .tstyles {
         display: grid;
@@ -345,17 +560,6 @@ export class HeoTokensPanel extends HeoElement {
         padding-bottom: 16px;
       }
 
-      .bar {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        padding: 10px 12px;
-        border-bottom: 1px solid var(--heo-line);
-      }
-      .bar .spacer {
-        flex: 1 1 auto;
-      }
-
       /* The search and its scope, directly under the counts bar and above everything it
          narrows, so the thing doing the filtering sits over the thing being filtered. */
       .find {
@@ -487,8 +691,12 @@ export class HeoTokensPanel extends HeoElement {
 
   /** What the panel is being searched for. Empty shows everything. */
   @state() private query = '';
-  /** Which registry the search and its action are about. */
-  @state() private facet: Facet = 'all';
+  /** Which registries are on screen: the chips. All three by default. */
+  @state() private families: Record<Family, boolean> = { tokens: true, classes: true, rules: true };
+  /** The element's chip pressed: only the tokens the selected element uses. */
+  @state() private onlyHere = false;
+  /** Where the new-token form is open, if anywhere. */
+  @state() private draftAt: DraftAt | null = null;
   @state() private newName = '';
   @state() private newValue = '';
   /**
@@ -505,8 +713,9 @@ export class HeoTokensPanel extends HeoElement {
   /** The search box's add action: a class or a rule straight from what was typed. */
   protected queryForm = new FormErrors(this, () => {
     const seed = this.query.trim();
-    if (this.facet === 'classes') return classNameIssues('tokens-query', seed);
-    if (this.facet === 'rules' && seed) return selectorIssues('tokens-query', seed);
+    const makes = this.#queryMakes();
+    if (makes === 'class') return classNameIssues('tokens-query', seed);
+    if (makes === 'rule' && seed) return selectorIssues('tokens-query', seed);
     return [];
   });
 
@@ -593,36 +802,24 @@ export class HeoTokensPanel extends HeoElement {
     const el = this.editor.selected;
     const usage = this.editor.tokens.usage();
 
-    return html`
-      <div class="bar">
-        <span class="chip">${icon('droplet', 11)} ${this.editor.tokens.size} tokens</span>
-        <span class="chip">${icon('blocks', 11)} ${this.editor.classes.size} classes</span>
-        ${this.editor.rules.size
-        ? html`<span class="chip">${icon('code', 11)} ${this.editor.rules.size} rules</span>`
-        : nothing}
-        <span class="spacer"></span>
-        <button
-          class="btn sm"
-          type="button"
-          title="Re-read tokens and classes from the page's stylesheets"
-          @click=${() => void this.#rescan()}
-        >
-          ${icon('refresh', 12)}
-        </button>
-      </div>
+    const here = new Set(el ? this.editor.tokens.usedBy(el).map((token) => token.name) : []);
+    const onlyHere = this.onlyHere && Boolean(el);
+    const nothingShown = !onlyHere && !this.families.tokens && !this.families.classes && !this.families.rules;
 
+    return html`
       ${this.#renderFind()}
-      ${this.#shows('tokens') && el ? this.#renderComponentTokens(el, usage) : nothing}
-      ${this.#shows('tokens') && !this.query ? this.#renderCreate() : nothing}
+      ${this.draftAt === 'search' ? this.#renderDraft('search') : nothing}
+      ${el && (onlyHere || this.families.tokens) ? this.#renderComponentTokens(el, usage, here) : nothing}
       ${this.#shows('tokens')
-        ? TOKEN_GROUPS.map((group) => this.#renderGroup(group, usage)).filter(Boolean)
+        ? html`${TOKEN_GROUPS.map((group) => this.#renderGroup(group, usage, here)).filter(Boolean)}${this.#renderKinds()}`
         : nothing}
       ${this.#shows('classes') ? this.#renderTextStyles() : nothing}
       ${this.#shows('classes') ? this.#renderFonts() : nothing}
       ${this.#shows('classes') ? this.#renderClassList(el) : nothing}
       ${this.#shows('rules') ? this.#renderRules(el) : nothing}
-      ${this.query ? this.#renderNoMatches() : nothing}
-      ${this.#renderTransfer()}
+      ${this.query && !onlyHere && this.draftAt !== 'search' ? this.#renderNoMatches() : nothing}
+      ${nothingShown ? html`<p class="hint none-shown">Nothing is shown. Pick Tokens, Classes or Rules above.</p>` : nothing}
+      ${onlyHere ? nothing : this.#renderTransfer()}
     `;
   }
 
@@ -642,46 +839,70 @@ export class HeoTokensPanel extends HeoElement {
    */
   #renderFind(): TemplateResult {
     const counts = this.#counts();
-    const total =
-      (this.#shows('tokens') ? counts.tokens : 0) +
-      (this.#shows('classes') ? counts.classes : 0) +
-      (this.#shows('rules') ? counts.rules : 0);
+    const el = this.editor.selected;
+    const onlyHere = this.onlyHere && Boolean(el);
+    const total = onlyHere
+      ? this.#matchTokens(el ? this.editor.tokens.usedBy(el) : []).length
+      : (this.#shows('tokens') ? counts.tokens : 0) +
+        (this.#shows('classes') ? counts.classes : 0) +
+        (this.#shows('rules') ? counts.rules : 0);
+    const chip = (family: Family, label: string, count: number): TemplateResult => html`<button
+      class="chip-t"
+      type="button"
+      data-chip=${family}
+      aria-pressed=${this.families[family] ? 'true' : 'false'}
+      title=${`${this.families[family] ? 'Hide' : 'Show'} ${label.toLowerCase()}`}
+      ?disabled=${onlyHere}
+      @click=${() => {
+        this.families = { ...this.families, [family]: !this.families[family] };
+      }}
+    >${label} <b>${count}</b></button>`;
 
     return html`<div class="find">
       <heo-search-field
         ${field(this.queryForm, 'tokens-query')}
-        label="Search the design system"
-        placeholder="Search tokens, classes and rules…"
+        label="Search the design system, or add a token"
+        placeholder="Search, or type  name: value  to add"
         .value=${this.query}
         .count=${total}
         action=${this.#addLabel()}
         action-icon="plus"
         action-compact
-        @search-input=${(event: CustomEvent<{ value: string }>) => {
-        this.query = event.detail.value;
-      }}
+        @search-input=${(event: CustomEvent<{ value: string }>) => this.#onQuery(event.detail.value)}
         @search-submit=${() => this.#addFromQuery()}
       ></heo-search-field>
       ${this.queryForm.error('tokens-query')}
-      <heo-segmented
-        .options=${[
-        { value: 'all', label: 'All' },
-        { value: 'tokens', label: `Tokens${counts.tokens ? ` ${counts.tokens}` : ''}` },
-        { value: 'classes', label: `Classes${counts.classes ? ` ${counts.classes}` : ''}` },
-        { value: 'rules', label: `Rules${counts.rules ? ` ${counts.rules}` : ''}` },
-      ]}
-        .value=${this.facet}
-        label="What to search"
-        @segment-change=${(event: CustomEvent<{ value: string }>) => {
-        this.facet = (event.detail.value || 'all') as Facet;
-      }}
-      ></heo-segmented>
+      <div class="chips" role="group" aria-label="What the panel shows">
+        ${el
+          ? html`<button
+              class="chip-t"
+              type="button"
+              data-chip="here"
+              aria-pressed=${onlyHere ? 'true' : 'false'}
+              aria-label=${`Only the tokens ${shortLabel(el)} uses`}
+              title=${onlyHere ? 'Show the whole design system again' : `Only the tokens ${labelFor(el)} uses`}
+              @click=${() => {
+              this.onlyHere = !onlyHere;
+            }}
+            >${icon('cursor', 11)}<b>${this.editor.tokens.usedBy(el).length}</b></button>`
+          : nothing}
+        ${chip('tokens', 'Tokens', counts.tokens)}
+        ${chip('classes', 'Classes', counts.classes)}
+        ${chip('rules', 'Rules', counts.rules)}
+        <button
+          class="rescan"
+          type="button"
+          title="Re-read tokens and classes from the page's stylesheets"
+          aria-label="Re-read the page's stylesheets"
+          @click=${() => void this.#rescan()}
+        >${icon('refresh', 12)}</button>
+      </div>
     </div>`;
   }
 
-  /** Whether a family of things is on screen, given the facet. */
-  #shows(family: 'tokens' | 'classes' | 'rules'): boolean {
-    return this.facet === 'all' || this.facet === family;
+  /** Whether a registry is on screen: its chip on, and the element's chip off. */
+  #shows(family: Family): boolean {
+    return this.families[family] && !(this.onlyHere && this.editor.selected);
   }
 
   /** How many of each family match the query, for the strip and the field's count. */
@@ -736,13 +957,55 @@ export class HeoTokensPanel extends HeoElement {
     );
   }
 
-  /** What the action would make, named after the facet so the button never has to guess. */
+  /**
+   * What the search's + makes of what is typed. A token unless only one other registry is shown:
+   * "name: value" or a bare value is a token whatever is shown, and so is a name, since a class or a
+   * rule each has its own composer in its section. With only Classes on, a class; only Rules, a rule.
+   */
+  #queryMakes(): 'token' | 'class' | 'rule' {
+    if (this.#typedToken()) return 'token';
+    const { tokens, classes, rules } = this.families;
+    if (!tokens && classes && !rules) return 'class';
+    if (!tokens && !classes && rules) return 'rule';
+    return 'token';
+  }
+
+  /**
+   * A token read out of the search: "name: value" (or "--name: value", or "name = value"), or a bare
+   * value given the next free name of the group it looks like. Null for anything else.
+   */
+  #typedToken(): { name: string; value: string; group: TokenGroup } | null {
+    const text = this.query.trim();
+    if (!text) return null;
+    const pair = /^-{0,2}([A-Za-z_][\w-]*)\s*[:=]\s*(.+)$/.exec(text);
+    if (pair) return { name: pair[1]!, value: pair[2]!.trim(), group: guessGroup(pair[2]!, pair[1]!) };
+    if (looksLikeValue(text)) {
+      const group = guessGroup(text, '');
+      return { name: this.#nextName(group).name, value: text, group };
+    }
+    return null;
+  }
+
+  /** What is typed, as the search's input: the draft under it follows a typed token. */
+  #onQuery(value: string): void {
+    this.query = value;
+    const typed = this.#typedToken();
+    if (typed) {
+      this.#openDraft('search', typed);
+      return;
+    }
+    if (this.draftAt === 'search') this.draftAt = null;
+  }
+
+  /** The search's action, named after what it would make so the button never has to guess. */
   #addLabel(): string {
     const seed = this.query.trim();
-    switch (this.facet) {
-      case 'classes':
+    const typed = this.#typedToken();
+    if (typed) return `Create the --${typed.name} token`;
+    switch (this.#queryMakes()) {
+      case 'class':
         return seed ? `Create the .${normalizeClassName(seed) || seed} class` : 'Create a class';
-      case 'rules':
+      case 'rule':
         return seed ? `Create a rule for ${seed}` : 'Create a rule';
       default:
         return seed ? `Create the --${seed.replace(/^--/, '')} token` : 'Create a token';
@@ -750,20 +1013,25 @@ export class HeoTokensPanel extends HeoElement {
   }
 
   /**
-   * Create whatever the facet is about, seeded with what was typed.
-   *
-   * A class and a rule can be made from a name alone, so they are made. A token cannot — it needs a
-   * value — so this opens the New token form with the name filled in and puts the caret where the
-   * missing half goes, rather than inventing a value or refusing outright.
+   * Make what is typed. A typed token ("name: value") is made at once; a name alone opens the new
+   * token's form under the search with the name filled in and the caret where the value goes, since
+   * a token cannot be made without one. A class and a rule are made from a name alone.
    */
   #addFromQuery(): void {
     if (!this.queryForm.submit()) return;
     const seed = this.query.trim();
-    if (this.facet === 'classes') {
+    const typed = this.#typedToken();
+    if (typed) {
+      this.#openDraft('search', typed);
+      if (this.#createToken()) this.#onQuery('');
+      return;
+    }
+    const makes = this.#queryMakes();
+    if (makes === 'class') {
       this.#createClass(seed);
       return;
     }
-    if (this.facet === 'rules') {
+    if (makes === 'rule') {
       if (!seed) {
         openGroups.add('rules');
         this.version += 1;
@@ -772,10 +1040,90 @@ export class HeoTokensPanel extends HeoElement {
       this.#createRule(seed);
       return;
     }
-    this.newName = seed.replace(/^--/, '');
+    const name = seed.replace(/^--/, '');
     this.query = '';
-    openGroups.add('create');
+    this.#openDraft('search', { name, value: '', group: this.newGroup });
+    this.#focusDraft(name ? 'value' : 'name');
+  }
+
+  /*
+   * The new-token form. One form, opened where it was asked for: at a group's foot ("+ Add color"),
+   * from the line of groups with no token yet, or under the search for what was typed there. The
+   * section that held it before ("New token", always on screen) put the add a whole panel away from
+   * the group it adds to, and asked for the group a second time.
+   */
+
+  /** The next token of a group: the step after its scale's largest ("space-lg" after "space-md"). */
+  #nextName(group: TokenGroup): { name: string; value: string } {
+    const tokens = this.editor.tokens.list(group);
+    const scaled = tokens
+      .map((token) => ({ token, match: /^(.*)-(3xs|2xs|xs|sm|md|lg|xl|2xl|3xl|4xl)$/.exec(token.name) }))
+      .filter((one): one is { token: DesignToken; match: RegExpExecArray } => Boolean(one.match));
+    let name = FIRST_OF[group] ?? `${group}-1`;
+    let value = '';
+    if (scaled.length && group !== 'color') {
+      const top = scaled.reduce((a, b) => (SCALE.indexOf(b.match[2]!) > SCALE.indexOf(a.match[2]!) ? b : a));
+      const step = SCALE[SCALE.indexOf(top.match[2]!) + 1];
+      if (step) {
+        name = `${top.match[1]}-${step}`;
+        /*
+         * A length steps by about 1.6, kept on a 4px grid, in its own unit. Not Typography's: it
+         * holds families as well as sizes, and an empty value is what gives the new token the font
+         * field.
+         */
+        const length = group === 'font' ? null : /^(-?\d*\.?\d+)(px|rem|em)$/.exec(top.token.value.trim());
+        if (length) {
+          const next = Number(length[1]) * 1.6;
+          value = length[2] === 'px' ? `${Math.max(1, Math.round(next / 4)) * 4}px` : `${Math.round(next * 100) / 100}${length[2]}`;
+        }
+      }
+    }
+    // Never a name that is taken: a number after it, until it is free.
+    let free = name;
+    for (let n = 2; this.editor.tokens.get(free); n += 1) free = `${name}-${n}`;
+    return { name: free, value };
+  }
+
+  /** Open the new-token form, at a group or under the search, filled in. */
+  #openDraft(at: DraftAt, seed: { name: string; value: string; group: TokenGroup }): void {
+    if (this.draftAt !== at || this.newName !== seed.name || this.newValue !== seed.value || this.newGroup !== seed.group) {
+      this.tokenForm.reset();
+    }
+    this.draftAt = at;
+    this.newGroup = seed.group;
+    this.newName = seed.name;
+    this.newValue = seed.value;
+    this.newDraft = seed.value;
+    if (at !== 'search') openGroups.add(at);
+  }
+
+  /** "+ Add" at a group's foot or in the line of empty groups: the form there, on the next name. */
+  #addToGroup(group: TokenGroup): void {
+    this.#openDraft(group, { group, ...this.#nextName(group) });
     this.version += 1;
+    this.#focusDraft(this.newValue ? 'name' : 'value');
+  }
+
+  #closeDraft(): void {
+    this.draftAt = null;
+    this.newName = '';
+    this.newValue = '';
+    this.newDraft = '';
+    this.tokenForm.reset();
+  }
+
+  /** Focus the open form's name or value, once drawn. */
+  #focusDraft(which: 'name' | 'value'): void {
+    void this.updateComplete.then(() => {
+      const form = this.renderRoot.querySelector<HTMLElement>('.draft');
+      if (!form) return;
+      form.scrollIntoView({ block: 'nearest' });
+      const target = which === 'name'
+        ? form.querySelector<HTMLInputElement>('input[aria-label="Token name"]')
+        : form.querySelector<HTMLElement>('heo-value-field');
+      if (target instanceof HTMLInputElement) target.select();
+      else (target as (HTMLElement & { focusInput?: () => void }) | null)?.focusInput?.() ?? target?.focus();
+    });
   }
 
   /**
@@ -794,19 +1142,24 @@ export class HeoTokensPanel extends HeoElement {
     return html`<div class="empty">Nothing matches “${this.query.trim()}”.</div>`;
   }
 
-  #renderComponentTokens(el: HTMLElement, usage: Map<string, number>): TemplateResult {
-    const tokens = this.editor.tokens.usedBy(el);
+  #renderComponentTokens(el: HTMLElement, usage: Map<string, number>, here: ReadonlySet<string>): TemplateResult | typeof nothing {
+    const tokens = this.#matchTokens(this.editor.tokens.usedBy(el));
+    // Searched, and nothing it uses matches: gone, as a group with no match is.
+    if (this.query.trim() && !tokens.length) return nothing;
     const declarations = this.editor.tokens.tokenDeclarationsOf(el);
     const count = Object.keys(declarations).length;
 
     return html`<heo-section
-      heading="Used by this component"
-      glyph="cursor"
+      pictured
+      style=${this.#hue('component')}
+      data-tokens-section="component"
+      heading=${`On ${shortLabel(el)}`}
       badge=${tokens.length ? String(tokens.length) : ''}
-      ?open=${openGroups.has('component')}
+      ?open=${openGroups.has('component') || this.onlyHere}
       @section-toggle=${(event: CustomEvent<{ open: boolean }>) =>
         this.#remember('component', event.detail.open)}
     >
+      ${tokensArt('component')}
       ${tokens.length === 0
         ? html`<p class="hint" style="margin:0">
             ${labelFor(el)} does not reference any design token yet. Values picked from a token in
@@ -816,7 +1169,7 @@ export class HeoTokensPanel extends HeoElement {
               These are re-proposed first everywhere you pick a value, so siblings stay consistent.
             </p>
             <div class="rows">
-              ${repeat(tokens, (token) => token.name, (token) => this.#renderToken(token, usage))}
+              ${repeat(tokens, (token) => token.name, (token) => this.#renderToken(token, usage, here))}
             </div>`}
       ${count > 0
         ? html`<button
@@ -832,21 +1185,67 @@ export class HeoTokensPanel extends HeoElement {
     </heo-section>`;
   }
 
-  #renderGroup(group: TokenGroup, usage: Map<string, number>): TemplateResult | typeof nothing {
+  /**
+   * A group: its tokens, then "+ Add <group>" (or the new token's form, when that was pressed).
+   * Closed, its head says how many of its tokens the selected element uses ("2 here").
+   */
+  #renderGroup(group: TokenGroup, usage: Map<string, number>, here: ReadonlySet<string>): TemplateResult | typeof nothing {
     const tokens = this.#matchTokens(this.editor.tokens.list(group));
-    if (!tokens.length) return nothing;
+    const drafting = this.draftAt === group;
+    if (!tokens.length && !drafting) return nothing;
+    const used = tokens.filter((token) => here.has(token.name)).length;
+    const label = TOKEN_GROUP_LABELS[group];
+    const next = drafting ? null : this.#nextName(group);
     return html`<heo-section
-      heading=${TOKEN_GROUP_LABELS[group]}
-      glyph=${glyphForGroup(group)}
+      pictured
+      style=${this.#hue(group)}
+      data-tokens-section=${group}
+      heading=${label}
       badge=${String(tokens.length)}
-      ?open=${openGroups.has(group)}
-      @section-toggle=${(event: CustomEvent<{ open: boolean }>) =>
-        this.#remember(group, event.detail.open)}
+      here=${used ? `${used} here` : ''}
+      ?open=${openGroups.has(group) || drafting}
+      @section-toggle=${(event: CustomEvent<{ open: boolean }>) => {
+        if (!event.detail.open && drafting) this.#closeDraft();
+        this.#remember(group, event.detail.open);
+      }}
     >
-      <div class="rows">
-        ${repeat(tokens, (token) => token.name, (token) => this.#renderToken(token, usage))}
-      </div>
+      ${tokensArt(group)}
+      ${tokens.length
+        ? html`<div class="rows">
+            ${repeat(tokens, (token) => token.name, (token) => this.#renderToken(token, usage, here))}
+          </div>`
+        : nothing}
+      ${next
+        ? html`<button
+            class="addfoot"
+            type="button"
+            data-token-add=${group}
+            title=${`Add a ${label.toLowerCase()} token`}
+            @click=${() => this.#addToGroup(group)}
+          >
+            ${icon('plus', 11)} Add ${label.toLowerCase()}
+            <span class="nx">${next.name}${next.value ? ` · ${next.value}` : ''}</span>
+          </button>`
+        : this.#renderDraft(group)}
     </heo-section>`;
+  }
+
+  /** The groups with no token yet, as one line under the others: each a way to start one. */
+  #renderKinds(): TemplateResult | typeof nothing {
+    if (this.query.trim()) return nothing;
+    const empty = TOKEN_GROUPS.filter((group) => group !== 'other' && !this.editor.tokens.list(group).length && this.draftAt !== group);
+    if (!empty.length) return nothing;
+    return html`<div class="kinds" data-token-kinds>
+      <span>No tokens yet for</span>
+      ${empty.map((group) => html`<button type="button" data-token-add=${group} @click=${() => this.#addToGroup(group)}>
+        + ${TOKEN_GROUP_LABELS[group]}
+      </button>`)}
+    </div>`;
+  }
+
+  /** A section's hue, for its picture. */
+  #hue(id: TokenGroup | TokensSection): ReturnType<typeof styleMap> {
+    return styleMap({ '--h': String(TOKENS_HUE[id]) });
   }
 
   /*
@@ -856,8 +1255,9 @@ export class HeoTokensPanel extends HeoElement {
    * length readout -- while its field was a plain text box that could not be scrubbed or stepped.
    * The preview and the control disagreed about what kind of value it was.
    */
-  #renderToken(token: DesignToken, usage: Map<string, number>): TemplateResult {
+  #renderToken(token: DesignToken, usage: Map<string, number>, here: ReadonlySet<string> = new Set()): TemplateResult {
     const count = usage.get(token.name) ?? 0;
+    const usedHere = here.has(token.name);
     const isColor = token.group === 'color';
     /*
      * The value field draws its own leading affordance for a colour or a length, so the well beside
@@ -891,7 +1291,10 @@ export class HeoTokensPanel extends HeoElement {
         @value-change=${(event: CustomEvent<{ value: string }>) =>
         this.#setToken(token, event.detail.value)}
       ></heo-value-field>
-      <span class="used" title=${count ? `Referenced ${count} times` : 'Not referenced yet'}>
+      <span
+        class=${usedHere ? 'used here' : 'used'}
+        title=${`${count ? `Referenced ${count} times` : 'Not referenced yet'}${usedHere ? ', here too' : ''}`}
+      >
         ${count ? `${count}×` : ''}
       </span>
       ${renderKill({
@@ -922,22 +1325,35 @@ export class HeoTokensPanel extends HeoElement {
     return html`<span class="glyph">${icon(glyphForGroup(token.group), 12)}</span>`;
   }
 
-  #renderCreate(): TemplateResult {
+  /**
+   * The new token's form: its name and value, then Add. At a group's foot the group is the one it
+   * opened in; under the search (what was typed) the group is asked, guessed from the value.
+   */
+  #renderDraft(at: DraftAt): TemplateResult {
     /*
      * A new typography token gets the font field, as a token naming a font does once it exists:
      * its button opens the font picker, to find, add and build the stack. While nothing is typed,
      * or what is typed names a font; a size or a weight typed instead is plain text.
      */
     const newFont = this.newGroup === 'font' && (!this.newValue.trim() || namesAFont(this.newValue));
-    return html`<heo-section
-      heading="New token"
-      glyph="plus"
-      ?open=${openGroups.has('create')}
-      @section-toggle=${(event: CustomEvent<{ open: boolean }>) =>
-        this.#remember('create', event.detail.open)}
+    const atSearch = at === 'search';
+    return html`<div
+      class=${atSearch ? 'create draft at-search' : 'create draft'}
+      data-token-draft=${at}
+      @keydown=${(event: KeyboardEvent) => {
+        if (event.key === 'Escape' && !event.defaultPrevented) {
+          event.stopPropagation();
+          this.#closeDraft();
+        }
+      }}
     >
-      <div class="create">
-        <div class="grid">
+        <div class="dhead">
+          ${icon('plus', 11)} New ${TOKEN_GROUP_LABELS[this.newGroup].toLowerCase()} token
+          <button class="btn sm ghost x" type="button" aria-label="Cancel the new token" title="Cancel" @click=${() => this.#closeDraft()}>
+            ${icon('close', 11)}
+          </button>
+        </div>
+        <div class=${atSearch ? 'grid' : ''}>
           <div class="field">
             ${fieldLabel('Name', { required: true })}
             <input
@@ -951,26 +1367,31 @@ export class HeoTokensPanel extends HeoElement {
               @input=${(event: Event) => {
         this.newName = (event.target as HTMLInputElement).value;
       }}
+              @keydown=${(event: KeyboardEvent) => {
+        if (event.key === 'Enter') this.#createToken();
+      }}
             />
             ${this.tokenForm.error('token-name')}
           </div>
-          <div class="field">
-          ${fieldLabel('Group')}
-          <select
-            class="input"
-            .value=${this.newGroup}
-            aria-label="Token group"
-            @change=${(event: Event) => {
-        this.newGroup = (event.target as HTMLSelectElement).value as TokenGroup;
-      }}
-          >
-            ${TOKEN_GROUPS.map(
-        (group) => html`<option value=${group} ?selected=${group === this.newGroup}>
-                ${TOKEN_GROUP_LABELS[group]}
-              </option>`,
-      )}
-          </select>
-          </div>
+          ${atSearch
+        ? html`<div class="field">
+              ${fieldLabel('Group')}
+              <select
+                class="input"
+                .value=${this.newGroup}
+                aria-label="Token group"
+                @change=${(event: Event) => {
+            this.newGroup = (event.target as HTMLSelectElement).value as TokenGroup;
+          }}
+              >
+                ${TOKEN_GROUPS.map(
+            (group) => html`<option value=${group} ?selected=${group === this.newGroup}>
+                    ${TOKEN_GROUP_LABELS[group]}
+                  </option>`,
+          )}
+              </select>
+            </div>`
+        : nothing}
         </div>
         <div class="field">
         ${fieldLabel('Value', { required: true })}
@@ -1001,19 +1422,28 @@ export class HeoTokensPanel extends HeoElement {
           @value-revert=${() => {
         this.newDraft = this.newValue;
       }}
+          @value-submit=${(event: CustomEvent<{ value: string }>) => {
+        this.newValue = event.detail.value;
+        this.newDraft = event.detail.value;
+        this.#createToken();
+      }}
         ></heo-value-field>
         ${this.tokenForm.error('token-value')}
         </div>
-        <button
-          class="btn"
-          type="button"
-          @click=${this.#createToken}
-        >
-          ${icon('plus', 12)} Add
-          ${this.newName.trim() ? html`<code class="mono">--${this.newName.trim()}</code>` : nothing}
-        </button>
-      </div>
-    </heo-section>`;
+        <div class="dacts">
+          <p class="hint">${atSearch ? 'Or press Enter in the search.' : 'Enter adds, Esc cancels.'}</p>
+          <button
+            class="btn primary sm"
+            type="button"
+            @click=${() => {
+        if (this.#createToken() && atSearch) this.#onQuery('');
+      }}
+          >
+            ${icon('plus', 12)} Add
+            ${this.newName.trim() ? html`<code class="mono">--${this.newName.trim()}</code>` : nothing}
+          </button>
+        </div>
+      </div>`;
   }
 
   /**
@@ -1038,12 +1468,15 @@ export class HeoTokensPanel extends HeoElement {
       .map(([property, value]) => `${property}:${property === 'font-size' ? `min(20px, ${value})` : value.replace(/[;{}<>]/g, '')}`)
       .join(';');
     return html`<heo-section
+      pictured
+      style=${this.#hue('text-styles')}
+      data-tokens-section="text-styles"
       heading="Text styles"
-      glyph="text"
       badge=${String(styles.length)}
       ?open=${openGroups.has('text-styles') || Boolean(needle)}
       @section-toggle=${(event: CustomEvent<{ open: boolean }>) => this.#remember('text-styles', event.detail.open)}
     >
+      ${tokensArt('text-styles')}
       <heo-value-field
         data-text-style-create
         style="margin-bottom:8px"
@@ -1161,12 +1594,15 @@ export class HeoTokensPanel extends HeoElement {
       : [];
     const size = (font: ProjectFont): number => font.faces.reduce((sum, face) => sum + (face.src.startsWith('data:') ? Math.round((face.src.length * 3) / 4) : 0), 0);
     return html`<heo-section
+      pictured
+      style=${this.#hue('fonts')}
+      data-tokens-section="fonts"
       heading="Fonts"
-      glyph="font"
       badge=${String(carried.length)}
       ?open=${openGroups.has('fonts') || Boolean(this.query.trim())}
       @section-toggle=${(event: CustomEvent<{ open: boolean }>) => this.#remember('fonts', event.detail.open)}
     >
+      ${tokensArt('fonts')}
       <heo-value-field
         data-font-find
         style="margin-bottom:8px"
@@ -1586,13 +2022,16 @@ export class HeoTokensPanel extends HeoElement {
     const usage = this.editor.classes.usage();
 
     return html`<heo-section
+      pictured
+      style=${this.#hue('classes')}
+      data-tokens-section="classes"
       heading="Reusable classes"
-      glyph="blocks"
       badge=${String(classes.length)}
       ?open=${openGroups.has('classes')}
       @section-toggle=${(event: CustomEvent<{ open: boolean }>) =>
         this.#remember('classes', event.detail.open)}
     >
+      ${tokensArt('classes')}
       <heo-value-field
         ${field(this.classForm, 'class-create')}
         style="margin-bottom:8px"
@@ -1723,13 +2162,16 @@ export class HeoTokensPanel extends HeoElement {
     const fromPage = rules.length - authored;
 
     return html`<heo-section
+      pictured
+      style=${this.#hue('rules')}
+      data-tokens-section="rules"
       heading="CSS rules"
-      glyph="code"
       badge=${String(rules.length)}
       ?open=${openGroups.has('rules')}
       @section-toggle=${(event: CustomEvent<{ open: boolean }>) =>
         this.#remember('rules', event.detail.open)}
     >
+      ${tokensArt('rules')}
       <button
         class="btn sm"
         type="button"
@@ -1974,12 +2416,15 @@ export class HeoTokensPanel extends HeoElement {
    */
   #renderTransfer(): TemplateResult {
     return html`<heo-section
+      pictured
+      style=${this.#hue('transfer')}
+      data-tokens-section="transfer"
       heading="Share & import"
-      glyph="download"
       ?open=${openGroups.has('transfer')}
       @section-toggle=${(event: CustomEvent<{ open: boolean }>) =>
         this.#remember('transfer', event.detail.open)}
     >
+      ${tokensArt('transfer')}
       ${DesignTransfer.render(this.#transfer())}
     </heo-section>`;
   }
@@ -2037,8 +2482,9 @@ export class HeoTokensPanel extends HeoElement {
     return issues;
   }
 
-  #createToken(): void {
-    if (!this.tokenForm.submit()) return;
+  /** Make the token the form holds; true when it was made (the form then closes). */
+  #createToken(): boolean {
+    if (!this.tokenForm.submit()) return false;
     const name = this.newName.trim().replace(/^--/, '');
     const value = this.newDraft.trim();
     const token: DesignToken = {
@@ -2064,12 +2510,15 @@ export class HeoTokensPanel extends HeoElement {
         this.editor.tokens.remove(name);
       },
     });
-    this.newName = '';
-    this.newValue = '';
-    this.newDraft = '';
     // Emptied by hand: a value typed and never committed is not in the binding, which stays ''.
     this.renderRoot.querySelector<HTMLElement & { reset?: (next?: string) => void }>('.create heo-value-field')?.reset?.('');
+    const at = this.draftAt;
+    this.#closeDraft();
+    // Made from the search: the group it went into opens, so the token is seen where it lives.
+    const group = this.editor.tokens.get(name)?.group;
+    if (at === 'search' && group) openGroups.add(group);
     this.editor.notify(`Added --${name}.`, 'success');
+    return true;
   }
 
   #removeToken(token: DesignToken): void {

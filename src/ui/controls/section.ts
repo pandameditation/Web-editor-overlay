@@ -1,4 +1,4 @@
-import { css, html, LitElement, nothing, type TemplateResult } from 'lit';
+import { css, html, LitElement, nothing, type CSSResult, type TemplateResult } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 import { icon } from '../icons.js';
 import { baseStyles } from '../theme.js';
@@ -8,6 +8,30 @@ const MORPH_MS = 380;
 const MORPH_EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
 
 /**
+ * A section head's picture tile: a quiet 50 by 36 well in the panel's sunken colour, a hairline,
+ * the section's picture drawn small inside it (styles/card-art.ts). The same in heo-section's
+ * pictured head and in a head a panel draws itself (Styles › Applied), so the two read as one.
+ */
+export const pictureTileStyles: CSSResult = css`
+  .ptile {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 50px;
+    height: 36px;
+    overflow: hidden;
+    border-radius: 8px;
+    background: var(--heo-sunken);
+    box-shadow: inset 0 0 0 1px var(--heo-line);
+  }
+  /* Zoom rather than scale: a scaled picture keeps its full-size box and spills out of the tile. */
+  .ptile > .pic,
+  .ptile ::slotted(*) {
+    zoom: 0.56;
+  }
+`;
+
+/**
  * Collapsible panel section.
  *
  * The style panel has more groups than fit on a screen, so collapsing is not a
@@ -15,6 +39,11 @@ const MORPH_EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
  * groups a user works in across selections rather than resetting every time.
  *
  * Fires `section-toggle` with `{ open }`.
+ *
+ * `pictured` heads it with its picture (the `art` slot) in a small tile, then its name, then
+ * `here` while closed ("2 here": how many of it the selected element uses), its count and the
+ * chevron: the head of every Styles › Applied group and every Tokens section, so a section is told
+ * by its picture and its word rather than a small glyph or a tinted band.
  *
  * `card` draws it as a tile instead, for the Styles panel's grid of categories: closed it is one
  * button (its picture in the `art` slot, else its glyph, then its name, count and `summary`); open
@@ -31,6 +60,7 @@ const MORPH_EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
 export class HeoSection extends LitElement {
   static override styles = [
     baseStyles,
+    pictureTileStyles,
     css`
       :host {
         display: block;
@@ -83,6 +113,35 @@ export class HeoSection extends LitElement {
       .actions {
         display: flex;
         gap: 4px;
+      }
+
+      /* Pictured: the picture's tile, the name in the text's own case, the count, the chevron. */
+      :host([pictured]) .head {
+        gap: 10px;
+        min-height: 48px;
+        padding: 6px 12px;
+        color: var(--heo-text);
+      }
+      :host([pictured]) .title {
+        min-width: 0;
+        overflow: hidden;
+        font-size: 12.5px;
+        letter-spacing: 0;
+        text-overflow: ellipsis;
+        text-transform: none;
+        white-space: nowrap;
+      }
+      :host([pictured]) .chev {
+        order: 1;
+      }
+      :host([pictured]) .actions:empty {
+        display: none;
+      }
+      .here {
+        flex: none;
+        color: var(--heo-accent-text);
+        font-size: 10.5px;
+        font-weight: 500;
       }
 
       /* A card: a tile of the Styles panel's category grid, tinted with its hue. */
@@ -198,20 +257,6 @@ export class HeoSection extends LitElement {
       .tile:focus-visible .grow {
         opacity: 1;
         transform: none;
-      }
-      .ic {
-        display: grid;
-        flex: 0 0 auto;
-        place-items: center;
-        width: 18px;
-        height: 18px;
-        border-radius: 5px;
-        background: oklch(var(--heo-card-chip) var(--hue));
-        color: oklch(var(--heo-card-chip-ink) var(--hue));
-      }
-      :host([empty]) .ic {
-        background: var(--heo-hover);
-        color: var(--heo-text-dim);
       }
       .tile .ct,
       .tl {
@@ -356,9 +401,35 @@ export class HeoSection extends LitElement {
   @property({ type: String }) summary = '';
   /** A card with nothing set: drawn as an outline, its summary "Empty". */
   @property({ type: Boolean, reflect: true }) empty = false;
+  /** Headed by its picture, in a tile, and its name (see the class comment). */
+  @property({ type: Boolean, reflect: true }) pictured = false;
+  /** A pictured head's note while closed, before its count: "2 here". */
+  @property({ type: String }) here = '';
+  /**
+   * While its head (or tile) is hovered or keyboard-focused: the picture in the art slot moves
+   * then (card-art.ts). Reflected for the panel's styles, which cannot see into this shadow.
+   */
+  @property({ type: Boolean, reflect: true }) hot = false;
+
+  /** The head's hover and keyboard focus, as the hot attribute; each keeps it while the other holds. */
+  #hot = {
+    enter: (): void => {
+      this.hot = true;
+    },
+    leave: (event: Event): void => {
+      this.hot = (event.currentTarget as HTMLElement).matches(':focus-visible');
+    },
+    focus: (event: Event): void => {
+      if ((event.currentTarget as HTMLElement).matches(':focus-visible')) this.hot = true;
+    },
+    blur: (event: Event): void => {
+      this.hot = (event.currentTarget as HTMLElement).matches(':hover');
+    },
+  };
 
   override render(): TemplateResult {
     if (this.card) return this.open ? this.#renderOpenCard() : this.#renderTile();
+    if (this.pictured) return this.#renderPictured();
     return html`
       <button
         class="head"
@@ -373,6 +444,29 @@ export class HeoSection extends LitElement {
         <span class="actions" @click=${(event: Event) => event.stopPropagation()}>
           <slot name="actions"></slot>
         </span>
+      </button>
+      ${this.open ? html`<div class="body"><slot></slot></div>` : nothing}
+    `;
+  }
+
+  #renderPictured(): TemplateResult {
+    return html`
+      <button
+        class="head"
+        type="button"
+        aria-expanded=${this.open}
+        @click=${this.#toggle}
+        @pointerenter=${this.#hot.enter}
+        @pointerleave=${this.#hot.leave}
+        @focusin=${this.#hot.focus}
+        @focusout=${this.#hot.blur}
+      >
+        <span class="ptile" aria-hidden="true"><slot name="art">${this.glyph ? icon(this.glyph, 18) : nothing}</slot></span>
+        <span class="title">${this.heading}</span>
+        ${!this.open && this.here ? html`<span class="here">${this.here}</span>` : nothing}
+        ${this.badge ? html`<span class="count">${this.badge}</span>` : nothing}
+        <span class="actions" @click=${(event: Event) => event.stopPropagation()}><slot name="actions"></slot></span>
+        <span class="chev">${icon('chevronRight', 11)}</span>
       </button>
       ${this.open ? html`<div class="body"><slot></slot></div>` : nothing}
     `;
@@ -395,11 +489,14 @@ export class HeoSection extends LitElement {
       aria-expanded="false"
       title=${what ? `${this.heading}: ${what}. Opens across both columns` : `${this.heading}. Opens across both columns`}
       @click=${this.#toggle}
+      @pointerenter=${this.#hot.enter}
+      @pointerleave=${this.#hot.leave}
+      @focusin=${this.#hot.focus}
+      @focusout=${this.#hot.blur}
     >
       <span class="art" aria-hidden="true"><slot name="art">${this.glyph ? icon(this.glyph, 18) : nothing}</slot></span>
       <span class="grow" aria-hidden="true">${icon('widen', 12)}</span>
       <span class="ct">
-        <span class="ic" aria-hidden="true">${this.glyph ? icon(this.glyph, 11) : nothing}</span>
         <span class="title">${this.heading}</span>
         ${this.badge ? html`<span class="count">${this.badge}</span>` : nothing}
       </span>
@@ -408,11 +505,20 @@ export class HeoSection extends LitElement {
   }
 
   #renderOpenCard(): TemplateResult {
-    return html`<button class="head" type="button" aria-expanded="true" title=${`Close ${this.heading}`} @click=${this.#toggle}>
+    return html`<button
+        class="head"
+        type="button"
+        aria-expanded="true"
+        title=${`Close ${this.heading}`}
+        @click=${this.#toggle}
+        @pointerenter=${this.#hot.enter}
+        @pointerleave=${this.#hot.leave}
+        @focusin=${this.#hot.focus}
+        @focusout=${this.#hot.blur}
+      >
         <span class="thumb" aria-hidden="true"><slot name="art">${this.glyph ? icon(this.glyph, 16) : nothing}</slot></span>
         <span class="tt">
           <span class="tl">
-            <span class="ic" aria-hidden="true">${this.glyph ? icon(this.glyph, 11) : nothing}</span>
             <span class="title">${this.heading}</span>
             ${this.badge ? html`<span class="count">${this.badge}</span>` : nothing}
           </span>
@@ -438,7 +544,10 @@ export class HeoSection extends LitElement {
          * inside it; closed, the tile it shrank back into. Focusing may scroll the head into view,
          * so the morph measures afterwards.
          */
-        this.shadowRoot?.querySelector<HTMLElement>(this.open ? '.head' : '.tile')?.focus();
+        const head = this.shadowRoot?.querySelector<HTMLElement>(this.open ? '.head' : '.tile');
+        head?.focus();
+        // The button pressed is gone, and with it the pointerleave that would have cooled it.
+        this.hot = Boolean(head && (head.matches(':hover') || head.matches(':focus-visible')));
         if (before) this.#morph(before);
       });
     }

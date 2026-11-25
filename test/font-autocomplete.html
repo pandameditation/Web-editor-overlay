@@ -296,13 +296,11 @@
       });
 
       await check('newToken', async () => {
-        const create = Array.from(troot().querySelectorAll('heo-section')).find((one) => one.getAttribute('heading') === 'New token');
-        await openSection(create);
-        const select = create.querySelector('select[aria-label="Token group"]');
-        select.value = 'font';
-        select.dispatchEvent(new Event('change', { bubbles: true }));
+        // Typography's "+ Add" (at its foot, or in the line of groups with no token yet): the form opens there.
+        troot().querySelector('[data-token-add="font"]')?.click();
         await settle(400);
-        const nf = () => create.querySelector('heo-value-field');
+        const create = troot().querySelector('.draft[data-token-draft="font"]');
+        const nf = () => troot().querySelector('.draft[data-token-draft="font"] heo-value-field');
         const isFont = nf().kind === 'font' && Boolean(nf().shadowRoot.querySelector('.font-btn'));
         nf().scrollIntoView({ block: 'center' });
         await settle(200);
@@ -340,7 +338,8 @@
           andItStaysTheFontPicker: stillAFont,
           upPastTheFirstPutsTheFieldBack: reverted,
           addMakesTheTokenWithThePickedFont: Boolean(chosen) && Boolean(made?.value.includes(chosen)) && made?.group === 'font',
-          theFormIsEmptiedAfter: (nf().shadowRoot.querySelector('input')?.value ?? '') === '',
+          // Made, the form closes; opened again it starts empty of the picked font.
+          theFormIsEmptiedAfter: !nf() || (nf().shadowRoot.querySelector('input')?.value ?? '') === '',
         };
       });
 

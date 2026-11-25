@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Picture heads: Styles › Applied and Tokens headed by their pictures</title>
+  <style>
+    :root { --brand: #4f46e5; --brand-soft: #eef2ff; --ink: #1f2937; --space-sm: 8px; --space-md: 16px; --radius-md: 8px; --shadow-card: 0 2px 8px rgba(0,0,0,.1); }
+    body { font: 15px/1.5 system-ui; margin: 0; padding: 32px; background: #f7f5f0; }
+    .card { padding: var(--space-md); border-radius: var(--radius-md); background: var(--brand-soft); color: var(--ink); margin: 0 0 var(--space-sm); }
+  </style>
+</head>
+<body>
+  <section style="display:flex;flex-direction:column">
+    <p id="target" class="card" style="align-self: center; cursor: pointer">The selected card</p>
+    <p class="card">Second</p>
+  </section>
+  <pre id="progress">start</pre>
+  <pre id="out">pending</pre>
+  <script src="settle.js"></script>
+  <script src="../dist/html-editor-overlay.iife.js"></script>
+  <script>
+    (async () => {
+      const progress = document.getElementById('progress');
+      const results = {};
+      const deep = (selector, root = document) => {
+        const direct = root.querySelector?.(selector);
+        if (direct) return direct;
+        for (const el of root.querySelectorAll?.('*') ?? []) {
+          if (!el.shadowRoot) continue;
+          const found = deep(selector, el.shadowRoot);
+          if (found) return found;
+        }
+        return null;
+      };
+      const settle = () => HeoSettle.quiet(150);
+      const api = window.HtmlEditorOverlay.mount({ theme: 'dark', presets: false, detectScriptContent: false });
+      const engine = api.engine;
+      api.setEditing(true);
+      await engine.whenReady();
+      api.select(document.getElementById('target'));
+      engine.setDockTab('styles');
+      await settle();
+
+      // Re-queried on every use: the panels re-render on every change.
+      const sroot = () => deep('heo-styles-panel').shadowRoot;
+      const troot = () => deep('heo-tokens-panel').shadowRoot;
+      const card = (id) => sroot().querySelector(`heo-section[data-card="${id}"]`);
+
+      /* ---- 1. The reworked pictures, and the Cards' label row without its small glyph ---- */
+      progress.textContent = 'pictures';
+      const layout = card('layout')?.querySelector('.pic');
+      const size = card('size')?.querySelector('.pic');
+      const parent = card('child')?.querySelector('.pic');
+      const tiles = Array.from(sroot().querySelectorAll('heo-section[card]'));
+      results.pictures = {
+        // Masonry: three columns of two tiles each, not the three bars that read as a chart.
+        layoutIsMasonry: Boolean(layout) && layout.querySelectorAll(':scope > span').length === 3 &&
+          Array.from(layout.querySelectorAll(':scope > span')).every((column) => column.querySelectorAll('i').length === 2),
+        // The expand glyph drawn large: a box and two corner arrows, no eight resize handles.
+        sizeIsTheExpandGlyph: Boolean(size?.querySelector('svg .bx')) && size.querySelectorAll('svg .ar').length === 2 &&
+          size.querySelectorAll(':scope > i').length === 0,
+        // In its parent is a family tree: a parent above, a branch, the element the solid child.
+        inItsParentIsATree: Boolean(parent?.querySelector('svg .up')) && Boolean(parent.querySelector('svg .ln')) &&
+          parent.querySelectorAll('svg .me').length === 1 && parent.querySelectorAll('svg .sib').length === 2,
+        tilesSeen: tiles.length > 5,
+        noSmallGlyphOnATile: tiles.length > 5 && tiles.every((one) => !one.shadowRoot.querySelector('.tile .ic, .tile .ct svg')),
+      };
+
+      /* ---- 2. Other, open: its braces on one line (they wrapped onto two in the 56px thumb) ---- */
+      progress.textContent = 'other';
+      card('other')?.shadowRoot.querySelector('.tile')?.click();
+      await settle();
+      const braces = card('other')?.querySelector('.p-other');
+      const thumb = card('other')?.shadowRoot.querySelector('.head .thumb');
+      results.other = {
+        isOpen: Boolean(card('other')?.open) && Boolean(thumb),
+        // One line of the 20px mono at its own size (two lines measured about 48px).
+        bracesOnOneLine: Boolean(braces) && braces.offsetHeight > 0 && braces.offsetHeight < 32,
+        noSmallGlyphInTheOpenHead: Boolean(thumb) && !card('other').shadowRoot.querySelector('.head .ic'),
+      };
+      card('other')?.shadowRoot.querySelector('.head')?.click();
+      await settle();
+
+      /* ---- 3. Applied: picture heads, no tint, "+ Add property" at the foot ---- */
+      progress.textContent = 'applied';
+      sroot().querySelector('.top heo-segmented.views')?.dispatchEvent(new CustomEvent('segment-change', { detail: { value: 'applied' }, bubbles: true, composed: true }));
+      await settle();
+      const heads = Array.from(sroot().querySelectorAll('.applied .ahead'));
+      const tile = heads[0]?.querySelector('.ptile')?.getBoundingClientRect();
+      const groupBg = getComputedStyle(sroot().querySelector('.applied .agroup') ?? document.body).backgroundColor;
+      results.applied = {
+        hasGroups: heads.length >= 3,
+        everyHeadHasItsPicture: heads.length >= 3 && heads.every((one) => one.querySelector('.ptile > .pic')),
+        // The card's picture is the head's only drawing; the small glyph before the name is gone.
+        noSmallGlyph: heads.length >= 3 && heads.every((one) => one.querySelectorAll('svg').length === one.querySelectorAll('.ptile svg, .go svg').length),
+        theNameIsInItsOwnCase: heads.length >= 3 && getComputedStyle(heads[0].querySelector('.an')).textTransform === 'none',
+        theTileIs50By36: Boolean(tile) && Math.round(tile.width) === 50 && Math.round(tile.height) === 36,
+        noTintedBackground: groupBg === 'rgba(0, 0, 0, 0)' || groupBg === 'transparent',
+        inItsParentIsHeadedByTheTree: Boolean(sroot().querySelector('.agroup[data-applied="child"] .ptile .p-parent svg .up')),
+        addPropertyAtTheFoot: Boolean(sroot().querySelector('.applied > [data-applied-add]:last-child .block-add')),
+      };
+      // A head's picture moves while it is hovered: the phead class is what the art's rules key on.
+      results.applied.theHeadIsWhatMoves = heads.length > 0 && heads.every((one) => one.classList.contains('phead'));
+
+      /* ---- 4. Tokens: picture heads, the chips, "n here", "+ Add" at a group's foot ---- */
+      progress.textContent = 'tokens';
+      engine.setDockTab('tokens');
+      await settle();
+      const sections = () => Array.from(troot().querySelectorAll('heo-section'));
+      const sectionOf = (id) => troot().querySelector(`heo-section[data-tokens-section="${id}"]`);
+      results.tokens = {
+        sectionsSeen: sections().length >= 5,
+        everySectionIsPictured: sections().length >= 5 && sections().every((one) => one.pictured && one.querySelector(':scope > .pic')),
+        noSmallGlyph: sections().every((one) => !one.getAttribute('glyph')),
+        everyHeadIsATile: sections().every((one) => one.shadowRoot.querySelector('.head .ptile slot[name="art"]')),
+        noNewTokenSection: !sections().some((one) => one.heading === 'New token'),
+        theElementLeads: sections()[0]?.dataset.tokensSection === 'component' && /^On p\.card$/.test(sections()[0]?.heading ?? ''),
+        noCountBar: !troot().querySelector('.bar'),
+        reReadEndsTheChips: troot().querySelector('.find .chips > :last-child')?.classList.contains('rescan') === true,
+      };
+
+      // A closed group says how many of its tokens the element uses.
+      const radius = sectionOf('radius');
+      if (radius?.open) { radius.shadowRoot.querySelector('.head').click(); await settle(); }
+      results.tokens.aClosedGroupSaysHowManyHere = sectionOf('radius')?.here === '1 here' &&
+        /1 here/.test(sectionOf('radius').shadowRoot.querySelector('.head .here')?.textContent ?? '');
+
+      // "+ Add spacing" offers the next step of the scale, and makes it.
+      const spacing = sectionOf('space');
+      if (spacing && !spacing.open) { spacing.shadowRoot.querySelector('.head').click(); await settle(); }
+      const foot = troot().querySelector('[data-token-add="space"].addfoot');
+      results.tokens.theFootOffersTheNextStep = /Add spacing/.test(foot?.textContent ?? '') && /space-lg\s*·\s*24px/.test(foot?.textContent ?? '');
+      foot?.click();
+      await settle();
+      const draft = () => troot().querySelector('.draft[data-token-draft="space"]');
+      const nameInput = draft()?.querySelector('input[aria-label="Token name"]');
+      results.tokens.theFormOpensAtTheFoot = Boolean(draft()) && sectionOf('space').contains(draft()) &&
+        nameInput?.value === 'space-lg' && draft().querySelector('heo-value-field')?.value === '24px';
+      nameInput?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true }));
+      await settle();
+      results.tokens.enterMakesIt = engine.tokens.get('space-lg')?.value === '24px' && engine.tokens.get('space-lg')?.group === 'space';
+      results.tokens.andTheFormCloses = !draft() && Boolean(troot().querySelector('[data-token-add="space"].addfoot'));
+
+      // "name: value" typed in the search: the form under it, its group guessed, made on Enter.
+      const search = troot().querySelector('.find heo-search-field');
+      search.dispatchEvent(new CustomEvent('search-input', { detail: { value: 'accent: #22c55e' }, bubbles: true, composed: true }));
+      await settle();
+      const offer = troot().querySelector('.draft[data-token-draft="search"]');
+      results.tokens.aTypedTokenIsOffered = Boolean(offer) &&
+        offer.querySelector('input[aria-label="Token name"]')?.value === 'accent' &&
+        offer.querySelector('select[aria-label="Token group"]')?.value === 'color';
+      results.tokens.andNotSaidToMatchNothing = !Array.from(troot().querySelectorAll('.empty'))
+        .some((one) => /Nothing matches “accent/.test(one.textContent));
+      troot().querySelector('.find heo-search-field').dispatchEvent(new CustomEvent('search-submit', { bubbles: true, composed: true }));
+      await settle();
+      results.tokens.enterInTheSearchMakesIt = engine.tokens.get('accent')?.value === '#22c55e' && engine.tokens.get('accent')?.group === 'color';
+      results.tokens.andTheSearchEmpties = !troot().querySelector('.draft[data-token-draft="search"]') &&
+        (troot().querySelector('.find heo-search-field')?.value ?? '') === '';
+
+      // The chips: Classes off hides the classes; the element's chip shows only what it uses.
+      troot().querySelector('[data-chip="classes"]')?.click();
+      await settle();
+      results.tokens.classesOffHidesThem = !sections().some((one) => one.heading === 'Reusable classes') &&
+        sections().some((one) => one.heading === 'CSS rules');
+      troot().querySelector('[data-chip="classes"]')?.click();
+      troot().querySelector('[data-chip="here"]')?.click();
+      await settle();
+      results.tokens.theElementsChipShowsOnlyIt = sections().length === 1 && sections()[0].dataset.tokensSection === 'component' &&
+        troot().querySelector('[data-chip="here"]')?.getAttribute('aria-pressed') === 'true';
+      troot().querySelector('[data-chip="here"]')?.click();
+      await settle();
+      results.tokens.andBack = sections().some((one) => one.heading === 'Reusable classes');
+
+      // A pictured head marks itself hot while hovered, which is when its picture moves.
+      const color = sectionOf('color');
+      color?.shadowRoot.querySelector('.head')?.dispatchEvent(new PointerEvent('pointerenter'));
+      await settle();
+      results.tokens.hoverMakesItHot = color?.hot === true && color.hasAttribute('hot');
+      color?.shadowRoot.querySelector('.head')?.dispatchEvent(new PointerEvent('pointerleave'));
+      await settle();
+      results.tokens.andLeavingCoolsIt = color?.hot === false;
+
+      const failed = Object.entries(results)
+        .filter(([, group]) => group && typeof group === 'object')
+        .filter(([, group]) => Object.values(group).some((value) => value === false))
+        .map(([name]) => name);
+      document.getElementById('out').textContent = 'RESULTS:' + JSON.stringify({ ok: failed.length === 0, failed, ...results }, null, 1) + ':END';
+    })().catch((e) => {
+      document.getElementById('out').textContent = 'RESULTS:' + JSON.stringify({ ok: false, failed: ['threw'], error: String(e && e.stack) }) + ':END';
+    });
+  </script>
+</body>
+</html>

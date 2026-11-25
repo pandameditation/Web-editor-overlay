@@ -1,0 +1,1459 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PROTOTYPE — Tokens in the Applied look, and Add property in Applied</title>
+  <!--
+  PROTOTYPE — throwaway, not part of the overlay build. Open the file directly in a browser.
+  Decided (round 2): Tokens takes the Styles "Applied" look (plain uppercase section heads, no card
+  colours), C's filter chips with re-read at the end of the chip row, C's create-from-search, A's
+  "+ Add …" row at the foot of each section. Collapsed sections show less about their values.
+  Styles › Applied gains an "Add property" at the bottom of the list.
+  Open questions, one per variant (?variant=A|B, the bottom bar, or ← → with nothing focused):
+    A — Same add row everywhere. Collapsed head: icon, NAME, count, chevron only. Applied's
+        "+ Add property" is the very same dashed row as Tokens' "+ Add color"; it becomes a draft
+        row (property | value) with a suggestion list under it, and the row lands in its group.
+    B — Picker for properties. Collapsed head adds one quiet "2 here" when p.card uses the group,
+        nothing about values. Applied's "+ Add property" opens a searchable picker grouped like the
+        list (Layout, Size, Spacing…); the picked property lands in its group, its value focused.
+  ?theme=light, ?shot=add|search (pre-opens the add flows / types into Tokens' search).
+  -->
+  <style>
+    :root {
+      --heo-accent: #6366f1;
+      --heo-accent-soft: color-mix(in oklab, var(--heo-accent) 18%, transparent);
+      --heo-accent-line: color-mix(in oklab, var(--heo-accent) 55%, transparent);
+      --heo-bg-glass: oklch(19% 0.014 265 / 96%);
+      --heo-raised: oklch(23.5% 0.016 265);
+      --heo-sunken: oklch(14% 0.012 265);
+      --heo-hover: oklch(28% 0.018 265);
+      --heo-active: oklch(32% 0.02 265);
+      --heo-text: oklch(96% 0.005 265);
+      --heo-text-dim: oklch(74% 0.012 265);
+      --heo-text-faint: oklch(62% 0.014 265);
+      --heo-line: oklch(100% 0 0 / 9%);
+      --heo-line-strong: oklch(100% 0 0 / 16%);
+      --heo-inset: inset 0 1px 0 oklch(100% 0 0 / 6%);
+      --heo-focus-ring: color-mix(in oklab, var(--heo-accent) 60%, white);
+      --heo-accent-text: var(--heo-focus-ring);
+      --heo-shared: oklch(70% 0.14 50);
+      --heo-single: oklch(72% 0.14 155);
+      --heo-r-sm: 7px;
+      --heo-r-md: 10px;
+      --heo-r-lg: 14px;
+      --heo-shadow-lg: 0 24px 60px -12px oklch(0% 0 0 / 60%), 0 6px 16px oklch(0% 0 0 / 30%);
+      --heo-font: 'Inter var', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+      --heo-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+    }
+
+    [data-theme='light'] {
+      --heo-bg-glass: oklch(99% 0.002 265 / 96%);
+      --heo-raised: oklch(100% 0 0);
+      --heo-sunken: oklch(96.5% 0.004 265);
+      --heo-hover: oklch(95% 0.006 265);
+      --heo-active: oklch(92% 0.008 265);
+      --heo-text: oklch(24% 0.014 265);
+      --heo-text-dim: oklch(45% 0.014 265);
+      --heo-text-faint: oklch(52% 0.012 265);
+      --heo-line: oklch(20% 0.02 265 / 11%);
+      --heo-line-strong: oklch(20% 0.02 265 / 20%);
+      --heo-inset: inset 0 1px 0 oklch(100% 0 0 / 80%);
+      --heo-focus-ring: var(--heo-accent);
+      --heo-accent-text: color-mix(in oklab, var(--heo-accent) 80%, black);
+      --heo-shared: oklch(50% 0.14 50);
+      --heo-single: oklch(48% 0.12 155);
+      --heo-shadow-lg: 0 24px 60px -12px oklch(50% 0.03 265 / 24%), 0 6px 16px oklch(50% 0.03 265 / 14%);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      min-height: 100%;
+    }
+
+    body {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 316px 316px;
+      gap: 18px;
+      padding: 20px 20px 90px;
+      background: linear-gradient(135deg, #eef1f6, #e3e8f1);
+      color: #1f2330;
+      font: 13px/1.5 var(--heo-font);
+    }
+
+    button,
+    input {
+      font: inherit;
+      color: inherit;
+    }
+
+    svg {
+      flex: none;
+    }
+
+    .left {
+      display: grid;
+      align-content: start;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .left>h1 {
+      margin: 0;
+      font: 600 11px/1 var(--heo-font);
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: #64748b;
+    }
+
+    .left>h2 {
+      margin: 0;
+      font: 650 19px/1.25 var(--heo-font);
+    }
+
+    .notes {
+      display: grid;
+      gap: 8px;
+      color: #333a48;
+    }
+
+    .notes .q {
+      padding: 10px 12px;
+      border-left: 3px solid var(--heo-accent);
+      border-radius: 0 8px 8px 0;
+      background: #fff;
+    }
+
+    .notes ul {
+      margin: 0;
+      padding-left: 18px;
+    }
+
+    .notes code {
+      font: 11.5px var(--heo-mono);
+    }
+
+    .site {
+      padding: 20px 24px;
+      border-radius: 14px;
+      background: #fbfaf7;
+      box-shadow: 0 1px 2px rgb(15 23 42 / 6%);
+    }
+
+    .site .card {
+      margin: 0;
+      padding: 12px 16px;
+      color: #3730a3;
+      background: #eef2ff;
+      border: 1px solid #a5b4fc;
+      border-radius: 8px;
+      font-size: 15px;
+      font-weight: 600;
+      outline: 2px solid #6366f1;
+      outline-offset: 4px;
+    }
+
+    pre.state {
+      margin: 0;
+      max-height: 300px;
+      overflow: auto;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #0f1320;
+      color: #c7d2fe;
+      font: 10.5px/1.5 var(--heo-mono);
+    }
+
+    /* ---- docks ---- */
+    .dock {
+      position: sticky;
+      top: 20px;
+      display: flex;
+      flex-direction: column;
+      height: calc(100vh - 40px);
+      overflow: hidden;
+      border: 1px solid var(--heo-line);
+      border-radius: var(--heo-r-lg);
+      background: var(--heo-bg-glass);
+      box-shadow: var(--heo-shadow-lg), var(--heo-inset);
+      color: var(--heo-text);
+      font-family: var(--heo-font);
+      font-size: 12px;
+    }
+
+    .dhead {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      padding: 12px 14px 2px;
+    }
+
+    .dhead b {
+      font-size: 14px;
+    }
+
+    .dhead small {
+      color: var(--heo-text-faint);
+      font: 10.5px var(--heo-mono);
+    }
+
+    .dtabs {
+      display: flex;
+      gap: 2px;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--heo-line);
+    }
+
+    .dtab {
+      display: inline-flex;
+      align-items: center;
+      height: 26px;
+      padding: 0 8px;
+      border: 1px solid transparent;
+      border-radius: var(--heo-r-sm);
+      color: var(--heo-text-dim);
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+    }
+
+    .dtab.on {
+      border-color: var(--heo-accent-line);
+      background: var(--heo-accent-soft);
+      color: var(--heo-text);
+    }
+
+    .scroll {
+      flex: 1;
+      overflow: auto;
+      padding: 4px 0 24px;
+      position: relative;
+    }
+
+    .top {
+      display: grid;
+      gap: 8px;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--heo-line);
+    }
+
+    .search {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      height: 30px;
+      padding: 0 8px;
+      border: 1px solid var(--heo-line-strong);
+      border-radius: var(--heo-r-sm);
+      background: var(--heo-sunken);
+      color: var(--heo-text-faint);
+    }
+
+    .search:focus-within {
+      border-color: var(--heo-accent-line);
+      box-shadow: 0 0 0 3px var(--heo-accent-soft);
+    }
+
+    .search input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      background: transparent;
+      color: var(--heo-text);
+      outline: none;
+      font-size: 12px;
+    }
+
+    .search .plus {
+      display: grid;
+      place-items: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      background: var(--heo-accent-soft);
+      color: var(--heo-accent-text);
+    }
+
+    .ib {
+      display: grid;
+      place-items: center;
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      border: 1px solid var(--heo-line);
+      border-radius: var(--heo-r-sm);
+      background: var(--heo-raised);
+      box-shadow: var(--heo-inset);
+      color: var(--heo-text-dim);
+      cursor: pointer;
+    }
+
+    .ib:hover {
+      background: var(--heo-hover);
+      color: var(--heo-text);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 24px;
+      padding: 0 8px;
+      border: 1px solid var(--heo-line);
+      border-radius: var(--heo-r-sm);
+      background: var(--heo-raised);
+      box-shadow: var(--heo-inset);
+      color: var(--heo-text-dim);
+      font-size: 10.5px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .btn:hover {
+      background: var(--heo-hover);
+      color: var(--heo-text);
+    }
+
+    .btn.primary {
+      border-color: transparent;
+      background: var(--heo-accent);
+      color: #fff;
+    }
+
+    .btn.ghost {
+      border-color: transparent;
+      background: transparent;
+      box-shadow: none;
+    }
+
+    .btn:focus-visible,
+    .ib:focus-visible,
+    .ahead:focus-visible,
+    .chip:focus-visible,
+    .addrow:focus-visible,
+    .pick button:focus-visible {
+      outline: 2px solid var(--heo-focus-ring);
+      outline-offset: 2px;
+    }
+
+    .hint {
+      margin: 0;
+      color: var(--heo-text-faint);
+      font-size: 10.5px;
+      line-height: 1.45;
+    }
+
+    /* chips (C), re-read at the end */
+    .chips {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      min-width: 0;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      height: 24px;
+      padding: 0 6px;
+      flex: 0 1 auto;
+      min-width: 0;
+      border: 1px solid var(--heo-line);
+      border-radius: 999px;
+      background: transparent;
+      color: var(--heo-text-dim);
+      font-size: 10.5px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .chip b {
+      color: var(--heo-text-faint);
+      font-weight: 500;
+      font-size: 10px;
+    }
+
+    .chip[aria-pressed='true'] {
+      border-color: var(--heo-accent-line);
+      background: var(--heo-accent-soft);
+      color: var(--heo-text);
+    }
+
+    .chip[aria-pressed='true'] b {
+      color: var(--heo-accent-text);
+    }
+
+    .chips .ib {
+      margin-left: auto;
+      width: 24px;
+      height: 24px;
+      flex: none;
+    }
+
+    /* Styles' own top: search, then Cards | Applied and close-all */
+    .viewrow {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 8px;
+    }
+
+    .seg {
+      display: flex;
+      gap: 2px;
+      padding: 3px;
+      border: 1px solid var(--heo-line);
+      border-radius: 9px;
+      background: var(--heo-sunken);
+    }
+
+    .seg span {
+      flex: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 26px;
+      border-radius: 6px;
+      color: var(--heo-text-dim);
+      font-size: 12px;
+    }
+
+    .seg span.on {
+      background: var(--heo-raised);
+      box-shadow: inset 0 0 0 1px var(--heo-line-strong);
+      color: var(--heo-text);
+      font-weight: 600;
+    }
+
+    /* ---- the Applied look, shared by both panels ---- */
+    .agroup {
+      padding: 2px 12px 10px;
+      border-bottom: 1px solid var(--heo-line);
+    }
+
+    .agroup:last-child {
+      border-bottom: 0;
+    }
+
+    .agroup.closed {
+      padding-bottom: 2px;
+    }
+
+    .ahead {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      width: 100%;
+      height: 32px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: var(--heo-text-dim);
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .ahead:hover {
+      color: var(--heo-text);
+    }
+
+    .ahead .an {
+      flex: 1 1 auto;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: .04em;
+      text-transform: uppercase;
+    }
+
+    .ahead .gw {
+      color: var(--heo-text-faint);
+      font: 10px var(--heo-mono);
+    }
+
+    .ahead .here {
+      color: var(--heo-accent-text);
+      font-size: 10px;
+    }
+
+    .ahead .chev {
+      display: grid;
+      transition: rotate .15s;
+    }
+
+    .agroup.open .ahead .chev.fold {
+      rotate: 90deg;
+    }
+
+    .rows {
+      display: grid;
+      gap: 6px;
+    }
+
+    .row {
+      display: grid;
+      grid-template-columns: 92px minmax(0, 1fr) 18px;
+      align-items: center;
+      gap: 8px;
+      min-height: 36px;
+      border-radius: 6px;
+    }
+
+    .row.flash {
+      animation: flash 1.4s ease-out;
+    }
+
+    @keyframes flash {
+
+      0%,
+      35% {
+        background: var(--heo-accent-soft);
+        box-shadow: 0 0 0 4px var(--heo-accent-soft);
+      }
+    }
+
+    .nm {
+      min-width: 0;
+      overflow: hidden;
+      color: var(--heo-text);
+      font: 11px/1.35 var(--heo-mono);
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .nm .src {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      font-size: 9.5px;
+    }
+
+    .nm .from {
+      overflow: hidden;
+      color: var(--heo-accent-text);
+      text-overflow: ellipsis;
+    }
+
+    .nm .uses {
+      flex: none;
+      padding: 0 4px;
+      border-radius: 4px;
+      font-size: 9px;
+      line-height: 13px;
+      background: var(--heo-active);
+      color: var(--heo-text-dim);
+    }
+
+    .nm .uses.many {
+      background: color-mix(in oklab, var(--heo-shared) 22%, var(--heo-raised));
+      color: var(--heo-shared);
+    }
+
+    .nm .uses.one {
+      background: color-mix(in oklab, var(--heo-single) 22%, var(--heo-raised));
+      color: var(--heo-single);
+    }
+
+    .nm .faint {
+      color: var(--heo-text-faint);
+    }
+
+    .nm .on {
+      color: var(--heo-accent-text);
+    }
+
+    .vf {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      height: 30px;
+      padding: 0 6px 0 8px;
+      border: 1px solid var(--heo-line);
+      border-radius: 7px;
+      background: var(--heo-sunken);
+    }
+
+    .vf:focus-within {
+      border-color: var(--heo-accent-line);
+      box-shadow: 0 0 0 3px var(--heo-accent-soft);
+    }
+
+    .vf input {
+      flex: 1;
+      width: 0;
+      min-width: 0;
+      border: 0;
+      background: transparent;
+      color: var(--heo-text);
+      outline: none;
+      font: 12px var(--heo-mono);
+    }
+
+    .vf .sw {
+      width: 16px;
+      height: 16px;
+      flex: none;
+      border-radius: 4px;
+      box-shadow: inset 0 0 0 1px oklch(0% 0 0 / 25%);
+    }
+
+    .vf .unit {
+      padding: 0 5px;
+      border-radius: 4px;
+      background: var(--heo-hover);
+      color: var(--heo-text-faint);
+      font-size: 10px;
+      line-height: 18px;
+    }
+
+    .vf .caret {
+      color: var(--heo-text-faint);
+    }
+
+    .segf {
+      display: flex;
+      gap: 2px;
+      height: 30px;
+      padding: 2px;
+      border: 1px solid var(--heo-line);
+      border-radius: 7px;
+      background: var(--heo-sunken);
+    }
+
+    .segf span {
+      flex: 1;
+      display: grid;
+      place-items: center;
+      border-radius: 5px;
+      color: var(--heo-text-dim);
+      font-size: 11px;
+    }
+
+    .segf span.on {
+      background: var(--heo-hover);
+      color: var(--heo-text);
+    }
+
+    .kill {
+      display: grid;
+      place-items: center;
+      width: 18px;
+      height: 22px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: var(--heo-text-faint);
+      cursor: pointer;
+    }
+
+    .kill:hover {
+      color: #f87171;
+    }
+
+    .subhd {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 6px 0 0;
+      color: var(--heo-text-faint);
+      font-size: 9.5px;
+      font-weight: 650;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+    }
+
+    .subhd::after {
+      content: '';
+      flex: 1;
+      border-top: 1px solid var(--heo-line);
+      order: 2;
+    }
+
+    .subhd b {
+      order: 3;
+      font-weight: 500;
+      letter-spacing: 0;
+    }
+
+    /* The one add row both panels share, and the draft it becomes. */
+    .addrow {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+      height: 30px;
+      margin-top: 6px;
+      padding: 0 8px;
+      border: 1px dashed var(--heo-line-strong);
+      border-radius: 7px;
+      background: transparent;
+      color: var(--heo-text-faint);
+      font-size: 11px;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .addrow:hover {
+      border-color: var(--heo-accent-line);
+      color: var(--heo-text);
+    }
+
+    .addrow .nx {
+      margin-left: auto;
+      font: 10px var(--heo-mono);
+      opacity: .8;
+    }
+
+    .addwrap {
+      padding: 8px 12px 0;
+    }
+
+    .draft {
+      display: grid;
+      gap: 6px;
+      margin-top: 6px;
+      padding: 6px;
+      border: 1px solid var(--heo-accent-line);
+      border-radius: 8px;
+      background: color-mix(in oklab, var(--heo-accent) 6%, var(--heo-raised));
+    }
+
+    .draft .row {
+      min-height: 30px;
+    }
+
+    .nmi {
+      display: flex;
+      align-items: center;
+      min-width: 0;
+      height: 30px;
+      padding: 0 6px;
+      border: 1px solid var(--heo-line);
+      border-radius: 7px;
+      background: var(--heo-sunken);
+      color: var(--heo-text-faint);
+      font: 11px var(--heo-mono);
+    }
+
+    .nmi input {
+      flex: 1;
+      width: 0;
+      border: 0;
+      background: transparent;
+      color: var(--heo-text);
+      outline: none;
+      font: inherit;
+    }
+
+    .nmi:focus-within {
+      border-color: var(--heo-accent-line);
+      box-shadow: 0 0 0 3px var(--heo-accent-soft);
+    }
+
+    .dacts {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .dacts .hint {
+      margin-right: auto;
+    }
+
+    .sugg {
+      display: grid;
+      gap: 1px;
+      max-height: 172px;
+      overflow: auto;
+      padding: 3px;
+      border: 1px solid var(--heo-line);
+      border-radius: 7px;
+      background: var(--heo-raised);
+    }
+
+    .sugg button,
+    .pick .list button {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 8px;
+      height: 26px;
+      padding: 0 7px;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--heo-text);
+      font: 11px var(--heo-mono);
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .sugg button:hover,
+    .sugg button.hi,
+    .pick .list button:hover,
+    .pick .list button.hi {
+      background: var(--heo-hover);
+    }
+
+    .sugg button span,
+    .pick .list button span {
+      color: var(--heo-text-faint);
+      font: 10px var(--heo-font);
+    }
+
+    .sugg mark,
+    .pick mark {
+      background: none;
+      color: var(--heo-accent-text);
+    }
+
+    /* B: the property picker */
+    .pick {
+      display: grid;
+      gap: 6px;
+      margin-top: 6px;
+      padding: 8px;
+      border: 1px solid var(--heo-line-strong);
+      border-radius: 10px;
+      background: var(--heo-raised);
+      box-shadow: var(--heo-shadow-lg);
+    }
+
+    .pick .list {
+      display: grid;
+      gap: 1px;
+      max-height: 250px;
+      overflow: auto;
+    }
+
+    .pick .gh {
+      margin: 6px 7px 2px;
+      color: var(--heo-text-faint);
+      font-size: 9.5px;
+      font-weight: 650;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+    }
+
+    /* create-from-search, in the plain look */
+    .offer {
+      display: grid;
+      gap: 7px;
+      margin: 8px 12px 4px;
+      padding: 8px;
+      border: 1px solid var(--heo-accent-line);
+      border-radius: 9px;
+      background: color-mix(in oklab, var(--heo-accent) 7%, var(--heo-raised));
+    }
+
+    .offer .oh {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .offer .oh small {
+      color: var(--heo-text-faint);
+      font-weight: 400;
+      font-size: 10px;
+    }
+
+    .gpick {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      margin-left: auto;
+      height: 22px;
+      padding: 0 7px;
+      border: 1px solid var(--heo-line-strong);
+      border-radius: 999px;
+      background: var(--heo-sunken);
+      color: var(--heo-text-dim);
+      font-size: 10.5px;
+      cursor: pointer;
+    }
+
+    .raw {
+      display: grid;
+      grid-template-columns: 68px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 6px;
+      min-height: 30px;
+    }
+
+    .raw code {
+      color: var(--heo-text-dim);
+      font: 10.5px var(--heo-mono);
+    }
+
+    .raw .v {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      overflow: hidden;
+      font: 11px var(--heo-mono);
+      white-space: nowrap;
+    }
+
+    .raw .v .sw {
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      flex: none;
+    }
+
+    .raw.done {
+      color: var(--heo-text-faint);
+      font-size: 10.5px;
+    }
+
+    .lib {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 8px;
+      min-height: 30px;
+    }
+
+    .lib .p {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .lib .m {
+      color: var(--heo-text-faint);
+      font: 10px var(--heo-mono);
+    }
+
+    .empty-kinds {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+      padding: 10px 12px;
+      color: var(--heo-text-faint);
+      font-size: 10.5px;
+    }
+
+    .empty-kinds button {
+      height: 22px;
+      padding: 0 7px;
+      border: 1px dashed var(--heo-line-strong);
+      border-radius: 999px;
+      background: transparent;
+      color: var(--heo-text-dim);
+      font-size: 10.5px;
+      cursor: pointer;
+    }
+
+    .empty-kinds button:hover {
+      border-color: var(--heo-accent-line);
+      color: var(--heo-text);
+    }
+
+    .proto-bar {
+      position: fixed;
+      left: calc((100% - 652px) / 2);
+      bottom: 18px;
+      translate: -50% 0;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 999px;
+      background: #111;
+      color: #fff;
+      font: 600 12px var(--heo-font);
+      z-index: 50;
+      box-shadow: 0 10px 30px rgb(0 0 0 / 30%);
+    }
+
+    .proto-bar button {
+      border: 0;
+      background: #333;
+      color: #fff;
+      border-radius: 999px;
+      min-width: 28px;
+      height: 28px;
+      cursor: pointer;
+    }
+
+    .proto-bar span {
+      padding: 0 10px;
+      min-width: 240px;
+      text-align: center;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="left">
+    <h1>Prototype · Tokens + Applied, round 2</h1>
+    <h2 id="vtitle"></h2>
+    <div class="notes" id="notes"></div>
+    <div class="site">
+      <p class="card" id="target">The selected card</p>
+    </div>
+    <pre class="state" id="state"></pre>
+  </div>
+  <aside class="dock" aria-label="Tokens panel (prototype)">
+    <div class="dhead"><b>Tokens</b><small>p#target.card</small></div>
+    <div class="dtabs" aria-hidden="true"><span class="dtab">Layers</span><span class="dtab">Blocks</span><span
+        class="dtab on">Tokens</span><span class="dtab">SEO</span></div>
+    <div id="ttop"></div>
+    <div class="scroll" id="tbody"></div>
+  </aside>
+  <aside class="dock" aria-label="Styles panel, Applied view (prototype)">
+    <div class="dhead"><b>Styles</b><small>p#target.card.featured</small></div>
+    <div class="dtabs" aria-hidden="true"><span class="dtab on">Styles</span><span class="dtab">Props</span><span
+        class="dtab">Media</span><span class="dtab">Code</span></div>
+    <div id="stop"></div>
+    <div class="scroll" id="sbody"></div>
+  </aside>
+  <div class="proto-bar" role="toolbar" aria-label="Prototype variant switcher">
+    <button type="button" data-step="-1" aria-label="Previous variant">←</button>
+    <span id="proto-label" aria-live="polite"></span>
+    <button type="button" data-step="1" aria-label="Next variant">→</button>
+    <button type="button" id="theme" aria-label="Switch theme" title="Switch theme">◐</button>
+  </div>
+  <pre id="out" hidden></pre>
+  <script>
+    /* ---------- icons ---------- */
+    const P = {
+      search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+      right: '<path d="m9 6 6 6-6 6"/>', down: '<path d="m6 9 6 6 6-6"/>',
+      trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',
+      collapse: '<path d="m7 20 5-5 5 5M7 4l5 5 5-5"/>', droplet: '<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/>',
+      wrap: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/>',
+      sliders: '<path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/>',
+      corner: '<path d="M5 19V11a6 6 0 0 1 6-6h8"/>', text: '<path d="M5 6V4h14v2M12 4v16M9 20h6"/>',
+      sparkle: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
+      panel: '<rect x="4" y="4" width="16" height="16" rx="3"/>', motion: '<path d="M3 18c5 0 5-12 9-12s4 12 9 12"/>',
+      cursor: '<path d="M5 3l6 16 2.5-6.5L20 10z"/>', code: '<path d="m8 8-4 4 4 4M16 8l4 4-4 4"/>',
+      blocks: '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
+      close: '<path d="M6 6l12 12M18 6 6 18"/>', check: '<path d="m5 12 5 5 9-10"/>', font: '<path d="M6 20 12 4l6 16M8.5 14h7"/>',
+      layout: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M10 4v16"/>', eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+      grid: '<rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/>',
+      list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
+    };
+    const ic = (n, s = 12) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] ?? ''}</svg>`;
+    const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    const hl = (text, q) => { if (!q) return esc(text); const i = text.toLowerCase().indexOf(q.toLowerCase()); return i < 0 ? esc(text) : esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + q.length)) + '</mark>' + esc(text.slice(i + q.length)); };
+
+    /* ---------- Tokens data ---------- */
+    const GROUPS = ['color', 'space', 'size', 'radius', 'font', 'shadow', 'border', 'motion'];
+    const META = {
+      color: ['Color', 'color', 'droplet'], space: ['Spacing', 'spacing', 'wrap'], size: ['Size', 'size', 'sliders'],
+      radius: ['Radius', 'radius', 'corner'], font: ['Typography', 'type', 'text'], shadow: ['Shadow', 'shadow', 'sparkle'],
+      border: ['Border', 'border', 'panel'], motion: ['Motion', 'motion', 'motion'],
+    };
+    const T = (name, group, value, uses = 0, onEl = false) => ({ name, group, value, uses, onEl });
+    const tokens = [
+      T('brand', 'color', '#4f46e5', 3), T('brand-soft', 'color', '#eef2ff', 1, true), T('ink', 'color', '#1f2937', 4),
+      T('muted', 'color', '#6b7280', 2), T('surface', 'color', '#ffffff', 3), T('danger', 'color', '#dc2626'),
+      T('space-xs', 'space', '4px', 1), T('space-sm', 'space', '8px', 3), T('space-md', 'space', '16px', 5, true),
+      T('space-lg', 'space', '24px', 2), T('space-xl', 'space', '40px'),
+      T('radius-sm', 'radius', '4px', 2), T('radius-md', 'radius', '8px', 3, true), T('radius-full', 'radius', '999px', 1),
+      T('font-body', 'font', 'Inter, system-ui, sans-serif', 6), T('text-sm', 'font', '14px', 2), T('text-base', 'font', '16px', 4), T('text-lg', 'font', '20px', 1),
+      T('shadow-card', 'shadow', '0 2px 8px rgba(0,0,0,.1)', 2), T('shadow-pop', 'shadow', '0 12px 32px -8px rgba(0,0,0,.25)'),
+    ];
+    const textStyles = [{ name: 'h1', label: 'Heading 1', css: 'font:700 15px/1.1 system-ui' }, { name: 'lead', label: 'Lead', css: 'font:400 12px/1.3 system-ui;color:var(--heo-text-dim)' }];
+    const classes = [{ name: 'card', n: 9 }, { name: 'featured', n: 1 }];
+    const rules = [{ name: 'section p', n: 1 }, { name: '.promo .card', n: 1 }];
+    const raw = [
+      { prop: 'color', value: '#3730a3', match: null, suggest: 'brand-ink', group: 'color' },
+      { prop: 'font-size', value: '16px', match: 'text-base', group: 'font' },
+      { prop: 'border', value: '1px solid #a5b4fc', match: null, suggest: 'border-soft', group: 'border' },
+    ];
+
+    /* ---------- Styles › Applied data (the shared sample's model) ---------- */
+    const CARDS = [
+      ['layout', 'Layout', 'layout'], ['size', 'Size', 'sliders'], ['spacing', 'Spacing', 'wrap'], ['text', 'Text style', 'text'],
+      ['background', 'Background', 'droplet'], ['border', 'Border', 'panel'], ['effects', 'Shadow & effects', 'eye'],
+    ];
+    const D = (card, prop, value, from, uses, kind = 'text') => ({ card, prop, value, from, uses, kind });
+    const decls = [
+      D('layout', 'display', 'block', '.card', 4, 'select'),
+      D('spacing', 'margin', '0 0 12px', '.card', 4), D('spacing', 'padding', '12px 16px', '.card', 4),
+      D('text', 'color', '#3730a3', '.promo .card', 4, 'color'), D('text', 'font-weight', '600', '.card', 4, 'select'),
+      D('text', 'text-align', 'left', '.card', 4, 'align'), D('text', 'font-size', '16px', 'inline', 0, 'length'),
+      D('background', 'background-color', '#eef2ff', '.card.featured', 1, 'color'),
+      D('border', 'border', '1px solid #a5b4fc', '.featured', 1), D('border', 'border-radius', '8px', '.card', 4, 'length'),
+      D('effects', 'opacity', '1', '.card', 4),
+    ];
+    /* What "Add property" can offer: every property the cards hold, by card. */
+    const CATALOG = {
+      layout: ['position', 'overflow', 'z-index', 'float'], size: ['width', 'height', 'max-width', 'min-height', 'aspect-ratio'],
+      spacing: ['gap', 'row-gap', 'column-gap'], text: ['line-height', 'font-family', 'letter-spacing', 'text-decoration', 'text-transform'],
+      background: ['background-image', 'background-size'], border: ['outline', 'border-color', 'border-width'],
+      effects: ['box-shadow', 'filter', 'transform', 'transition', 'cursor'],
+    };
+    const COMMON = ['width', 'gap', 'line-height', 'box-shadow', 'max-width'];
+    const SEED = { width: '100%', height: 'auto', 'max-width': '480px', gap: '8px', 'line-height': '1.5', 'box-shadow': '0 2px 8px rgba(0,0,0,.1)', position: 'relative', overflow: 'hidden', transform: 'none', cursor: 'pointer' };
+    const cardOf = (prop) => Object.keys(CATALOG).find((k) => CATALOG[k].includes(prop));
+    const kindOf = (prop) => (/color/.test(prop) ? 'color' : /(width|height|gap|size|radius|spacing)$/.test(prop) ? 'length' : 'text');
+
+    /* ---------- state ---------- */
+    const params = new URLSearchParams(location.search);
+    const state = {
+      variant: (params.get('variant') || 'A').toUpperCase(),
+      theme: params.get('theme') === 'light' ? 'light' : 'dark',
+      query: '', filters: { el: false, tokens: true, classes: true, rules: true },
+      open: new Set(['el', 'color']), draft: null, offerGroup: null, fromRaw: null, resolved: [],
+      add: null, // Applied: { q, hi } while adding a property
+      flash: null, last: 'loaded',
+    };
+    if (!['A', 'B'].includes(state.variant)) state.variant = 'A';
+    document.documentElement.dataset.theme = state.theme;
+
+    /* ---------- helpers ---------- */
+    const SCALE = ['2xs', 'xs', 'sm', 'md', 'lg', 'xl', '2xl', '3xl'];
+    const inGroup = (g) => tokens.filter((t) => t.group === g);
+    const px = (v) => parseFloat(v) || 0;
+    function suggest(group) {
+      const scaled = inGroup(group).map((t) => ({ t, m: t.name.match(/^(.*)-(2xs|xs|sm|md|lg|xl|2xl|3xl)$/) })).filter((x) => x.m);
+      if (scaled.length && group !== 'color') {
+        const top = scaled.reduce((a, b) => (SCALE.indexOf(b.m[2]) > SCALE.indexOf(a.m[2]) ? b : a));
+        return { name: `${top.m[1]}-${SCALE[SCALE.indexOf(top.m[2]) + 1] ?? '4xl'}`, value: `${Math.round((px(top.t.value) * 1.6) / 4) * 4}px` };
+      }
+      return {
+        color: { name: 'accent', value: '#22c55e' }, font: { name: 'text-xl', value: '24px' }, shadow: { name: 'shadow-lift', value: '0 6px 16px -4px rgba(0,0,0,.2)' },
+        size: { name: 'size-content', value: '720px' }, border: { name: 'border-hair', value: '1px solid #e5e7eb' }, motion: { name: 'duration-fast', value: '150ms' }
+      }[group] ?? { name: `${group}-1`, value: '' };
+    }
+    function guessGroup(v, name = '') {
+      v = v.trim().toLowerCase();
+      if (/^(#|rgb|hsl|oklch)/.test(v)) return 'color';
+      if (/\d(ms|s)$/.test(v)) return 'motion';
+      if (/solid|dashed|dotted/.test(v)) return 'border';
+      if ((v.match(/-?\d+(px)?/g) || []).length >= 3 && /rgba|#/.test(v)) return 'shadow';
+      if (/radius/.test(name)) return 'radius';
+      if (/(text|font|leading)/.test(name) || /[a-z]{3,},/.test(v)) return 'font';
+      if (/^\d/.test(v)) return px(v) >= 200 ? 'size' : 'space';
+      return 'color';
+    }
+    const looksLikeValue = (q) => /^(#[0-9a-f]{3,8}|rgba?\(|hsla?\(|oklch\(|\d+(\.\d+)?(px|rem|em|ms|s|%)?(\s|$))/i.test(q.trim());
+    const q = () => state.query.trim().toLowerCase();
+    const matchTok = (t) => !q() || t.name.includes(q()) || t.value.toLowerCase().includes(q());
+    const matchName = (s) => !q() || s.toLowerCase().includes(q());
+    const counts = () => ({
+      tokens: tokens.filter(matchTok).length,
+      classes: textStyles.filter((x) => matchName(x.name + x.label)).length + classes.filter((x) => matchName(x.name)).length,
+      rules: rules.filter((x) => matchName(x.name)).length,
+      el: tokens.filter((t) => t.onEl && matchTok(t)).length,
+    });
+
+    /* ---------- shared pieces: the Applied look ---------- */
+    /** A plain section: icon, NAME, count, (B: "n here"), chevron. Nothing about the values. */
+    function group({ id, glyph, title, count, here = 0, body, foldable = true }) {
+      const open = !foldable || state.open.has(id);
+      const showHere = state.variant === 'B' && !open && here > 0;
+      return `<div class="agroup ${open ? 'open' : 'closed'}" data-sec="${id}">
+        <button class="ahead" type="button" ${foldable ? `data-act="toggle" data-id="${id}" aria-expanded="${open}"` : ''} title="${open ? 'Close' : 'Open'} ${esc(title)}">
+          ${ic(glyph, 12)}<span class="an">${esc(title)}</span>
+          ${showHere ? `<span class="here" title="p.card uses ${here}">${here} here</span>` : ''}
+          <span class="gw">${count}</span><span class="chev fold">${ic('right', 10)}</span>
+        </button>
+        ${open ? `<div class="rows">${body}</div>` : ''}
+      </div>`;
+    }
+    function field(kind, value, key, name, unitSplit = true) {
+      const k = `data-k="${key}" data-name="${esc(name)}"`;
+      if (kind === 'color') return `<span class="vf"><i class="sw" style="background:${esc(value)}"></i><input ${k} value="${esc(value)}" aria-label="${esc(name)}"><span class="caret">${ic('down', 11)}</span></span>`;
+      if (kind === 'align') return `<span class="segf" aria-label="${esc(name)}">${['L', 'C', 'R', 'J'].map((x, i) => `<span class="${i === 0 ? 'on' : ''}">${x}</span>`).join('')}</span>`;
+      const m = unitSplit && String(value).match(/^(-?\d*\.?\d+)(px|rem|em|ms|s|%)$/);
+      if (m) return `<span class="vf"><input ${k} value="${esc(m[1])}" data-unit="${m[2]}" aria-label="${esc(name)}"><span class="unit">${m[2]}</span><span class="caret">${ic('down', 11)}</span></span>`;
+      return `<span class="vf"><input ${k} value="${esc(value)}" aria-label="${esc(name)}"><span class="caret">${ic('down', 11)}</span></span>`;
+    }
+    const kill = (act, name, label) => `<button class="kill" type="button" data-act="${act}" data-name="${esc(name)}" aria-label="${esc(label)}" title="${esc(label)}">${ic('trash', 12)}</button>`;
+
+    /* ---------- Tokens ---------- */
+    function tokenKind(t) { return t.group === 'color' ? 'color' : /^-?\d*\.?\d+(px|rem|em|ms|s)$/.test(t.value) ? 'length' : 'text'; }
+    function tokenRow(t) {
+      const uses = t.uses ? `<span class="uses">${t.uses}×</span>` : '<span class="faint">unused</span>';
+      return `<div class="row${state.flash === t.name ? ' flash' : ''}" data-row="${esc(t.name)}">
+        <span class="nm" title="--${esc(t.name)}">${esc(t.name)}<span class="src">${uses}${t.onEl ? '<span class="on">· here</span>' : ''}</span></span>
+        ${field(tokenKind(t), t.value, 'tok', t.name)}${kill('kill-token', t.name, `Delete --${t.name}`)}
+      </div>`;
+    }
+    function draftOrAdd(g) {
+      const [, one] = META[g];
+      if (state.draft?.group === g) {
+        const d = state.draft;
+        return `<div class="draft">
+          <div class="row"><label class="nmi">--<input data-k="dname" value="${esc(d.name)}" aria-label="New token name"></label>${field(g === 'color' ? 'color' : 'length', d.value, 'dval', 'value')}${`<button class="kill" type="button" data-act="d-cancel" aria-label="Cancel">${ic('close', 12)}</button>`}</div>
+          <div class="dacts"><p class="hint">Next on the scale. Enter adds, Esc cancels.</p><button class="btn primary" type="button" data-act="d-commit">${ic('check', 11)} Add</button></div>
+        </div>`;
+      }
+      const s = suggest(g);
+      return `<button class="addrow" type="button" data-act="d-add" data-g="${g}">${ic('plus', 11)} Add ${one}<span class="nx">${esc(s.name)} · ${esc(s.value)}</span></button>`;
+    }
+    function tokenGroup(g) {
+      const list = inGroup(g).filter(matchTok);
+      if (!list.length && !(state.draft?.group === g)) return '';
+      const [label, , glyph] = META[g];
+      return group({ id: g, glyph, title: label, count: list.length, here: list.filter((t) => t.onEl).length, body: list.map(tokenRow).join('') + draftOrAdd(g) });
+    }
+    function offer() {
+      const s = state.query.trim();
+      if (!s || tokens.some((t) => t.name === s.replace(/^--/, ''))) return null;
+      let name = '', value = '';
+      const m = s.match(/^-{0,2}([a-z][\w-]*)\s*[:=]\s*(.+)$/i);
+      if (m) { name = m[1]; value = m[2]; } else if (looksLikeValue(s)) value = s;
+      else if (/^-{0,2}[a-z][\w-]*$/i.test(s) && counts().tokens === 0) name = s.replace(/^--/, '');
+      else return null;
+      const g = state.offerGroup || guessGroup(value, name);
+      return { name: name || suggest(g).name, value, group: g };
+    }
+    function topTokens() {
+      const c = counts(), f = state.filters;
+      const chip = (v, label, n, glyph) => `<button class="chip" type="button" aria-pressed="${f[v]}" data-act="chip" data-v="${v}">${glyph ? ic(glyph, 10) : ''}${label} <b>${n}</b></button>`;
+      return `<div class="top">
+        <label class="search">${ic('search', 13)}<input data-k="q" placeholder="Search, or type  name: value  to add" value="${esc(state.query)}" aria-label="Search the design system, or add a token"></label>
+        <div class="chips" role="group" aria-label="Show">
+          ${chip('el', 'p.card', c.el, 'cursor')}${chip('tokens', 'Tokens', c.tokens)}${chip('classes', 'Classes', c.classes)}${chip('rules', 'Rules', c.rules)}
+          <button class="ib" type="button" data-act="reread" title="Re-read the page's stylesheets" aria-label="Re-read the page's stylesheets">${ic('refresh', 12)}</button>
+        </div></div>`;
+    }
+    function bodyTokens() {
+      const f = state.filters;
+      let out = '';
+      const o = offer();
+      if (o) {
+        out += `<div class="offer"><div class="oh">${ic('plus', 12)} Create a token <small>Enter</small>
+            <button class="gpick" type="button" data-act="o-group" title="Change the kind">${META[o.group][0]} ${ic('down', 10)}</button></div>
+          <div class="row"><label class="nmi">--<input data-k="oname" value="${esc(o.name)}" aria-label="Name"></label>${field(o.group === 'color' ? 'color' : 'length', o.value, 'oval', 'value')}<span></span></div>
+          <div class="dacts"><p class="hint">${o.value ? '' : 'Give it a value.'}</p><button class="btn primary" type="button" data-act="o-create">Create --${esc(o.name)}</button></div></div>`;
+      }
+      if (f.el || f.tokens) {
+        const list = tokens.filter((t) => t.onEl && matchTok(t));
+        const open = raw.filter((r, i) => !state.resolved.includes(i));
+        let body = list.map(tokenRow).join('') || '<p class="hint">No token here yet.</p>';
+        if (!q()) {
+          body += `<div class="subhd">Not tokens yet <b>${open.length}</b></div>` + raw.map((r, i) => state.resolved.includes(i)
+            ? `<div class="raw done"><code>${r.prop}</code><span class="v">→ var(--${esc(r.match || r.suggest)})</span>${ic('check', 12)}</div>`
+            : `<div class="raw"><code>${r.prop}</code><span class="v">${r.group === 'color' ? `<i class="sw" style="background:${r.value}"></i>` : ''}${esc(r.value)}</span>${r.match
+              ? `<button class="btn" type="button" data-act="raw-use" data-i="${i}">Use --${r.match}</button>`
+              : `<button class="btn" type="button" data-act="raw-make" data-i="${i}">${ic('plus', 10)} Make token</button>`}</div>`).join('');
+        }
+        out += group({ id: 'el', glyph: 'cursor', title: 'On p.card', count: list.length, here: list.length, body });
+      }
+      if (f.tokens && !f.el) {
+        GROUPS.forEach((g) => { out += tokenGroup(g); });
+        const empty = GROUPS.filter((g) => !inGroup(g).length && state.draft?.group !== g);
+        if (empty.length && !q()) out += `<div class="empty-kinds">No tokens yet for ${empty.map((g) => `<button type="button" data-act="d-add" data-g="${g}">+ ${META[g][0]}</button>`).join('')}</div>`;
+      }
+      if (f.classes && !f.el) {
+        const ts = textStyles.filter((x) => matchName(x.name + x.label)), cl = classes.filter((x) => matchName(x.name));
+        if (ts.length) out += group({ id: 'tstyles', glyph: 'text', title: 'Text styles', count: ts.length, body: ts.map((x) => `<div class="lib"><span class="p" style="${x.css}">${x.label}</span><span class="m">.${x.name}</span></div>`).join('') + `<button class="addrow" type="button">${ic('plus', 11)} Add text style</button>` });
+        if (!q()) out += group({ id: 'fonts', glyph: 'font', title: 'Fonts', count: 1, body: `<div class="lib"><span class="p">Inter</span><span class="m">Google Fonts</span></div><button class="addrow" type="button">${ic('plus', 11)} Add font</button>` });
+        if (cl.length) out += group({ id: 'classes', glyph: 'blocks', title: 'Classes', count: cl.length, here: 2, body: cl.map((x) => `<div class="lib"><span class="p" style="font:11px var(--heo-mono)">.${x.name}</span><span class="m">${x.n} declarations</span></div>`).join('') + `<button class="addrow" type="button">${ic('plus', 11)} Add class</button>` });
+      }
+      if (f.rules && !f.el) {
+        const r = rules.filter((x) => matchName(x.name));
+        if (r.length) out += group({ id: 'rules', glyph: 'code', title: 'CSS rules', count: r.length, here: 1, body: r.map((x) => `<div class="lib"><span class="p" style="font:11px var(--heo-mono)">${esc(x.name)}</span><span class="m">${x.n} on page</span></div>`).join('') + `<button class="addrow" type="button">${ic('plus', 11)} Add rule</button>` });
+      }
+      return out || `<p class="hint" style="padding:14px 12px">Nothing matches “${esc(state.query)}”.</p>`;
+    }
+
+    /* ---------- Styles › Applied ---------- */
+    function topStyles() {
+      return `<div class="top">
+        <label class="search">${ic('search', 13)}<input placeholder="Filter or add a property…" aria-label="Filter or add a property"><span class="plus">${ic('plus', 12)}</span></label>
+        <div class="viewrow"><div class="seg"><span>${ic('grid', 12)} Cards</span><span class="on">${ic('list', 12)} Applied</span></div>
+          <button class="ib" type="button" style="width:34px;height:34px" title="Close all cards" aria-label="Close all cards">${ic('collapse', 14)}</button></div>
+      </div>`;
+    }
+    function declRow(d) {
+      const uses = d.from === 'inline' ? '' : `<span class="uses ${d.uses > 1 ? 'many' : 'one'}">${d.uses}×</span>`;
+      return `<div class="row${state.flash === d.prop ? ' flash' : ''}" data-row="${esc(d.prop)}">
+        <span class="nm" title="${esc(d.prop)}">${esc(d.prop)}<span class="src">${d.from === 'inline' ? '<span class="faint">inline</span>' : `<span class="from">${esc(d.from)}</span>`}${uses}</span></span>
+        ${field(d.kind === 'select' ? 'text' : d.kind, d.value, 'decl', d.prop, d.kind === 'length')}${kill('kill-decl', d.prop, `Remove ${d.prop}`)}
+      </div>`;
+    }
+    /** Matches for the add field: unset properties, by card, the typed part marked. */
+    function candidates(text) {
+      const set = new Set(decls.map((d) => d.prop));
+      const t = text.trim().toLowerCase();
+      const all = Object.entries(CATALOG).flatMap(([card, props]) => props.filter((p) => !set.has(p)).map((p) => ({ card, prop: p })));
+      if (!t) return all;
+      return all.filter((x) => x.prop.includes(t)).sort((a, b) => a.prop.indexOf(t) - b.prop.indexOf(t));
+    }
+    const cardName = (id) => CARDS.find((c) => c[0] === id)[1];
+    function addApplied() {
+      const a = state.add;
+      if (!a) return `<div class="addwrap"><button class="addrow" type="button" data-act="p-add">${ic('plus', 11)} Add property<span class="nx">${state.variant === 'A' ? 'width, gap, line-height…' : ''}</span></button></div>`;
+      const list = candidates(a.q);
+      if (state.variant === 'A') {
+        const top = list.slice(0, 6);
+        const pick = top[a.hi] ?? top[0];
+        return `<div class="addwrap"><div class="draft">
+          <div class="row"><label class="nmi"><input data-k="pq" value="${esc(a.q)}" placeholder="property" aria-label="Property name" autocomplete="off"></label>
+            ${field(pick ? kindOf(pick.prop) : 'text', pick ? SEED[pick.prop] ?? '' : '', 'pval', 'value', false)}
+            <button class="kill" type="button" data-act="p-cancel" aria-label="Cancel">${ic('close', 12)}</button></div>
+          ${top.length ? `<div class="sugg" role="listbox">${top.map((x, i) => `<button type="button" role="option" class="${i === a.hi ? 'hi' : ''}" aria-selected="${i === a.hi}" data-act="p-pick" data-v="${x.prop}">${hl(x.prop, a.q.trim())}<span>${cardName(x.card)}</span></button>`).join('')}</div>` : '<p class="hint">No such property.</p>'}
+          <div class="dacts"><p class="hint">↑↓ pick · Enter adds it to ${pick ? cardName(pick.card) : '…'}</p><button class="btn primary" type="button" data-act="p-commit">${ic('check', 11)} Add</button></div>
+        </div></div>`;
+      }
+      const t = a.q.trim();
+      const by = {};
+      list.forEach((x) => (by[x.card] ||= []).push(x));
+      const commons = t ? [] : COMMON.filter((p) => list.some((x) => x.prop === p));
+      return `<div class="addwrap"><div class="pick" role="dialog" aria-label="Add a property">
+        <label class="search">${ic('search', 13)}<input data-k="pq" value="${esc(a.q)}" placeholder="Find a property…" aria-label="Find a property" autocomplete="off"><button class="kill" type="button" data-act="p-cancel" aria-label="Close">${ic('close', 12)}</button></label>
+        <div class="list" role="listbox">
+          ${commons.length ? `<div class="gh">Common</div>${commons.map((p) => `<button type="button" role="option" data-act="p-pick" data-v="${p}">${p}<span>${cardName(cardOf(p))}</span></button>`).join('')}` : ''}
+          ${CARDS.filter(([id]) => by[id]).map(([id, label]) => `<div class="gh">${label}</div>${by[id].map((x) => `<button type="button" role="option" data-act="p-pick" data-v="${x.prop}">${hl(x.prop, t)}<span></span></button>`).join('')}`).join('') || '<p class="hint" style="padding:6px">No such property.</p>'}
+        </div></div></div>`;
+    }
+    function bodyStyles() {
+      const groups = CARDS.map(([id, label, glyph]) => ({ id, label, glyph, list: decls.filter((d) => d.card === id) })).filter((g) => g.list.length);
+      return `<div class="applied">${groups.map((g) => `<div class="agroup" data-applied="${g.id}">
+          <button class="ahead" type="button" title="Edit in the ${g.label} card">${ic(g.glyph, 12)}<span class="an">${g.label}</span><span class="gw">${g.list.length}</span>${ic('right', 10)}</button>
+          <div class="rows">${g.list.map(declRow).join('')}</div></div>`).join('')}</div>${addApplied()}`;
+    }
+
+    /* ---------- notes ---------- */
+    const SHARED = `<div class="q"><b>Settled:</b> Tokens is drawn exactly like Styles › Applied. Plain uppercase section heads (icon · NAME · count · chevron), rows of name | field | delete, the uses under the name. No card colours. Search adds (<code>accent: #22c55e</code>, or a bare value). The chips filter, and re-read is the last icon on the chip row. Each section ends with <i>+ Add …</i>, prefilled with the next step of the scale.</div>`;
+    const NOTES = {
+      A: {
+        name: 'Same add row in both panels', html: SHARED + `<ul>
+        <li><b>Collapsed head:</b> just icon, NAME, count and chevron. No summary, no swatches.</li>
+        <li><b>Applied › Add property</b> is the same dashed row as Tokens' <i>+ Add color</i>. It becomes a draft row: you type the property in the name column and a short list of matches drops under it, each naming its card. The value field takes the property's kind and a starting value. Enter adds it, and the row moves into its group (Size appears if it was not there) and flashes.</li>
+        <li>Try: <i>+ Add property</i>, type <code>wid</code>, Enter. In Tokens, <i>+ Add color</i>, Enter.</li></ul>` },
+      B: {
+        name: 'Picker for properties, “n here” on closed heads', html: SHARED + `<ul>
+        <li><b>Collapsed head:</b> one quiet extra, <i>2 here</i>, only when p.card uses tokens of that group. That's relevance, not values. Open heads drop it.</li>
+        <li><b>Applied › Add property</b> opens a picker under the list: a search, <i>Common</i> first, then every unset property grouped like the list (Layout, Size, Spacing…). Picking one adds the row to its group with the value focused.</li>
+        <li>Try: <i>+ Add property</i>, pick <code>gap</code>. Collapse Color and Spacing in Tokens.</li></ul>` },
+    };
+
+    /* ---------- render ---------- */
+    function render() {
+      const a = document.activeElement, key = a?.dataset?.k, kn = a?.dataset?.name;
+      const caret = a && 'selectionStart' in a ? a.selectionStart : null;
+      document.getElementById('ttop').innerHTML = topTokens();
+      document.getElementById('tbody').innerHTML = bodyTokens();
+      document.getElementById('stop').innerHTML = topStyles();
+      document.getElementById('sbody').innerHTML = bodyStyles();
+      const v = state.variant;
+      document.getElementById('notes').innerHTML = NOTES[v].html;
+      document.getElementById('vtitle').textContent = `${v} — ${NOTES[v].name}`;
+      document.getElementById('proto-label').textContent = `${v} — ${NOTES[v].name}`;
+      if (key) {
+        const el = document.querySelector(`[data-k="${key}"]${kn ? `[data-name="${CSS.escape(kn)}"]` : ''}`);
+        if (el) { el.focus(); if (caret != null) try { el.setSelectionRange(caret, caret); } catch { } }
+      }
+      document.getElementById('state').textContent = 'STATE ' + JSON.stringify({ variant: v, query: state.query, filters: state.filters, open: [...state.open], draft: state.draft, offer: offer(), applied: { add: state.add, rows: decls.length }, tokens: tokens.length, last: state.last }, null, 2);
+      if (state.flash) { document.querySelector(`[data-row="${CSS.escape(state.flash)}"]`)?.scrollIntoView({ block: 'center' }); state.flash = null; }
+    }
+    function addToken(name, group, value, onEl = false) {
+      name = name.trim().replace(/^--/, '');
+      if (!name || !value.trim()) { state.last = 'needs a name and a value'; return false; }
+      if (tokens.some((t) => t.name === name)) { state.last = `--${name} exists`; return false; }
+      tokens.push(T(name, group, value.trim(), onEl ? 1 : 0, onEl));
+      state.open.add(group); state.flash = name; state.last = `created --${name}: ${value} (${group})`;
+      return true;
+    }
+    const valueOf = (key) => { const el = document.querySelector(`[data-k="${key}"]`); return el ? el.value + (el.dataset.unit ?? '') : ''; };
+    function addProperty(prop) {
+      if (!prop) return;
+      const card = cardOf(prop);
+      const value = state.variant === 'A' ? valueOf('pval') || SEED[prop] || '' : SEED[prop] || '';
+      decls.push(D(card, prop, value, '.card', 4, kindOf(prop) === 'color' ? 'color' : kindOf(prop) === 'length' ? 'length' : 'text'));
+      state.add = null; state.flash = prop; state.last = `added ${prop}: ${value || '(empty)'} to ${cardName(card)} on .card`;
+      render();
+      document.querySelector(`[data-row="${CSS.escape(prop)}"] input`)?.focus();
+    }
+
+    /* ---------- events ---------- */
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-act]');
+      if (!b) return;
+      const { act, id, v, g, name, i } = b.dataset;
+      switch (act) {
+        case 'toggle': state.open.has(id) ? state.open.delete(id) : state.open.add(id); break;
+        case 'chip': state.filters[v] = !state.filters[v]; break;
+        case 'reread': state.last = 'stylesheets re-read'; break;
+        case 'kill-token': tokens.splice(tokens.findIndex((t) => t.name === name), 1); state.last = `deleted --${name}`; break;
+        case 'kill-decl': decls.splice(decls.findIndex((d) => d.prop === name), 1); state.last = `removed ${name}`; break;
+        case 'd-add': state.draft = { group: g, ...suggest(g) }; state.open.add(g); render(); document.querySelector('[data-k="dval"]')?.focus(); return;
+        case 'd-cancel': state.draft = null; break;
+        case 'd-commit': if (addToken(state.draft.name, state.draft.group, valueOf('dval') || state.draft.value)) state.draft = null; break;
+        case 'o-group': state.offerGroup = GROUPS[(GROUPS.indexOf(offer().group) + 1) % GROUPS.length]; break;
+        case 'o-create': {
+          const o = offer(), nm = document.querySelector('[data-k="oname"]')?.value ?? o.name;
+          if (addToken(nm, o.group, valueOf('oval') || o.value, state.fromRaw != null)) {
+            if (state.fromRaw != null) { raw[state.fromRaw].suggest = nm; state.resolved.push(state.fromRaw); state.fromRaw = null; }
+            state.query = ''; state.offerGroup = null;
+          }
+          break;
+        }
+        case 'raw-use': state.resolved.push(Number(i)); state.last = `${raw[i].prop} → var(--${raw[i].match})`; break;
+        case 'raw-make': { const r = raw[Number(i)]; state.query = `${r.suggest}: ${r.value}`; state.offerGroup = r.group; state.fromRaw = Number(i); render(); document.querySelector('[data-k="oname"]')?.focus(); return; }
+        case 'p-add': state.add = { q: '', hi: 0 }; render(); document.querySelector('[data-k="pq"]')?.focus(); return;
+        case 'p-cancel': state.add = null; break;
+        case 'p-pick': if (state.variant === 'A') { state.add.q = v; state.add.hi = 0; render(); document.querySelector('[data-k="pval"]')?.focus(); return; } addProperty(v); return;
+        case 'p-commit': { const c = candidates(state.add.q).slice(0, 6); addProperty((c[state.add.hi] ?? c[0])?.prop); return; }
+      }
+      render();
+    });
+    document.addEventListener('input', (e) => {
+      const el = e.target, k = el.dataset?.k;
+      if (!k) return;
+      if (k === 'q') { state.query = el.value; state.offerGroup = null; state.fromRaw = null; }
+      else if (k === 'tok') { const t = tokens.find((x) => x.name === el.dataset.name); t.value = el.value + (el.dataset.unit ?? ''); state.last = `--${t.name} = ${t.value}`; }
+      else if (k === 'dname') state.draft.name = el.value;
+      else if (k === 'dval') state.draft.value = el.value + (el.dataset.unit ?? '');
+      else if (k === 'pq') { state.add.q = el.value; state.add.hi = 0; }
+      else return;
+      render();
+    });
+    document.addEventListener('keydown', (e) => {
+      const k = e.target.dataset?.k;
+      if (e.key === 'Enter' && (k === 'dname' || k === 'dval')) { e.preventDefault(); document.querySelector('[data-act="d-commit"]').click(); return; }
+      if (e.key === 'Enter' && (k === 'q' || k === 'oname' || k === 'oval') && offer()) { document.querySelector('[data-act="o-create"]').click(); return; }
+      if (state.add && (k === 'pq' || k === 'pval')) {
+        const c = candidates(state.add.q).slice(0, state.variant === 'A' ? 6 : 99);
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); state.add.hi = Math.max(0, Math.min(c.length - 1, state.add.hi + (e.key === 'ArrowDown' ? 1 : -1))); render(); return; }
+        if (e.key === 'Enter') { e.preventDefault(); addProperty((c[state.add.hi] ?? c[0])?.prop); return; }
+        if (e.key === 'Escape') { state.add = null; render(); return; }
+      }
+      if (e.key === 'Escape' && state.draft) { state.draft = null; render(); return; }
+      if (document.activeElement?.matches('input, textarea, select, [contenteditable]')) return;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') go(e.key === 'ArrowLeft' ? -1 : 1);
+    });
+    function go(step) {
+      state.variant = state.variant === 'A' ? 'B' : 'A';
+      state.add = null; state.draft = null;
+      const url = new URL(location.href); url.searchParams.set('variant', state.variant); history.replaceState(null, '', url);
+      render();
+    }
+    document.querySelectorAll('.proto-bar [data-step]').forEach((b) => b.addEventListener('click', () => go(Number(b.dataset.step))));
+    document.getElementById('theme').addEventListener('click', () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = state.theme; });
+
+    /* ---------- screenshot presets ---------- */
+    const shot = params.get('shot');
+    if (shot === 'add') { state.draft = { group: 'color', ...suggest('color') }; state.open = new Set(['color']); state.add = { q: state.variant === 'A' ? 'wid' : '', hi: 0 }; }
+    if (shot === 'search') { state.query = 'accent: #22c55e'; }
+    render();
+    if (shot === 'add') { document.getElementById('sbody').scrollTop = 9999; document.querySelector('[data-sec="color"]')?.scrollIntoView({ block: 'start' }); }
+    if (shot) document.getElementById('out').textContent = 'RESULTS:{"ok":true}:END';
+  </script>
+</body>
+
+</html>

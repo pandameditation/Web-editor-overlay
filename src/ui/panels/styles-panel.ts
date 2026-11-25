@@ -146,7 +146,7 @@ import { isTypewriterContent, TYPEWRITER_AFTER } from '../../core/typewriter.js'
 import type { Contribution } from '../../core/cascade.js';
 import type { AddDestination } from '../../core/save-plan.js';
 import '../controls/segmented.js';
-import '../controls/section.js';
+import { pictureTileStyles } from '../controls/section.js';
 import { classNameIssues, forkNameIssues } from '../../core/validation.js';
 import { mediaApplies } from '../../core/viewport.js';
 import { field, FormErrors } from '../form-errors.js';
@@ -501,6 +501,7 @@ export class HeoStylesPanel extends HeoElement {
     searchPopoverStyles,
     sourcesStyles,
     cardArtStyles,
+    pictureTileStyles,
     css`
       :host {
         display: block;
@@ -719,32 +720,31 @@ export class HeoStylesPanel extends HeoElement {
         margin: 0;
       }
 
-      /* Applied: one list, grouped by card; a group's head goes to its card. */
+      /*
+       * Applied: one list, grouped by card; a group's head goes to its card. Headed as Tokens'
+       * sections are (heo-section's pictured head): the card's picture in a tile and its name, no
+       * tint, so the two panels read as one way of listing things.
+       */
       .applied {
         padding: 4px 0;
       }
       .agroup {
-        padding: 2px 12px 10px;
+        padding: 0 12px 10px;
         border-bottom: 1px solid var(--heo-line);
-      }
-      .agroup:last-child {
-        border-bottom: 0;
       }
       .ahead {
         display: flex;
         align-items: center;
-        gap: 7px;
+        gap: 10px;
         width: 100%;
-        height: 32px;
-        padding: 0;
+        min-height: 48px;
+        padding: 6px 0;
         border: 0;
+        border-radius: var(--heo-r-sm);
         background: transparent;
-        color: var(--heo-text-dim);
+        color: var(--heo-text);
         text-align: left;
         cursor: pointer;
-      }
-      .ahead:hover {
-        color: var(--heo-text);
       }
       .ahead:focus-visible {
         outline: 2px solid var(--heo-focus-ring);
@@ -752,19 +752,35 @@ export class HeoStylesPanel extends HeoElement {
       }
       .ahead .an {
         flex: 1 1 auto;
-        font-size: 11px;
+        min-width: 0;
+        overflow: hidden;
+        font-size: 12.5px;
         font-weight: 600;
-        letter-spacing: 0.04em;
-        text-transform: uppercase;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
       .ahead .gw {
         color: var(--heo-text-faint);
         font-family: var(--heo-mono);
         font-size: 10px;
       }
+      .ahead .go {
+        display: grid;
+        place-items: center;
+        color: var(--heo-text-faint);
+        transition: transform var(--heo-fast), color var(--heo-fast);
+      }
+      .ahead:hover .go {
+        color: var(--heo-text);
+        transform: translateX(2px);
+      }
+      /* The one adder, at the list's foot: what is added lands in its card's group above. */
+      .applied-add {
+        padding: 10px 12px 4px;
+      }
       .applied-none {
         margin: 0;
-        padding: 12px;
+        padding: 12px 12px 0;
       }
       .actions {
         display: flex;
@@ -1557,29 +1573,38 @@ export class HeoStylesPanel extends HeoElement {
           this.#matches(cards, property)),
       }))
       .filter((group) => group.properties.length);
+    // "+ Add property" at the foot, the Other card's adder: Applied lists what is set, and this is
+    // how something is set from here without going to a card first. Not while searching (R8).
+    const adder = renderBlockAdder(host, 'applied', [], cards.state, { places: this.#adderPlaces(cards) });
+    const foot = adder === nothing ? nothing : html`<div class="applied-add" data-applied-add>${adder}</div>`;
     if (!groups.length) {
       return html`<p class="hint applied-none">
         ${host.filtering ? 'Nothing set matches.' : 'Nothing is set for this element yet.'}
-      </p>`;
+      </p>${foot}`;
     }
     return html`<div class="applied" data-view="applied">
-      ${groups.map(({ card, properties }) => html`<div class="agroup" data-applied=${card.id}>
+      ${groups.map(({ card, properties }) => html`<div
+        class="agroup"
+        data-applied=${card.id}
+        style=${styleMap({ '--h': String(card.hue) })}
+      >
         <button
-          class="ahead"
+          class="ahead phead"
           type="button"
           data-applied-group=${card.id}
           title=${`Edit in the ${card.heading} card`}
           @click=${() => this.#goToCard(card.id)}
         >
-          ${icon(card.glyph, 12)}
+          <span class="ptile" aria-hidden="true">${cardArt(card.id, { slot: false })}</span>
           <span class="an">${card.heading}</span>
           <span class="gw">${properties.length}</span>
-          ${icon('chevronRight', 10)}
+          <span class="go" aria-hidden="true">${icon('chevronRight', 11)}</span>
         </button>
         <div class="rows" data-declarations=${listOf(card.id)}>
           ${renderPropertyRows(properties, (property) => cards.spec(property, listOf(card.id)), host)}
         </div>
       </div>`)}
+      ${foot}
     </div>`;
   }
 

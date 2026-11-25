@@ -158,7 +158,7 @@
         results.library.escapeKeptTheSelection;
 
       /* ------------------------------------------------------------------ *
-       * 2. Tokens: one field, scoped by the facet strip.
+       * 2. Tokens: one field, and the chips saying what is shown.
        * ------------------------------------------------------------------ */
       progress.textContent = 'tokens';
       engine.setDockTab('tokens');
@@ -170,7 +170,11 @@
 
       results.tokens = {
         hasTheField: Boolean(tokField),
-        hasTheFacetStrip: Boolean(tokPanel.shadowRoot.querySelector('.find heo-segmented')),
+        hasTheChips: ['tokens', 'classes', 'rules'].every((one) =>
+          tokPanel.shadowRoot.querySelector(`.find .chips [data-chip="${one}"][aria-pressed="true"]`)),
+        // Re-reading the stylesheets is the chips' last icon, not a bar of its own above the search.
+        reReadEndsTheChips: tokPanel.shadowRoot.querySelector('.find .chips > :last-child')?.classList.contains('rescan') === true &&
+          !tokPanel.shadowRoot.querySelector('.bar'),
         // Every registry on screen by default, which is also what the CSS-rules fixture pins.
         showsEverythingByDefault:
           headings().includes('Reusable classes') && headings().includes('CSS rules'),
@@ -197,7 +201,8 @@
       await typeInto(tokField, '', tokPanel);
       results.tokens.ok =
         results.tokens.hasTheField &&
-        results.tokens.hasTheFacetStrip &&
+        results.tokens.hasTheChips &&
+        results.tokens.reReadEndsTheChips &&
         results.tokens.showsEverythingByDefault &&
         results.tokens.narrowedToTheToken &&
         results.tokens.droppedTheOthers &&

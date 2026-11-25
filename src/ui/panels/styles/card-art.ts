@@ -1,59 +1,170 @@
-import { css, html, svg, type CSSResult, type TemplateResult } from 'lit';
+import { css, html, svg, unsafeCSS, type CSSResult, type TemplateResult } from 'lit';
+import type { TokenGroup } from '../../../core/types.js';
 
 /**
- * The Styles cards' pictures: one small drawing per card, in the card's hue, each with a move of
- * its own on hover (Layout's boxes reflow, Spacing's padding grows, Size's handles pull the box
- * wider, Shadow's card lifts, Motion's ball plays).
+ * The pictures that name a section: one small drawing per Styles card and per Tokens section, in
+ * its hue, each with a move of its own while its head is hovered (Layout's tiles re-stack,
+ * Spacing's padding grows, Size's corners pull out, Shadow's card lifts, Motion's ball plays).
+ *
+ * Two places draw them. A Styles card's tile shows its picture full size on the card's hued well.
+ * A section head (Styles › Applied, every Tokens section, an open card) shows it small, in a quiet
+ * sunken tile beside the section's name: the picture and the word say which section it is, so the
+ * heads need neither a small glyph nor a tinted background. The small glyphs these replaced read as
+ * a second, smaller name for the same thing, and the tints turned a page of sections into a page of
+ * colour.
  *
  * Drawn the same whether the card is set or not: the tile is recognised by its picture, and its
- * set or empty state is said by the card itself (heo-section's empty look). The live previews
- * these replace (the element's own font, paint and border) read as a dark blur at tile size and
- * looked alike from one card to the next.
+ * set or empty state is said by the card itself (heo-section's empty look).
  *
- * Slotted into heo-section's art slot, so they are styled here, in the panel, where they render;
- * the hue comes from the --h the panel sets on each card.
+ * Slotted into heo-section's art slot, or drawn straight into a panel's own head (Applied), so they
+ * are styled here, in the panel, where they render; the hue comes from the --h set on the section.
  */
 
 /** Shadow & effects' floor: light, so a shadow can be seen on it in either theme. */
 export const SHADOW_FLOOR = 'radial-gradient(120% 130% at 30% 0%, oklch(92% 0.035 70), oklch(76% 0.06 70))';
 
-/** The cursor Interaction's picture moves onto its button. */
+/** The cursor Interaction's picture moves onto its button, and the one pointing at "this element". */
 const POINTER = svg`<svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3l7 17 2.5-7.4L21 10z" fill="currentColor" stroke="oklch(0% 0 0 / 45%)" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
 
+/** Where a picture goes: a card's art slot, or a head drawn by the panel itself. */
+export interface ArtOptions {
+  /** In heo-section's art slot (the default), or loose in the panel's own markup. */
+  slot?: boolean;
+}
+
+/** A picture's outer span: in the art slot or not, with its drawing class. */
+function pic(kind: string, body: TemplateResult | readonly TemplateResult[] | string, options: ArtOptions): TemplateResult {
+  return options.slot === false
+    ? html`<span class="pic ${kind}" aria-hidden="true">${body}</span>`
+    : html`<span slot="art" class="pic ${kind}" aria-hidden="true">${body}</span>`;
+}
+
+/** Two of the same picture: spacing is spacing, in Styles and in Tokens. */
+const SPACING = html`<i></i>`;
+const TEXT = html`<b>Aa</b><span><i></i><i></i><i></i></span>`;
+const BRACES = '{ … }';
+
 /** A card's picture, by card id; Other's braces for an id with none of its own. */
-export function cardArt(id: string): TemplateResult {
+export function cardArt(id: string, options: ArtOptions = {}): TemplateResult {
   switch (id) {
     case 'layout':
-      return html`<span slot="art" class="pic p-layout"><i></i><i></i><i></i><b></b></span>`;
+      // Masonry, like the small layout glyph: three columns of uneven tiles that re-stack. The
+      // bars it replaced read as a chart.
+      return pic('p-layout', html`<span><i></i><i></i></span><span><i></i><i></i></span><span><i></i><i></i></span>`, options);
     case 'flex':
-      return html`<span slot="art" class="pic p-flex"><i></i><i></i><i></i></span>`;
+      return pic('p-flex', html`<i></i><i></i><i></i>`, options);
     case 'grid':
-      return html`<span slot="art" class="pic p-grid"><i></i><i></i><i></i><i></i></span>`;
+      return pic('p-grid', html`<i></i><i></i><i></i><i></i>`, options);
     case 'spacing':
-      return html`<span slot="art" class="pic p-spacing"><i></i></span>`;
+      return pic('p-spacing', SPACING, options);
     case 'size':
-      // The eight handles the page draws around a selected element to resize it.
-      return html`<span slot="art" class="pic p-size">${Array.from({ length: 8 }, () => html`<i></i>`)}</span>`;
+      /*
+       * Its small glyph (two corner arrows) drawn large: a box between two corners that pull out.
+       * The eight resize handles it replaced read as "selected", which every element on the page
+       * already is when this panel shows it.
+       */
+      return pic('p-size', svg`<svg width="56" height="38" viewBox="0 0 56 38">
+        <rect class="bx" x="16" y="11" width="24" height="16" rx="2.5"/>
+        <path class="ar ne" d="M44 8 53 1M47 1h6v6"/><path class="ar sw" d="M12 30 3 37M3 31v6h6"/></svg>`, options);
     case 'typography':
-      return html`<span slot="art" class="pic p-text"><b>Aa</b><span><i></i><i></i><i></i></span></span>`;
+      return pic('p-text', TEXT, options);
     case 'surface':
-      return html`<span slot="art" class="pic p-bg"></span>`;
+      return pic('p-bg', '', options);
     case 'border':
-      return html`<span slot="art" class="pic p-border"></span>`;
+      return pic('p-border', '', options);
     case 'effects':
-      return html`<span slot="art" class="pic p-fx"><i></i></span>`;
+      return pic('p-fx', html`<i></i>`, options);
     case 'motion':
-      return html`<span slot="art" class="pic p-motion"><em></em><i></i></span>`;
+      return pic('p-motion', html`<em></em><i></i>`, options);
     case 'interaction':
-      return html`<span slot="art" class="pic p-int"><b>Hover</b>${POINTER}</span>`;
+      return pic('p-int', html`<b>Hover</b>${POINTER}`, options);
     case 'child':
-      return html`<span slot="art" class="pic p-parent"><i></i><i class="me"></i><i></i></span>`;
+      /*
+       * A family tree: the parent above, its children on one branch, the element the solid one.
+       * Says "a child of" without a frame: the dashed frame it replaced read as Spacing's or
+       * Border's picture at head size.
+       */
+      return pic('p-parent', svg`<svg width="56" height="38" viewBox="0 0 56 38">
+        <rect class="up" x="19" y="1" width="18" height="10" rx="2.5"/>
+        <path class="ln" d="M28 11v5M9 16h38M9 16v5M28 16v5M47 16v5"/>
+        <rect class="sib" x="2" y="22" width="14" height="13" rx="2.5"/><rect class="me" x="21" y="22" width="14" height="13" rx="2.5"/><rect class="sib" x="40" y="22" width="14" height="13" rx="2.5"/></svg>`, options);
     case 'content':
-      return html`<span slot="art" class="pic p-content">“New”</span>`;
+      return pic('p-content', '“New”', options);
     default:
-      return html`<span slot="art" class="pic p-other">{ … }</span>`;
+      return pic('p-other', BRACES, options);
   }
 }
+
+/** The Tokens panel's sections that are not a token group. */
+export type TokensSection = 'component' | 'text-styles' | 'fonts' | 'classes' | 'rules' | 'transfer';
+
+/** Each Tokens section's hue: a token group shares its Styles card's where there is one. */
+export const TOKENS_HUE: Record<TokenGroup | TokensSection, number> = {
+  component: 265,
+  color: 330,
+  space: 160,
+  size: 200,
+  radius: 30,
+  shadow: 70,
+  font: 285,
+  border: 30,
+  motion: 305,
+  other: 240,
+  'text-styles': 285,
+  fonts: 285,
+  classes: 228,
+  rules: 240,
+  transfer: 200,
+};
+
+/** A Tokens section's picture: a token group by what its tokens are, or the section's own. */
+export function tokensArt(id: TokenGroup | TokensSection, options: ArtOptions = {}): TemplateResult {
+  switch (id) {
+    case 'component':
+      // The element: a dashed box, the pointer on it.
+      return pic('p-el', POINTER, options);
+    case 'color':
+      return pic('p-color', html`<i></i><i></i><i></i>`, options);
+    case 'space':
+      return pic('p-spacing', SPACING, options);
+    case 'size':
+      return cardArt('size', options);
+    case 'radius':
+      return pic('p-radius', '', options);
+    case 'shadow':
+      return pic('p-fx', html`<i></i>`, options);
+    case 'font':
+      // A type scale: three sizes of one letter.
+      return pic('p-font', html`<b>A</b><b>A</b><b>A</b>`, options);
+    case 'border':
+      return pic('p-border', '', options);
+    case 'motion':
+      return pic('p-motion', html`<em></em><i></i>`, options);
+    case 'text-styles':
+      return pic('p-text', TEXT, options);
+    case 'fonts':
+      return pic('p-fonts', 'Ag', options);
+    case 'classes':
+      return pic('p-cls', '.cls', options);
+    case 'rules':
+      return pic('p-rules', html`{<span><i></i><i></i></span>}`, options);
+    case 'transfer':
+      // A tray, a page leaving it and one coming in: what Share & import carries.
+      return pic('p-share', svg`<svg width="44" height="34" viewBox="0 0 44 34">
+        <path class="tray" d="M3 20v8a3 3 0 0 0 3 3h32a3 3 0 0 0 3-3v-8"/>
+        <path class="ar up" d="M15 22V5M9 10l6-6 6 6"/><path class="ar dn" d="M29 4v17M23 16l6 6 6-6"/></svg>`, options);
+    default:
+      return pic('p-other', BRACES, options);
+  }
+}
+
+/**
+ * While a picture moves: its head hovered or focused. A section marks itself `hot` while its head
+ * or tile is (the head is in its shadow, out of reach of a selector here); a head the panel draws
+ * itself is the phead class. Not the whole open section: a picture moving at the top of a long
+ * section while its rows were being edited pulled the eye off them.
+ */
+const HOT = unsafeCSS(':is(heo-section[hot], .phead:hover, .phead:focus-visible)');
 
 const MOVE = css`0.35s var(--heo-ease)`;
 
@@ -63,6 +174,9 @@ export const cardArtStyles: CSSResult = css`
     position: relative;
     display: block;
     color: var(--ink);
+    /* One line, always: "{ … }" wrapped onto two in the open card's 56px thumb, which scales the
+       picture after laying it out at full size. */
+    white-space: nowrap;
   }
   .pic i,
   .pic b,
@@ -70,37 +184,48 @@ export const cardArtStyles: CSSResult = css`
     display: block;
     font-style: normal;
   }
+  .pic svg {
+    display: block;
+    overflow: visible;
+  }
+  .pic svg * {
+    transition: transform ${MOVE}, opacity ${MOVE};
+    transform-box: fill-box;
+    transform-origin: center;
+  }
 
-  /* Layout: three boxes that reflow, and a positioned one that moves. */
+  /* Layout: masonry, three columns of uneven tiles that re-stack. */
   .p-layout {
     display: flex;
-    align-items: flex-end;
-    gap: 5px;
-    height: 36px;
+    gap: 4px;
+    height: 38px;
+  }
+  .p-layout > span {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 13px;
   }
   .p-layout i {
-    width: 15px;
+    flex: 1 1 0;
     border-radius: 3px;
     background: var(--ink);
-    transition: height ${MOVE};
+    transition: flex-grow 0.4s var(--heo-ease);
   }
-  .p-layout i:nth-child(1) { height: 22px; }
-  .p-layout i:nth-child(2) { height: 34px; opacity: 0.8; }
-  .p-layout i:nth-child(3) { height: 15px; opacity: 0.6; }
-  .p-layout b {
-    position: absolute;
-    top: -2px;
-    right: -14px;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    box-shadow: 0 0 0 2px var(--ink);
-    transition: transform ${MOVE};
-  }
-  heo-section[card]:hover .p-layout i:nth-child(1) { height: 34px; }
-  heo-section[card]:hover .p-layout i:nth-child(2) { height: 16px; }
-  heo-section[card]:hover .p-layout i:nth-child(3) { height: 27px; }
-  heo-section[card]:hover .p-layout b { transform: translate(-6px, 6px); }
+  .p-layout > span:nth-child(2) i { opacity: 0.8; }
+  .p-layout > span:nth-child(3) i { opacity: 0.6; }
+  .p-layout > span:nth-child(1) i:nth-child(1) { flex-grow: 3; }
+  .p-layout > span:nth-child(1) i:nth-child(2) { flex-grow: 1.4; }
+  .p-layout > span:nth-child(2) i:nth-child(1) { flex-grow: 1.2; }
+  .p-layout > span:nth-child(2) i:nth-child(2) { flex-grow: 2.6; }
+  .p-layout > span:nth-child(3) i:nth-child(1) { flex-grow: 2.2; }
+  .p-layout > span:nth-child(3) i:nth-child(2) { flex-grow: 1.6; }
+  ${HOT} .p-layout > span:nth-child(1) i:nth-child(1) { flex-grow: 1.3; }
+  ${HOT} .p-layout > span:nth-child(1) i:nth-child(2) { flex-grow: 2.8; }
+  ${HOT} .p-layout > span:nth-child(2) i:nth-child(1) { flex-grow: 2.8; }
+  ${HOT} .p-layout > span:nth-child(2) i:nth-child(2) { flex-grow: 1.1; }
+  ${HOT} .p-layout > span:nth-child(3) i:nth-child(1) { flex-grow: 1.2; }
+  ${HOT} .p-layout > span:nth-child(3) i:nth-child(2) { flex-grow: 2.6; }
 
   /* Flex: a row whose gap opens. Grid: four cells whose tracks change. */
   .p-flex {
@@ -115,7 +240,7 @@ export const cardArtStyles: CSSResult = css`
   .p-flex i { width: 13px; height: 18px; border-radius: 3px; background: var(--ink); }
   .p-flex i:nth-child(2) { height: 24px; opacity: 0.8; }
   .p-flex i:nth-child(3) { opacity: 0.6; }
-  heo-section[card]:hover .p-flex { gap: 11px; }
+  ${HOT} .p-flex { gap: 11px; }
   .p-grid {
     display: grid;
     grid-template-columns: 18px 26px;
@@ -125,7 +250,7 @@ export const cardArtStyles: CSSResult = css`
   }
   .p-grid i { border-radius: 3px; background: var(--ink); }
   .p-grid i:nth-child(2), .p-grid i:nth-child(3) { opacity: 0.65; }
-  heo-section[card]:hover .p-grid { grid-template-columns: 28px 16px; }
+  ${HOT} .p-grid { grid-template-columns: 28px 16px; }
 
   /* Spacing: a box whose padding grows. */
   .p-spacing {
@@ -136,35 +261,24 @@ export const cardArtStyles: CSSResult = css`
     transition: padding ${MOVE};
   }
   .p-spacing i { width: 32px; height: 16px; border-radius: 3px; background: var(--ink); }
-  heo-section[card]:hover .p-spacing { padding: 13px 19px; }
+  ${HOT} .p-spacing { padding: 13px 19px; }
 
-  /* Size: a box in the page's eight resize handles, pulled bigger. */
-  .p-size {
-    width: 44px;
-    height: 26px;
-    border-radius: 2px;
-    background: color-mix(in oklab, var(--ink) 22%, transparent);
-    box-shadow: 0 0 0 1.5px var(--ink);
-    transition: width 0.4s var(--heo-ease), height 0.4s var(--heo-ease);
+  /* Size: the expand glyph drawn large. The box grows, the two corners pull out. */
+  .p-size .bx {
+    fill: color-mix(in oklab, var(--ink) 22%, transparent);
+    stroke: var(--ink);
+    stroke-width: 1.6;
   }
-  .p-size i {
-    position: absolute;
-    width: 6px;
-    height: 6px;
-    margin: -3px 0 0 -3px;
-    border-radius: 1.5px;
-    background: #fff;
-    box-shadow: 0 0 0 1.5px var(--ink);
+  .p-size .ar {
+    fill: none;
+    stroke: var(--ink);
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
-  .p-size i:nth-child(1) { left: 0; top: 0; }
-  .p-size i:nth-child(2) { left: 50%; top: 0; }
-  .p-size i:nth-child(3) { left: 100%; top: 0; }
-  .p-size i:nth-child(4) { left: 100%; top: 50%; }
-  .p-size i:nth-child(5) { left: 100%; top: 100%; }
-  .p-size i:nth-child(6) { left: 50%; top: 100%; }
-  .p-size i:nth-child(7) { left: 0; top: 100%; }
-  .p-size i:nth-child(8) { left: 0; top: 50%; }
-  heo-section[card]:hover .p-size { width: 62px; height: 36px; }
+  ${HOT} .p-size .bx { transform: scale(1.22, 1.3); }
+  ${HOT} .p-size .ne { transform: translate(3px, -3px); }
+  ${HOT} .p-size .sw { transform: translate(-3px, 3px); }
 
   /* Text style: a specimen that leans in, and its lines re-set. */
   .p-text { display: flex; align-items: center; gap: 8px; }
@@ -176,9 +290,9 @@ export const cardArtStyles: CSSResult = css`
   .p-text i { width: 30px; height: 3px; border-radius: 2px; background: color-mix(in oklab, var(--ink) 75%, transparent); transition: width ${MOVE}; }
   .p-text i:nth-child(2) { width: 22px; }
   .p-text i:nth-child(3) { width: 26px; }
-  heo-section[card]:hover .p-text b { transform: scale(1.1) rotate(-4deg); letter-spacing: 0.04em; }
-  heo-section[card]:hover .p-text i:nth-child(1) { width: 20px; }
-  heo-section[card]:hover .p-text i:nth-child(2) { width: 32px; }
+  ${HOT} .p-text b { transform: scale(1.1) rotate(-4deg); letter-spacing: 0.04em; }
+  ${HOT} .p-text i:nth-child(1) { width: 20px; }
+  ${HOT} .p-text i:nth-child(2) { width: 32px; }
 
   /* Background: a gradient that drifts. */
   .p-bg {
@@ -189,7 +303,7 @@ export const cardArtStyles: CSSResult = css`
     box-shadow: 0 0 0 3px oklch(100% 0 0 / 12%);
     transition: background-position 0.6s var(--heo-ease);
   }
-  heo-section[card]:hover .p-bg { background-position: 100% 100%; }
+  ${HOT} .p-bg { background-position: 100% 100%; }
 
   /* Border: a frame whose corners round, its outline stepping out. */
   .p-border {
@@ -201,7 +315,7 @@ export const cardArtStyles: CSSResult = css`
     outline-offset: 4px;
     transition: border-radius 0.4s var(--heo-ease), outline-offset 0.4s var(--heo-ease);
   }
-  heo-section[card]:hover .p-border { border-radius: 18px; outline-offset: 7px; }
+  ${HOT} .p-border { border-radius: 18px; outline-offset: 7px; }
 
   /* Shadow & effects: a white card on a light floor, lifting, its shadow spreading under it. */
   .p-fx { width: 46px; height: 28px; }
@@ -229,17 +343,18 @@ export const cardArtStyles: CSSResult = css`
     filter: blur(3px);
     transition: transform ${MOVE}, opacity ${MOVE};
   }
-  heo-section[card]:hover .p-fx i {
+  ${HOT} .p-fx i {
     transform: translateY(-8px);
     box-shadow:
       0 20px 22px -8px oklch(25% 0.08 70 / 80%),
       0 6px 8px -4px oklch(25% 0.08 70 / 45%);
   }
-  heo-section[card]:hover .p-fx::after { transform: scale(1.3); opacity: 0.6; }
+  ${HOT} .p-fx::after { transform: scale(1.3); opacity: 0.6; }
 
   /*
-   * Motion: a ball that plays three round trips when the card is drawn, and while hovered; never
-   * on its own for ever, which pulled the eye from whatever was being edited.
+   * Motion: a ball that plays three round trips when a card's tile is drawn, and while hovered;
+   * never on its own for ever, which pulled the eye from whatever was being edited. In a head it
+   * plays only while hovered: a list of heads is drawn on every selection.
    */
   .p-motion { width: 74px; height: 20px; }
   .p-motion::before {
@@ -271,10 +386,13 @@ export const cardArtStyles: CSSResult = css`
       heo-art-slide 0.8s cubic-bezier(0.5, 0, 0.2, 1) 60ms 6 alternate,
       heo-art-ghost 0.8s 60ms 6 alternate;
   }
-  heo-section[card]:hover .p-motion i {
+  :is(.phead, heo-section[pictured], heo-section[card][open]) .p-motion :is(i, em) {
+    animation: none;
+  }
+  ${HOT} .p-motion i {
     animation: heo-art-play 0.8s cubic-bezier(0.5, 0, 0.2, 1) infinite alternate;
   }
-  heo-section[card]:hover .p-motion em {
+  ${HOT} .p-motion em {
     animation:
       heo-art-play 0.8s cubic-bezier(0.5, 0, 0.2, 1) 60ms infinite alternate,
       heo-art-ghost 0.8s 60ms infinite alternate;
@@ -300,23 +418,22 @@ export const cardArtStyles: CSSResult = css`
     filter: drop-shadow(0 1px 1px oklch(0% 0 0 / 50%));
     transition: transform ${MOVE};
   }
-  heo-section[card]:hover .p-int svg { transform: translate(-22px, -8px); }
-  heo-section[card]:hover .p-int b { transform: scale(0.93); filter: brightness(1.12); }
+  ${HOT} .p-int svg { transform: translate(-22px, -8px); }
+  ${HOT} .p-int b { transform: scale(0.93); filter: brightness(1.12); }
 
-  /* In its parent: the element, one child of a frame, moving in it. */
-  .p-parent {
-    display: flex;
-    align-items: flex-start;
-    gap: 4px;
-    width: 66px;
-    height: 38px;
-    padding: 5px;
-    border: 1px dashed color-mix(in oklab, var(--ink) 60%, transparent);
-    border-radius: 5px;
+  /* In its parent: a family tree, the element the solid child, rising toward its parent. */
+  .p-parent .sib { fill: color-mix(in oklab, var(--ink) 35%, transparent); }
+  .p-parent .me { fill: var(--ink); }
+  .p-parent .up { fill: color-mix(in oklab, var(--ink) 55%, transparent); }
+  .p-parent .ln {
+    fill: none;
+    stroke: color-mix(in oklab, var(--ink) 55%, transparent);
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
-  .p-parent i { flex: 1; height: 16px; border-radius: 3px; background: color-mix(in oklab, var(--ink) 35%, transparent); transition: transform 0.4s var(--heo-ease); }
-  .p-parent i.me { background: var(--ink); }
-  heo-section[card]:hover .p-parent i.me { transform: translateY(10px); }
+  ${HOT} .p-parent .me { transform: translateY(-3px) scale(1.12); }
+  ${HOT} .p-parent .up { transform: scale(1.12); }
 
   /* Content and Other: a word and a pair of braces. */
   .p-content {
@@ -327,8 +444,125 @@ export const cardArtStyles: CSSResult = css`
     transition: letter-spacing ${MOVE};
   }
   .p-other { font: 700 20px var(--heo-mono); transition: letter-spacing ${MOVE}; }
-  heo-section[card]:hover .p-content { letter-spacing: 0.08em; }
-  heo-section[card]:hover .p-other { letter-spacing: 0.18em; }
+  ${HOT} .p-content { letter-spacing: 0.08em; }
+  ${HOT} .p-other { letter-spacing: 0.18em; }
+
+  /* Tokens' own pictures. The element: a dashed box, a pointer moving onto it. */
+  .p-el {
+    width: 40px;
+    height: 26px;
+    border: 1.5px dashed var(--ink);
+    border-radius: 4px;
+    background: color-mix(in oklab, var(--ink) 12%, transparent);
+  }
+  .p-el svg {
+    position: absolute;
+    right: -9px;
+    bottom: -9px;
+    color: var(--ink);
+    transition: transform ${MOVE};
+  }
+  ${HOT} .p-el svg { transform: translate(-6px, -5px); }
+
+  /* Color: three swatches that fan out. */
+  .p-color { display: flex; }
+  .p-color i {
+    width: 22px;
+    height: 22px;
+    margin-left: -8px;
+    border-radius: 50%;
+    background: var(--ink);
+    box-shadow: 0 0 0 2px var(--heo-sunken);
+    transition: margin ${MOVE};
+  }
+  .p-color i:first-child { margin-left: 0; }
+  .p-color i:nth-child(2) { background: oklch(var(--heo-card-ink) calc(var(--h, 265) + 60)); }
+  .p-color i:nth-child(3) { background: oklch(var(--heo-card-ink) calc(var(--h, 265) + 150)); }
+  ${HOT} .p-color i { margin-left: -2px; }
+  ${HOT} .p-color i:first-child { margin-left: 0; }
+
+  /* Radius: a corner that rounds. */
+  .p-radius {
+    width: 34px;
+    height: 28px;
+    border-top: 4px solid var(--ink);
+    border-left: 4px solid var(--ink);
+    border-top-left-radius: 10px;
+    transition: border-top-left-radius 0.4s var(--heo-ease);
+  }
+  ${HOT} .p-radius { border-top-left-radius: 24px; }
+
+  /* Typography: a scale of one letter, its steps trading places. */
+  .p-font {
+    display: flex;
+    align-items: baseline;
+    gap: 2px;
+    font: 700 12px/1 var(--heo-font);
+  }
+  .p-font b { transition: transform ${MOVE}; transform-origin: bottom; }
+  .p-font b:nth-child(2) { font-size: 19px; opacity: 0.8; }
+  .p-font b:nth-child(3) { font-size: 28px; opacity: 0.6; }
+  ${HOT} .p-font b:nth-child(1) { transform: scale(1.3); }
+  ${HOT} .p-font b:nth-child(3) { transform: scale(0.85); }
+
+  /* Fonts, Classes, CSS rules: a specimen, a class name, a rule's braces. */
+  .p-fonts {
+    font: italic 700 30px/1 Georgia, 'Times New Roman', serif;
+    transition: letter-spacing ${MOVE};
+  }
+  ${HOT} .p-fonts { letter-spacing: 0.08em; }
+  .p-cls {
+    padding: 3px 9px;
+    border: 1.5px solid var(--ink);
+    border-radius: 999px;
+    font: 700 12px var(--heo-mono);
+    transition: padding ${MOVE};
+  }
+  ${HOT} .p-cls { padding: 3px 14px; }
+  .p-rules {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font: 700 22px/1 var(--heo-mono);
+  }
+  .p-rules span { display: grid; gap: 4px; }
+  .p-rules i {
+    width: 18px;
+    height: 3px;
+    border-radius: 2px;
+    background: color-mix(in oklab, var(--ink) 70%, transparent);
+    transition: width ${MOVE};
+  }
+  .p-rules i:nth-child(2) { width: 12px; }
+  ${HOT} .p-rules i:nth-child(1) { width: 10px; }
+  ${HOT} .p-rules i:nth-child(2) { width: 18px; }
+
+  /* Share & import: a tray, one arrow leaving it and one coming in. */
+  .p-share .tray,
+  .p-share .ar {
+    fill: none;
+    stroke: var(--ink);
+    stroke-width: 2.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .p-share .tray { stroke: color-mix(in oklab, var(--ink) 60%, transparent); }
+  ${HOT} .p-share .up { transform: translateY(-3px); }
+  ${HOT} .p-share .dn { transform: translateY(3px); }
+
+  /*
+   * In a head's tile: the drawing alone, in its hue. Shadow's white card and floor are for a card's
+   * light well; on the sunken tile the card is drawn in its hue, its shadow too.
+   */
+  :is(.phead, heo-section[pictured]) .p-fx i {
+    background: var(--ink);
+    box-shadow: none;
+  }
+  :is(.phead, heo-section[pictured]) .p-fx::after {
+    background: color-mix(in oklab, var(--ink) 55%, transparent);
+  }
+  :is(.phead, heo-section[pictured]) .p-int svg { color: var(--heo-text); }
+  :is(.phead, heo-section[pictured]) .p-bg { box-shadow: none; }
 
   /* Less motion asked for: still pictures. The overlay's own rule shortens animations to 1ms,
      which would make the hovered ball flicker rather than stop. */
@@ -342,3 +576,4 @@ export const cardArtStyles: CSSResult = css`
     }
   }
 `;
+

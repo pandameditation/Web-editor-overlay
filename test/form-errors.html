@@ -59,16 +59,18 @@
       await engine.whenReady();
       await frames();
 
-      /* ---- A panel form: the New token form in Tokens. ---- */
+      /* ---- A panel form: the new token's form in Tokens, opened by a group's "+ Add". ---- */
       await check('aPanelFormRevealsOneProblemAtATime', async () => {
         engine.setDockTab('tokens');
         await frames();
         const panel = deep(document, 'heo-tokens-panel');
         const root = panel.shadowRoot;
-        const section = Array.from(root.querySelectorAll('heo-section')).find((s) => s.getAttribute('heading') === 'New token');
-        section?.setAttribute('open', '');
-        section && (section.open = true);
+        root.querySelector('[data-token-add="motion"]')?.click();
         await frames();
+        await panel.updateComplete;
+        // Started on the next free name: emptied here, so the name's problem comes first.
+        const startedNamed = root.querySelector('[data-field="token-name"]')?.value === 'duration-fast';
+        await type(root.querySelector('[data-field="token-name"]'), '');
         const name = root.querySelector('[data-field="token-name"]');
         const value = root.querySelector('[data-field="token-value"]');
         const add = Array.from(root.querySelectorAll('.create button.btn')).find((b) => /Add/.test(flat(b)));
@@ -96,6 +98,7 @@
         add.click();
         await frames();
         return {
+          startedNamed,
           labels,
           disabled: add.disabled,
           first,
