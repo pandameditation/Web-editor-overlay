@@ -4,28 +4,23 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>PROTOTYPE — Canvas round 4: hybrid flow / sketch engine</title>
+  <title>PROTOTYPE — Canvas round 5: isolate, layout playground, props as slots</title>
   <!--
 PROTOTYPE — throwaway, not part of the overlay build. Open the file directly in a browser.
-Round 4 of the canvas (rounds 1–3: demo/canvas-compose*.prototype.html). One engine, shared:
-  · Every frame is Flow (row / column / grid) or Sketch (absolute). Flow → Sketch keeps every box
-    where it is on screen; Sketch → Flow reads the boxes (XY-cut) and proposes clean containers that
-    look the same; an "AI tidy" mock names the groups and snaps to tokens and text styles.
-  · Everything resizes: corner handle keeps the ratio for icons, images and circles (⇧ frees it),
-    edge handles set width or height; containers get W / H as Hug, Fill or a size, plus min / max.
-  · Shapes (rectangle, circle, pill) are containers: drop text or an image inside.
-  · Click selects at the current level, double-click enters a container, ⌘-click selects (and
-    ⌘-drag moves) anything however deep; Esc goes back up.
-  · Thin containers get a taller "magnet" target while you drag.
-  · ⌘C ⌘X ⌘V (paste below) ⌘D as in HEO; ⌘Z ⇧⌘Z undo / redo without a history list.
-  · HTML is editable: edit it and the tree and the canvas follow.
-  · Text style and class are dropdowns listing every existing style and class.
-Open question, one per variant (where do you set up a container's layout?):
-  A — Inspector: the refined layout editor in the panel (size, flow / sketch, rows and columns).
-  B — On the canvas: a layout bar on the selected container, + to add a row or a column on its
-      edges, gap handles you drag between items.
-  C — Sketch first: the block opens as a sketch; the tidy bar turns it into flow, frame by frame.
-?variant=A|B|C, ?theme=light, ?shot=1, ?sel=<name>, ?sim=resize|magnet|tidy|html|menu|deep
+Round 5 of the canvas, on round 4's hybrid flow / sketch engine. Shared:
+  · Double-click goes inside a container, at any depth (round 4's was swallowed by a re-render).
+  · Sketch has two scopes: "This layer" (children move, their insides stay tidy) and
+    "Everything inside" (every nested box becomes free; shapes and cards stay whole).
+  · Panel tabs: Layout · Style (HEO's styles, condensed) · Content (text, props, editable HTML).
+  · Layout tab: a visual grid editor (drag the column splits, steppers, rows, auto-fit), "Every
+    item" edits all children at once, and a variations strip you can hover to preview.
+  · Typing {{name}} creates the prop; a prop can be Text or a Slot that takes any component.
+Open question, one per variant (how do you try a layout without fear?):
+  A — Isolate: work on one container alone, sketch it with a parking shelf beside it, then
+      tidy and put it back, or cancel.
+  B — Playground: hover a variation to see it on the block, click to keep it; edit the grid.
+  C — Props and style: props that are slots, and the style editor.
+?variant=A|B|C, ?theme=light, ?shot=1, ?sel=<name>, ?sim=iso|park|vary|split|slot|style|deep|dbl
 -->
   <style>
     :root {
@@ -2409,7 +2404,60 @@ Open question, one per variant (where do you set up a container's layout?):
       border-radius: var(--radius-full)
     }
   </style>
-  <style>.cand4 > span:nth-child(2) { min-width: 0; overflow-wrap: anywhere } .rail { grid-template-rows: minmax(0, 1fr) minmax(0, 1.1fr) }</style>
+  <style>
+    .cand4>span:nth-child(2) {
+      min-width: 0;
+      overflow-wrap: anywhere
+    }
+
+    .rail {
+      grid-template-rows: minmax(0, 1fr) minmax(0, 1.1fr)
+    }
+  </style>
+  <style>
+    .ptabs { position: sticky; top: 0; z-index: 3; display: flex; gap: 2px; padding: 8px 12px; background: var(--heo-bg); border-bottom: 1px solid var(--heo-line) }
+    .ptabs button { flex: 1; border: 0; background: none; padding: 6px; border-radius: 7px; cursor: pointer; font-weight: 600; color: var(--heo-faint) }
+    .ptabs button.on { background: var(--heo-hover); color: var(--heo-text) }
+    .iso-btn { float: right; border: 1px solid var(--heo-line2); background: var(--heo-raised); border-radius: 7px; padding: 2px 8px; cursor: pointer; font-size: 11px; text-transform: none; letter-spacing: 0; color: var(--heo-text) }
+    .modes5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px }
+    .modes5 .dir { padding: 6px 2px; font-size: 11px; line-height: 1.2; text-align: center } .modes5 .dir small { display: block; font-size: 9.5px; color: var(--heo-faint); margin-top: 2px }
+    .modes5 .dir svg { width: 30px; height: 20px } .modes5 .sketch svg { color: oklch(74% .15 75) }
+    .ged { margin-top: 10px; padding: 8px; border-radius: 10px; background: var(--heo-sunken); border: 1px solid var(--heo-line2) }
+    .ged-head { display: flex; gap: 4px; align-items: stretch } .ged-corner { width: 58px; flex: none }
+    .ged-cols { flex: 1; display: flex; align-items: stretch; min-width: 0 }
+    .gcol { min-width: 0; display: grid } .gval { display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 6px; background: color-mix(in oklab, var(--lay) 14%, transparent); border: 1px solid color-mix(in oklab, var(--lay) 45%, transparent); position: relative }
+    .gval input { width: 34px; min-width: 0; flex: 1; border: 0; background: none; color: var(--lay); font: 600 11px var(--heo-mono); text-align: right } .gval select { border: 0; background: none; color: var(--lay); font: 600 10.5px var(--heo-mono); appearance: none; cursor: pointer; padding: 0 2px }
+    .gx { position: absolute; top: -7px; right: -7px; width: 15px; height: 15px; border-radius: 50%; border: 0; background: var(--heo-raised); color: var(--heo-faint); cursor: pointer; font-size: 10px; line-height: 15px; padding: 0; display: none } .gcol:hover .gx { display: block }
+    .gsplit { width: 10px; flex: none; cursor: col-resize; position: relative } .gsplit::after { content: ''; position: absolute; left: 4px; top: 2px; bottom: 2px; width: 2px; border-radius: 1px; background: color-mix(in oklab, var(--lay) 55%, transparent) } .gsplit:hover::after { background: var(--lay); width: 3px }
+    .gadd { border: 1px dashed var(--heo-line2); background: none; border-radius: 6px; color: var(--heo-faint); cursor: pointer; padding: 0 8px; font-size: 11px } .gadd:hover { color: var(--heo-text); border-color: var(--heo-accent) } .gadd.row { width: 100%; margin-top: 4px; padding: 4px }
+    .ged-body { display: flex; gap: 4px; margin-top: 4px } .ged-rows { width: 58px; flex: none; display: grid; grid-auto-rows: 34px; gap: 4px }
+    .grow-lbl select { width: 100%; height: 100%; border: 1px dashed color-mix(in oklab, var(--lay) 50%, transparent); border-radius: 6px; background: none; color: var(--lay); font: 600 10.5px var(--heo-mono); text-align: center; appearance: none; cursor: pointer }
+    .ged-cells { flex: 1; display: grid; gap: 4px; margin-right: 26px }
+    .gcell { border: 1px solid color-mix(in oklab, var(--heo-accent) 45%, transparent); background: color-mix(in oklab, var(--heo-accent) 14%, var(--heo-raised)); border-radius: 6px; font-size: 11px; cursor: grab; text-align: left; padding: 0 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+    .gcell small { color: var(--heo-faint) } .gcell.on { border-color: var(--heo-accent); box-shadow: 0 0 0 1px var(--heo-accent) }
+    .gempty { border: 1px dashed var(--heo-line2); border-radius: 6px }
+    .vars { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px }
+    .var { display: grid; gap: 2px; padding: 4px; border: 1px solid var(--heo-line); border-radius: 9px; background: var(--heo-raised); cursor: pointer; text-align: left; font-size: 11px }
+    .var:hover, .var.hov, .var:focus-visible { border-color: var(--heo-accent); outline: none } .var small { color: var(--heo-faint); font-size: 10px }
+    .vthumb { position: relative; height: 62px; overflow: hidden; border-radius: 6px; background: #fff }
+    .schema { position: absolute; inset: 6px; } .schema i { display: block; border-radius: 3px; background: oklch(62% .2 275); min-width: 0 } .schema i:first-child { background: oklch(52% .22 275) }
+    .preview-box { position: absolute; border: 2px dashed var(--heo-accent); border-radius: 4px; font: 600 10px/1.6 var(--heo-font); color: #fff; } .preview-box::before { content: attr(data-x); }
+    .preview-box { display: grid; align-content: start; justify-items: end } .preview-box { padding: 0 } .preview-box:not(:empty) { color: transparent }
+    .every { border: 1px dashed color-mix(in oklab, var(--heo-accent) 45%, transparent); border-radius: 10px; padding: 10px !important; margin-top: 14px }
+    .mixed { font-size: 9.5px; padding: 0 5px; border-radius: 4px; background: oklch(74% .15 75 / .2); color: oklch(78% .13 75) }
+    .scard { padding: 10px; border-radius: 10px; background: var(--heo-raised); border: 1px solid var(--heo-line); margin-bottom: 8px } .scard h5 { margin: 0 0 8px; font-size: 11px; color: var(--heo-dim) }
+    .swatches { display: flex; gap: 6px; flex-wrap: wrap; --ink: #0f172a; --surface: #fff; --surface-subtle: #f4f6fb; --accent: #4f46e5; --accent-soft: #eef0ff } .sw { width: 26px; height: 26px; border-radius: 7px; cursor: pointer; border: 1px solid var(--heo-line2); background: linear-gradient(var(--c), var(--c)), repeating-conic-gradient(#ccc 0 25%, #fff 0 50%) 0 0 / 8px 8px }
+    .sw.on { outline: 2px solid var(--heo-accent); outline-offset: 2px }
+    .props5 { display: grid; gap: 8px; margin-top: 10px } .prow { display: grid; grid-template-columns: 96px auto 1fr; gap: 8px; align-items: center } .prow code { font: 600 11.5px var(--heo-mono); color: oklch(72% .15 300) }
+    .prow input { min-width: 0; background: var(--heo-sunken); border: 1px solid var(--heo-line2); border-radius: 7px; padding: 4px 8px; color: inherit; font: inherit }
+    .page [data-slotph] { outline: 1.5px dashed oklch(62% .19 300); outline-offset: 3px; border-radius: 6px; min-height: 40px }
+    .page [data-slotph]:empty::after { content: 'slot ' attr(data-slotph) ' · drop any component'; color: oklch(55% .17 300); font: 600 12px var(--heo-font) }
+    .page [data-slotph]::before { content: attr(data-slotph); position: absolute; transform: translateY(-120%); font: 600 10px var(--heo-mono); color: oklch(55% .17 300) }
+    .iso-board { padding: 90px 110px; border-radius: 18px; background: radial-gradient(circle at 1px 1px, oklch(70% .02 265 / .5) 1px, transparent 0) 0 0 / 12px 12px, color-mix(in oklab, var(--heo-sunken) 70%, #fff 8%); outline: 1px dashed oklch(74% .15 75 / .6) }
+    .iso-board > [data-iso] { background: #fff; box-shadow: 0 0 0 1px oklch(74% .15 75), 0 12px 40px -12px rgb(0 0 0 / .5); border-radius: 8px; overflow: visible }
+    .shelf { width: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 44px; padding: 8px 10px; border-radius: 12px; border: 1.5px dashed var(--heo-line2); background: var(--heo-bg) }
+    .shelf-lbl { font-size: 11px; color: var(--heo-faint); margin-right: 6px } .shelf-item { padding: 4px 10px; border-radius: 999px; background: var(--heo-raised); border: 1px solid var(--heo-line2); cursor: grab; font-size: 12px } .shelf-item small { color: var(--heo-faint) }
+  </style>
   <style id="kinds"></style>
 </head>
 
@@ -2427,12 +2475,17 @@ Open question, one per variant (where do you set up a container's layout?):
   <script>
     /* =================== base =================== */
     const params = new URLSearchParams(location.search);
-    const VARIANTS = [
+    const VARIANTS_OLD = [
       { k: 'A', name: 'Inspector', q: 'Layout lives in the panel: size, Flow or Sketch, rows and columns. Everything resizes on the canvas.' },
       { k: 'B', name: 'On the canvas', q: 'A layout bar on the selected container, + row / + column on its edges, gap handles between items.' },
       { k: 'C', name: 'Sketch first', q: 'The block opens as a free sketch. The tidy bar turns it into clean flow, frame by frame.' },
     ];
-    const state = { variant: (params.get('variant') || 'A').toUpperCase(), theme: params.get('theme') === 'light' ? 'light' : 'dark', q: '', editing: null, preview: true, scope: null, clip: null, htmlScope: 'sel' };
+    const VARIANTS = [
+      { k: 'A', name: 'Isolate & sketch', q: 'Work on one container alone: sketch it, park what you do not need, then tidy and put it back.' },
+      { k: 'B', name: 'Layout playground', q: 'Hover a variation to see it on the block, click to keep it. A visual grid, and every item at once.' },
+      { k: 'C', name: 'Props, slots, style', q: 'Typing {{name}} makes a prop; a prop can be a slot for any component. HEO’s styles, condensed.' },
+    ];
+    const state = { tab: null, iso: null, shelf: [], variant: (params.get('variant') || 'A').toUpperCase(), theme: params.get('theme') === 'light' ? 'light' : 'dark', q: '', editing: null, preview: true, scope: null, clip: null, htmlScope: 'sel' };
     if (!VARIANTS.some((v) => v.k === state.variant)) state.variant = 'A';
     document.documentElement.dataset.theme = state.theme;
     const $ = (id) => document.getElementById(id);
@@ -2506,7 +2559,7 @@ Open question, one per variant (where do you set up a container's layout?):
       if (src.icon) return L('icon', { icon: src.icon });
       return reid(CONTAINERS[src.box].make());
     }
-    const srcLabel = (src) => (src.item ? ITEMS[src.item].label : src.shape ? KIND[src.shape].label : src.icon ? `Icon · ${src.icon}` : CONTAINERS[src.box].label);
+    let srcLabel = (src) => (src.item ? ITEMS[src.item].label : src.shape ? KIND[src.shape].label : src.icon ? `Icon · ${src.icon}` : CONTAINERS[src.box].label);
 
     /* ---------- design system stand-ins: classes and text styles ---------- */
     const CLASSES = [
@@ -2598,12 +2651,12 @@ Open question, one per variant (where do you set up a container's layout?):
         if (f.deco === 'card') d.push('background: var(--surface)', 'border: 1px solid var(--border-color)', 'border-radius: var(--radius-lg)', 'font-family: var(--font-body)');
         return d;
       }
-      const attrs = (n) => (o.ids ? ` data-id="${n.id}"${n.t === 'leaf' ? ` data-leaf data-kind="${n.kind}"` : ''}` : '') + (n.slot && o.code ? ` data-heo-slot="${n.slot}"` : '');
+      const attrs = (n) => (o.ids ? ` data-id="${n.id}"${n.t === 'leaf' ? ` data-leaf data-kind="${n.kind}"` : ''}${n.slotProp ? ` data-slotph="{{${n.slotProp}}}"` : ''}${state.iso && n.id === state.iso.id ? ' data-iso' : ''}` : '') + (n.slot && o.code ? ` data-heo-slot="${n.slot}"` : '');
       const clsAttr = (own, n) => [own, ...(n.shape ? ['shape-' + n.shape] : []), ...(n.classes || []), ...(n.textStyle ? ['ts-' + n.textStyle] : [])].join(' ');
       function visit(n, p, depth) { const was = rec; if (n.id === o.only) { rec = true; d0 = depth; } try { visit2(n, p, depth); } finally { rec = was; } }
       function visit2(n, p, depth) {
         if (n.t === 'leaf') {
-          const k = KIND[n.kind], extra = [...sizeDecls(n, p), ...itemDecls(n, p), ...(n.plain ? ['background: none'] : [])], key = n.kind + '|' + extra.join(';');
+          const k = KIND[n.kind], extra = [...sizeDecls(n, p), ...itemDecls(n, p), ...(n.plain ? ['background: none'] : []), ...styleDecls(n)], key = n.kind + '|' + extra.join(';');
           let cls = byKey.get(key);
           if (!cls) { cls = uniq(n.kind === 'heading' ? 'title' : n.kind); byKey.set(key, cls); rules.set(cls, [...k.css, ...extra]); }
           use(cls); owners[cls] = owners[cls] || n;
@@ -2615,7 +2668,7 @@ Open question, one per variant (where do you set up a container's layout?):
           return;
         }
         const cls = p ? uniq(slug(n.name || n.dir)) : base;
-        rules.set(cls, [...(p ? [] : ['box-sizing: border-box']), ...frameDecls(n), ...sizeDecls(n, p), ...itemDecls(n, p)]); use(cls); owners[cls] = n;
+        rules.set(cls, [...(p ? [] : ['box-sizing: border-box']), ...frameDecls(n), ...sizeDecls(n, p), ...itemDecls(n, p), ...styleDecls(n)]); use(cls); owners[cls] = n;
         const c = clsAttr(cls, n), a = attrs(n), tag = p ? 'div' : 'article';
         if (!n.children.length) { line(depth, `<${tag} class="${c}"${a}></${tag}>`); return; }
         line(depth, `<${tag} class="${c}"${a}>`);
@@ -2696,12 +2749,12 @@ Open question, one per variant (where do you set up a container's layout?):
       const fe = elOf(frame.id); if (!fe) return;
       const fr = fe.getBoundingClientRect(), cs = getComputedStyle(fe), bl = parseFloat(cs.borderLeftWidth) || 0, bt = parseFloat(cs.borderTopWidth) || 0;
       const atoms = [];
-      (function collect(n) { n.children.forEach((c) => { const keep = !flatten || c.t === 'leaf' || c.shape || c.deco || c.slot; if (keep) atoms.push(c); else collect(c); }); })(frame);
+      (function collect(n) { n.children.forEach((c) => { const keep = !flatten || c.t === 'leaf' || c.shape || c.deco || c.slotProp; if (keep) atoms.push(c); else collect(c); }); })(frame);
       const boxes = atoms.map((c) => { const r = elOf(c.id).getBoundingClientRect(); return { c, x: r.left - fr.left - bl, y: r.top - fr.top - bt, w: r.width, h: r.height }; });
       frame.was = { sw: frame.sw, sh: frame.sh, dir: frame.dir, gap: frame.gap, align: frame.align, justify: frame.justify, tracks: frame.tracks, rows: frame.rows, kids: clone(frame.children), ids: atoms.map((a) => a.id).join() };
       frame.sh = Math.round(fr.height); if (frame.sw === undefined || frame.sw === 'hug') frame.sw = Math.round(fr.width);
-      frame.dir = 'abs';
-      frame.children = boxes.map(({ c, x, y, w, h }) => { delete c.push; delete c.self; delete c.span; delete c.rspan; return Object.assign(c, { x: Math.round(x), y: Math.round(y), sw: Math.round(w), sh: Math.round(h) }); });
+      frame.dir = 'abs'; frame.deep = !!flatten;
+      frame.children = boxes.map(({ c, x, y, w, h }) => { delete c.push; delete c.self; delete c.span; delete c.rspan; return Object.assign(c, { x: Math.round(x), y: Math.round(y), sw: Math.ceil(w), sh: Math.ceil(h) }); });
     }
     /* Sketch → Flow: XY-cut over the boxes, as in round 2, producing clean containers. */
     function bbox(l) { const x = Math.min(...l.map((b) => b.x)), y = Math.min(...l.map((b) => b.y)); return { x, y, w: Math.max(...l.map((b) => b.x + b.w)) - x, h: Math.max(...l.map((b) => b.y + b.h)) - y }; }
@@ -2759,7 +2812,7 @@ Open question, one per variant (where do you set up a container's layout?):
         const kinds = x.children.map((c) => c.kind || (c.shape ? 'shape' : 'frame'));
         if (x.dir === 'row' && kinds.every((k) => k === 'button' || k === 'link')) { x.name = 'Actions'; const l = x.children.find((c) => c.kind === 'link'); if (l && x.children.length > 1) l.push = 'end'; }
         else if (x.dir === 'row' && kinds[0] === 'shape') x.name = 'Feature';
-    else if (x.dir === 'row' && kinds.at(-1) === 'link' && x.children.length > 1) { x.name = 'Header'; x.children.at(-1).push = 'end'; }
+        else if (x.dir === 'row' && kinds.at(-1) === 'link' && x.children.length > 1) { x.name = 'Header'; x.children.at(-1).push = 'end'; }
         else if (x.dir === 'grid') x.name = 'Features';
         else if (x.dir === 'column' && kinds.includes('heading') && kinds.includes('text')) x.name = 'Copy';
         x.children.forEach((c) => { if (c.kind === 'heading' && !c.textStyle) c.textStyle = 'title'; w(c); });
@@ -2770,7 +2823,7 @@ Open question, one per variant (where do you set up a container's layout?):
       Object.assign(frame, { dir: L.dir, gap: L.gap, align: L.align, justify: L.justify, tracks: L.tracks, rows: L.rows, children: L.children });
       if (opt.pad && !frame.pad) frame.pad = opt.pad;
       delete frame.was;
-  if (opt.restore) { for (const k of ['sw', 'sh']) { if (opt.size[k] === undefined) delete frame[k]; else frame[k] = opt.size[k]; } return; }
+      if (opt.restore) { for (const k of ['sw', 'sh']) { if (opt.size[k] === undefined) delete frame[k]; else frame[k] = opt.size[k]; } return; }
       if (frame !== DOC.root || frame.shape) { if (!frame.shape) delete frame.sh; } else delete frame.sh;
     }
     /* =================== rail =================== */
@@ -2827,7 +2880,7 @@ Open question, one per variant (where do you set up a container's layout?):
     function drawOverlay() {
       const ov = $('ov'); if (!ov) return; ov.innerHTML = '';
       const scope = scopeId();
-      if (scope !== DOC.root.id) { const el = elOf(scope); if (el) { const b = ovBox(el.getBoundingClientRect(), 'scope-box'), t = document.createElement('span'); t.className = 'scope-tag'; t.textContent = `inside ${label(find(scope).n)} · Esc to leave`; b.append(t); } }
+      if (scope !== DOC.root.id) { const el = elOf(scope); if (el) { const b = ovBox(el.getBoundingClientRect(), 'scope-box'), t = document.createElement('span'); t.className = 'scope-tag'; t.textContent = `inside ${label(find(scope).n)} · Esc to leave`; if (DOC.sel !== scope) b.append(t); } }
       const abs = []; walk((n) => { if (n.t === 'frame' && n.dir === 'abs') abs.push(n); });
       abs.forEach((n) => { const el = elOf(n.id); if (el) ovBox(el.getBoundingClientRect(), 'abs-grid'); });
       if (hoverId && hoverId !== DOC.sel && !drag) { const el = elOf(hoverId); if (el) ovBox(el.getBoundingClientRect(), 'hover-box'); }
@@ -3028,7 +3081,7 @@ Open question, one per variant (where do you set up a container's layout?):
     <textarea class="html-ed" id="html-ed" spellcheck="false" aria-label="HTML of ${only ? esc(label(s.n)) : 'the block'}" data-only="${only || ''}">${esc(g.html)}</textarea>
     <p class="hint">Edit tags, text and classes: the tree and the canvas follow. Layout and size stay in the panel; elements keep theirs by class.</p></div>`;
     }
-    function renderPanel() {
+    function renderPanel4() {
       const s = DOC.sel && find(DOC.sel), out = [];
       if (!s) out.push(`<div class="sec"><h3>Nothing selected</h3><p class="hint">Click the block. Double-click to go inside a container, ⌘-click to reach anything.</p></div>`);
       else {
@@ -3130,7 +3183,11 @@ Open question, one per variant (where do you set up a container's layout?):
       if (src) { e.preventDefault(); return beginDrag(e, JSON.parse(src.dataset.src)); }
       if (chip) { e.preventDefault(); const id = chip.dataset.chip; if (id === DOC.root.id) return; return beginDrag(e, { id }); }
       if (el) {
-        e.preventDefault(); const id = resolve(el.dataset.id, e.metaKey || e.ctrlKey);
+        e.preventDefault();
+        const now = performance.now();
+        if (lastDown && now - lastDown.t < 400 && Math.hypot(e.clientX - lastDown.x, e.clientY - lastDown.y) < 6) { lastDown = null; return onDouble(el); }
+        lastDown = { t: now, x: e.clientX, y: e.clientY };
+        const id = resolve(el.dataset.id, e.metaKey || e.ctrlKey); if (!id) return;
         if (e.shiftKey) { const m = new Set(DOC.multi.length ? DOC.multi : DOC.sel ? [DOC.sel] : []); m.has(id) ? m.delete(id) : m.add(id); DOC.multi = [...m]; DOC.sel = DOC.multi.at(-1) || null; return render(); }
         DOC.multi = [];
         if (id === DOC.root.id) { DOC.sel = id; return render(); }
@@ -3144,12 +3201,13 @@ Open question, one per variant (where do you set up a container's layout?):
       if (id !== hoverId) { hoverId = id; drawOverlay(); }
     });
     document.addEventListener('pointerup', (e) => { const d = drag; drag = null; d?.up?.(e); });
-    document.addEventListener('dblclick', (e) => {
-      const el = e.target.closest('#board [data-id]'); if (!el) return;
-      const s = DOC.sel && find(DOC.sel);
-      if (s && s.n.t === 'frame' && enter(s.n.id)) { DOC.sel = resolve(el.dataset.id, false); render(); toast(`Inside <b>${esc(label(s.n))}</b> · Esc to go back up`); return; }
-      editText(el.dataset.id);
-    });
+    /* Double-click is detected here: a click re-renders the block, so the browser's dblclick never reaches the same element twice. */
+    let lastDown = null;
+    function onDouble(el) {
+      const deep = el.dataset.id, s = DOC.sel && find(DOC.sel);
+      if (s && s.n.t === 'frame' && contains(s.n, deep) && deep !== s.n.id && enter(s.n.id)) { DOC.sel = resolve(deep, false); render(); toast(`Inside <b>${esc(label(s.n))}</b> · double-click again to go deeper · Esc goes up`); return; }
+      if (!editText(deep)) { const id = resolve(deep, false); const f = id && find(id); if (f && f.n.t === 'frame' && enter(f.n.id)) { DOC.sel = resolve(deep, false); render(); } }
+    }
     document.addEventListener('contextmenu', (e) => { const sl = e.target.closest('.gridbox select'); if (!sl) return; e.preventDefault(); const k = sl.dataset.k, i = +sl.dataset.v; setN(`remove ${k === 'track' ? 'column' : 'row'} ${i + 1}`, (n) => { const arr = k === 'track' ? n.tracks : n.rows; if (arr.length > 1) arr.splice(i, 1); }); });
     document.addEventListener('click', (e) => {
       const a = e.target.closest('[data-act]'); if (!e.target.closest('.combo-menu') && !(a && a.dataset.act === 'combo')) document.querySelector('.combo-menu')?.remove();
@@ -3160,7 +3218,7 @@ Open question, one per variant (where do you set up a container's layout?):
         case 'tog': e.stopPropagation(); collapsed.has(v) ? collapsed.delete(v) : collapsed.add(v); renderRail(); break;
         case 'mode': {
           const id = a.dataset.for || DOC.sel || DOC.root.id; DOC.sel = id; const n = find(id).n; if (n.t !== 'frame') break;
-          if (v === 'abs') { if (n.dir !== 'abs') commit(`${label(n)} → sketch`, () => toSketch(n, false)); }
+          if (v === 'abs' || v === 'absdeep') { if (n.dir !== 'abs') commit(`${label(n)} → sketch ${v === 'abs' ? 'this layer' : 'everything'}`, () => toSketch(n, v === 'absdeep')); else if (v === 'absdeep') commit(`${label(n)} → sketch everything`, () => { const kids = n.children; kids.forEach((c, i) => { if (c.t === 'frame' && !c.shape && !c.deco && c.dir !== 'abs') { const ox = c.x, oy = c.y; toSketch(c, true); const inner = c.children.map((k) => Object.assign(k, { x: k.x + ox, y: k.y + oy })); n.children.splice(n.children.indexOf(c), 1, ...inner); } }); }); }
           else if (n.dir === 'abs') { const o = tidyOptions(n).find((x) => x.layout.dir === v) || tidyOptions(n)[0]; commit(`${label(n)} → ${v}`, () => { applyTidy(n, o); n.dir = v; if (v === 'grid') { n.tracks ||= ['1fr', '1fr']; } }); }
           else commit(`${label(n)} → ${v}`, () => { n.dir = v; if (v === 'grid') { n.tracks ||= ['1fr', '1fr']; n.rows ||= Array(Math.ceil(n.children.length / n.tracks.length)).fill('auto'); } if (v === 'row' && n.align === 'stretch') n.align = 'center'; });
           break;
@@ -3234,24 +3292,320 @@ Open question, one per variant (where do you set up a container's layout?):
 
     /* =================== boot + screenshot presets =================== */
     const byName = (nm) => { let r = null; walk((n) => { if (!r && (n.name === nm || (n.text || '') === nm || n.icon === nm)) r = n; }); return r; };
+    /* =================== round 5 =================== */
+    /* ---- style (HEO's Styles panel, condensed) ---- */
+    const SHADOWS = { soft: '0 2px 8px rgb(15 23 42 / 12%)', lifted: '0 14px 34px -10px rgb(15 23 42 / 35%)' };
+    const RADII = { sm: 'var(--radius-sm)', md: 'var(--radius-md)', lg: 'var(--radius-lg)', full: 'var(--radius-full)' };
+    function styleDecls(n) {
+      const st = n.st || {}, d = [];
+      if (st.bg) d.push(`background: ${st.bg}`); if (st.color) d.push(`color: ${st.color}`);
+      if (st.radius) d.push(`border-radius: ${RADII[st.radius] || st.radius}`);
+      if (st.bw) d.push(`border: ${st.bw}px solid ${st.bc || 'var(--border-color)'}`);
+      if (st.shadow) d.push(`box-shadow: ${SHADOWS[st.shadow]}`);
+      if (st.opacity != null && st.opacity < 1) d.push(`opacity: ${st.opacity}`);
+      return d;
+    }
+    const SWATCH = [['', 'none'], ['var(--surface)', 'surface'], ['var(--surface-subtle)', 'surface-subtle'], ['var(--accent-soft)', 'accent-soft'], ['var(--accent)', 'accent'], ['var(--ink)', 'ink'], ['transparent', 'transparent']];
+    function styleTab(n) {
+      const st = n.st || {}, sw = (act, cur) => `<div class="swatches">${SWATCH.map(([v, nm]) => `<button type="button" class="sw ${(cur || '') === v ? 'on' : ''}" data-act="${act}" data-v="${v}" title="${nm}" aria-label="${nm}" style="--c:${v || 'transparent'}"></button>`).join('')}</div>`;
+      return `<div class="sub" style="margin-top:4px;border:0;padding-top:0"><p class="hint" style="margin:0 0 10px">HEO’s Styles panel, condensed: the same cards, tokens first. In the product this tab <i>is</i> the Styles panel, scoped to the selection.</p>
+    <div class="scard"><h5>Fill</h5>${sw('st-bg', st.bg)}</div>
+    <div class="scard"><h5>Text colour</h5>${sw('st-color', st.color)}</div>
+    <div class="scard"><h5>Corners</h5>${seg('st-radius', ['', 'sm', 'md', 'lg', 'full'], st.radius || '', (x) => x || 'none')}</div>
+    <div class="scard"><h5>Border</h5>${seg('st-bw', [0, 1, 2], st.bw || 0, (x) => x + 'px')}${st.bw ? `<div style="margin-top:6px">${sw('st-bc', st.bc)}</div>` : ''}</div>
+    <div class="scard"><h5>Shadow</h5>${seg('st-shadow', ['', 'soft', 'lifted'], st.shadow || '', (x) => x || 'none')}</div>
+    <div class="scard"><h5>Opacity</h5><div class="scrub"><input type="range" min="0.2" max="1" step="0.05" value="${st.opacity ?? 1}" data-k="st-op" aria-label="Opacity"><output>${Math.round((st.opacity ?? 1) * 100)}%</output></div></div>
+    <div class="scard"><h5>Classes</h5>${classCombo(n)}</div></div>`;
+    }
+
+    /* ---- layout tab ---- */
+    const LAYPIC = { ...MINI, absdeep: '<svg viewBox="0 0 22 14"><rect x="1" y="1" width="6" height="4" rx="1" fill="currentColor"/><rect x="9" y="2" width="4" height="4" rx="1" fill="currentColor" opacity=".7"/><rect x="15" y="1" width="6" height="6" rx="1" fill="currentColor" opacity=".5"/><rect x="3" y="8" width="7" height="5" rx="1" fill="currentColor" opacity=".7"/><rect x="13" y="9" width="5" height="4" rx="1" fill="currentColor" opacity=".45"/></svg>' };
+    function modesHtml(f) {
+      const card = (d, name, sub) => `<button type="button" class="dir ${d.startsWith('abs') ? 'sketch' : ''} ${(d === 'abs' ? f.dir === 'abs' && !f.deep : d === 'absdeep' ? f.dir === 'abs' && !!f.deep : f.dir === d) ? 'on' : ''}" data-act="mode" data-v="${d}" aria-pressed="${d === 'abs' ? f.dir === 'abs' && !f.deep : d === 'absdeep' ? f.dir === 'abs' && !!f.deep : f.dir === d}" title="${sub}">${LAYPIC[d]}${name}<small>${sub}</small></button>`;
+      return `<div class="modes5">${card('row', 'Row', 'side by side')}${card('column', 'Column', 'stacked')}${card('grid', 'Grid', 'rows × columns')}${card('abs', 'Sketch layer', 'children move, insides stay tidy')}${card('absdeep', 'Sketch all', 'every nested box is free')}</div>`;
+    }
+    function flowControls(f) {
+      const row = f.dir === 'row'; let pad = '';
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) { const [j, a] = row ? [['start', 'center', 'end'][c], ['start', 'center', 'end'][r]] : [['start', 'center', 'end'][r], ['start', 'center', 'end'][c]]; pad += `<button type="button" class="${f.justify === j && f.align === a ? 'on' : ''}" data-act="pad9" data-v="${j}|${a}" aria-label="justify ${j}, align ${a}"></button>`; }
+      return `<div class="lay-grid"><div class="pad9 ${row ? '' : 'col'}" role="group" aria-label="Alignment">${pad}</div><div class="dist">${['start', 'between', 'around', 'evenly'].map((j) => `<button type="button" class="${(j === 'start' ? !['between', 'around', 'evenly'].includes(f.justify) : f.justify === j) ? 'on' : ''}" data-act="just" data-v="${j}">${{ start: 'Packed', between: 'Space between', around: 'Space around', evenly: 'Space evenly' }[j]}</button>`).join('')}
+    <label class="switch" style="margin:4px 0 0"><input type="checkbox" data-act="stretch" ${f.align === 'stretch' ? 'checked' : ''}> Stretch items</label>${row ? `<label class="switch" style="margin:0"><input type="checkbox" data-act="wrap" ${f.wrap ? 'checked' : ''}> Wrap onto new lines</label>` : ''}</div></div>`;
+    }
+    /* A grid you can see: column widths you drag, rows down the side, the real items in their cells. */
+    const frOf = (t) => (/^[\d.]+fr$/.test(t) ? parseFloat(t) : null);
+    function gridEditor(f) {
+      const fit = (f.tracks || [])[0]?.startsWith('repeat(auto-fit');
+      const cols = fit ? ['1fr', '1fr', '1fr'] : f.tracks || ['1fr'], rows = f.rows || ['auto'];
+      const flexOf = (t) => frOf(t) ?? (/px/.test(t) ? parseFloat(t) / 90 : 0.7);
+      const unit = (t) => (frOf(t) != null ? 'fr' : /px$/.test(t) ? 'px' : 'auto'), num = (t) => (frOf(t) ?? (parseFloat(t) || ''));
+      const head = cols.map((t, i) => `<div class="gcol" style="flex:${flexOf(t)}"><div class="gval"><input type="number" step="${unit(t) === 'fr' ? 0.5 : 10}" min="0" data-k="gtrack" data-v="${i}" value="${num(t)}" ${unit(t) === 'auto' || fit ? 'disabled' : ''} aria-label="Column ${i + 1} size"><select data-k="gunit" data-v="${i}" ${fit ? 'disabled' : ''} aria-label="Column ${i + 1} unit">${['fr', 'px', 'auto'].map((u) => `<option ${u === unit(t) ? 'selected' : ''}>${u}</option>`).join('')}</select>${cols.length > 1 && !fit ? `<button type="button" class="gx" data-act="gdel" data-v="col|${i}" aria-label="Remove column ${i + 1}">×</button>` : ''}</div></div>${i < cols.length - 1 ? `<div class="gsplit" data-split="${i}" title="Drag to share the width between these columns" aria-hidden="true"></div>` : ''}`).join('');
+      const placed = []; let r = 0, c = 0; const occ = {};
+      f.children.forEach((ch) => { const span = Math.min(ch.span || 1, cols.length); while (occ[`${r}:${c}`] || c + span > cols.length) { c++; if (c >= cols.length) { c = 0; r++; } } for (let k = 0; k < span; k++) occ[`${r}:${c + k}`] = 1; placed.push({ ch, r, c, span }); c += span; if (c >= cols.length) { c = 0; r++; } });
+      const nRows = Math.max(rows.length, ...placed.map((p) => p.r + 1), 1);
+      const cells = placed.map((p) => `<button type="button" class="gcell ${DOC.sel === p.ch.id ? 'on' : ''}" data-gchild="${p.ch.id}" style="grid-row:${p.r + 1};grid-column:${p.c + 1} / span ${p.span}" title="Drag onto another cell to move it">${esc(label(p.ch))}${p.ch.t === 'frame' && p.ch.children[1]?.children?.[0]?.text ? ` <small>${esc(p.ch.children[1].children[0].text)}</small>` : ''}</button>`).join('');
+      const empties = []; for (let rr = 0; rr < nRows; rr++) for (let cc = 0; cc < cols.length; cc++) if (!occ[`${rr}:${cc}`]) empties.push(`<div class="gempty" data-gempty="${rr * cols.length + cc}" style="grid-row:${rr + 1};grid-column:${cc + 1}"></div>`);
+      const rowLbl = Array.from({ length: nRows }, (_, i) => `<div class="grow-lbl"><select data-k="grow" data-v="${i}" aria-label="Row ${i + 1} height">${[...new Set([rows[i] || 'auto', 'auto', '1fr', '80px', '120px', '160px'])].map((o) => `<option ${o === (rows[i] || 'auto') ? 'selected' : ''}>${o}</option>`).join('')}</select></div>`).join('');
+      return `<div class="ged"><div class="ged-head"><span class="ged-corner"></span><div class="ged-cols" id="ged-cols">${head}</div><button type="button" class="gadd" data-act="grid-add" data-v="col" title="Add a column">＋</button></div>
+    <div class="ged-body"><div class="ged-rows">${rowLbl}</div><div class="ged-cells" style="grid-template-columns:${cols.map((t) => (frOf(t) != null ? t : /px/.test(t) ? `${flexOf(t)}fr` : '0.7fr')).join(' ')};grid-template-rows:repeat(${nRows}, 34px)">${cells}${empties.join('')}</div></div>
+    <button type="button" class="gadd row" data-act="grid-add" data-v="row">＋ row</button></div>
+    <div class="switch-row"><label><input type="checkbox" data-act="gfit" ${fit ? 'checked' : ''}> Responsive: as many columns as fit, min <input type="number" data-k="gfitmin" value="${fit ? parseInt(f.tracks[0].match(/(\d+)px/)?.[1] || 160) : 160}" style="width:56px" aria-label="Minimum column width"> px</label></div>
+    <div class="field"><label>Presets</label><div class="seg">${[['2 equal', ['1fr', '1fr']], ['3 equal', ['1fr', '1fr', '1fr']], ['2 : 1', ['2fr', '1fr']], ['Sidebar', ['160px', '1fr']]].map(([nm, t]) => `<button type="button" data-act="gpreset" data-v="${t.join(' ')}">${nm}</button>`).join('')}</div></div>
+    <div class="field"><label>Cells</label>${seg('galign', ['stretch', 'start', 'center', 'end'], f.align || 'stretch')}</div>`;
+    }
+    /* Variations: the same items, laid out another way. Hover to preview on the block, click to keep. */
+    function variations(f) {
+      const n = f.children.length, out = [];
+      out.push({ name: 'Row', sub: 'side by side', patch: (x) => Object.assign(x, { dir: 'row', align: 'center', justify: 'start', wrap: false }) });
+      out.push({ name: 'Column', sub: 'stacked', patch: (x) => Object.assign(x, { dir: 'column', align: 'stretch', justify: 'start' }) });
+      if (n >= 3) out.push({ name: 'Grid 2', sub: '2 equal columns', patch: (x) => Object.assign(x, { dir: 'grid', tracks: ['1fr', '1fr'], rows: Array(Math.ceil(n / 2)).fill('auto') }) });
+      if (n >= 3) out.push({ name: 'Grid 3', sub: '3 equal columns', patch: (x) => Object.assign(x, { dir: 'grid', tracks: ['1fr', '1fr', '1fr'], rows: Array(Math.ceil(n / 3)).fill('auto') }) });
+      if (n >= 2) out.push({ name: 'Row, ends apart', sub: 'space between', patch: (x) => Object.assign(x, { dir: 'row', align: 'center', justify: 'between' }) });
+      if (n >= 2) out.push({ name: 'Centred stack', sub: 'column, centred', patch: (x) => Object.assign(x, { dir: 'column', align: 'center', justify: 'center' }) });
+      if (n >= 3) out.push({ name: 'Wrapping row', sub: 'cluster', patch: (x) => Object.assign(x, { dir: 'row', wrap: true, align: 'center', justify: 'start' }) });
+      out.push({ name: 'Roomier', sub: 'one gap step up', patch: (x) => { const ks = [null, 'xs', 'sm', 'md', 'lg', 'xl']; x.gap = ks[Math.min(ks.length - 1, ks.indexOf(x.gap ?? null) + 1)]; } });
+      return out;
+    }
+    function patchedRoot(id, patch) { const r = clone(DOC.root); (function w(n) { if (n.id === id) { patch(n); if (n.dir === 'grid' && !n.tracks) n.tracks = ['1fr', '1fr']; return; } (n.children || []).forEach(w); })(r); return r; }
+    function varStrip(f) {
+      if (f.dir === 'abs' || !f.children.length) return '';
+      const w = elOf(f.id)?.offsetWidth || 300, h = elOf(f.id)?.offsetHeight || 80, sc = Math.min(1, 112 / w, 60 / h);
+      return `<div class="sub"><h4>Try another layout <span class="dim">· hover to see it on the block, click to keep · ⌘Z undoes</span></h4><div class="vars">${variations(f).map((v, i) => {
+        const r = patchedRoot(f.id, v.patch); let sub = r; (function w2(n) { if (n.id === f.id) sub = n; (n.children || []).forEach(w2); })(r);
+        return `<button type="button" class="var" data-var="${i}" data-act="var-keep" data-v="${i}"><span class="vthumb">${schema(sub, f, w)}</span><b>${v.name}</b><small>${v.sub}</small></button>`;
+      }).join('')}</div></div>`;
+    }
+    /* A schematic thumbnail: one bar per item, laid out with the variation's own flex/grid rules. */
+    function schema(n, f, w) {
+      const k = 96 / Math.max(w, 1), J = { start: 'flex-start', end: 'flex-end', center: 'center', between: 'space-between', around: 'space-around', evenly: 'space-evenly' }, gap = Math.max(2, Math.round((TOKPX[n.gap] || 0) * k * 1.6));
+      const grid = n.dir === 'grid', col = n.dir === 'column';
+      const box = grid ? `display:grid;grid-template-columns:${(n.tracks || ['1fr', '1fr']).map((t) => (/fr|auto/.test(t) ? '1fr' : '1fr')).join(' ')};gap:${gap}px` : `display:flex;flex-direction:${col ? 'column' : 'row'};flex-wrap:${n.wrap ? 'wrap' : 'nowrap'};justify-content:${J[n.justify] || 'flex-start'};align-items:${n.align === 'stretch' ? 'stretch' : J[n.align] || 'flex-start'};gap:${gap}px`;
+      const bars = f.children.map((c, i) => { const el = elOf(c.id), cw = Math.max(10, Math.round((el?.offsetWidth || 60) * k)), ch = Math.max(6, Math.min(14, Math.round((el?.offsetHeight || 20) * k * 1.4))); return `<i style="${grid || (col && n.align === 'stretch') ? '' : `width:${n.wrap ? Math.max(cw, 30) : cw}px;`}height:${ch}px;flex:none;opacity:${1 - i * 0.12}"></i>`; }).join('');
+      return `<span class="schema" style="${box}">${bars}</span>`;
+    }
+    function previewVar(i) {
+      const s = DOC.sel && find(DOC.sel); if (!s) return;
+      const real = DOC.root;
+      if (i == null) { renderStage(); return; }
+      DOC.root = patchedRoot(s.n.id, variations(s.n)[i].patch); renderStage(); DOC.root = real;
+      const el = elOf(s.n.id); if (el) { const b = ovBox(el.getBoundingClientRect(), 'preview-box'); b.textContent = 'preview · ' + variations(s.n)[i].name; }
+    }
+    /* Every item at once */
+    function everySec(f) {
+      if (f.children.length < 2 || f.dir === 'abs') return '';
+      const kids = f.children, same = (fn) => { const v = kids.map(fn); return v.every((x) => x === v[0]) ? v[0] : 'mixed'; };
+      const wv = same((c) => (typeof c.sw === 'number' ? 'fixed' : c.sw || 'hug')), hv = same((c) => (typeof c.sh === 'number' ? 'fixed' : c.sh || 'hug')), av = same((c) => c.self || ''), spv = same((c) => c.span || 1);
+      const mixed = (v) => (v === 'mixed' ? '<span class="mixed">mixed</span>' : '');
+      return `<div class="sub every"><h4>Every item of ${esc(label(f))} <span class="dim">· ${kids.length} items, set them all at once</span></h4>
+    <div class="field"><label>Width ${mixed(wv)}</label>${seg('all-sw', ['hug', 'fill'], wv, (x) => ({ hug: 'Hug', fill: 'Fill' }[x]))}</div>
+    <div class="field"><label>Height ${mixed(hv)}</label>${seg('all-sh', ['hug', 'fill'], hv, (x) => ({ hug: 'Hug', fill: 'Fill' }[x]))}</div>
+    <div class="field"><label>Align self ${mixed(av)}</label>${seg('all-self', ['', 'start', 'center', 'end', 'stretch'], av, (x) => x || 'auto')}</div>
+    ${f.dir === 'grid' ? `<div class="field"><label>Span ${mixed(spv)}</label>${seg('all-span', [1, 2], spv, (x) => x + ' col')}</div>` : ''}
+    <div class="field"><label></label><div class="seg"><button type="button" data-act="all-reset">Reset all items</button></div></div></div>`;
+    }
+    function layoutTab(n, p) {
+      const out = [sizeSec(n, p)];
+      if (n.t === 'frame') {
+        if (state.variant === 'B') out.push(varStrip(n));
+        out.push(`<div class="sub"><h4>Layout of its items</h4>${modesHtml(n)}`);
+        if (n.dir === 'row' || n.dir === 'column') out.push(flowControls(n));
+        if (n.dir === 'grid') out.push(gridEditor(n));
+        if (n.dir === 'abs') out.push(`<div class="transform"><h4>✎ Sketch · items keep the positions you give them</h4><span class="ro">Drag anywhere, resize freely. Nested containers ${n.children.some((c) => c.t === 'frame') ? 'stay tidy inside; “Sketch all” frees them too' : 'are free'}. When it looks right:</span><div class="cands4">${tidyCards(n)}</div></div>`);
+        else out.push(`<div class="field"><label>Gap</label>${seg('gap', [null, 'xs', 'sm', 'md', 'lg', 'xl'], n.gap ?? null, (t) => (t ? TOKPX[t] : 0))}</div>`);
+        out.push(`<div class="field"><label>Padding</label>${seg('padd', [null, 'xs', 'sm', 'md', 'lg'], n.pad ?? null, (t) => (t ? TOKPX[t] : 0))}</div></div>`);
+        if (state.variant !== 'B') out.push(varStrip(n));
+        out.push(everySec(n));
+      }
+      out.push(itemSec(n, p));
+      return out.join('');
+    }
+
+    /* ---- props: created as you type, Text or Slot ---- */
+    DOC.ptypes = {};
+    function syncProps(quiet) {
+      const made = [];
+      propsInUse().forEach((k) => { if (!(k in DOC.props)) { DOC.props[k] = ''; made.push(k); } });
+      walk((n) => { if (n.slotProp && !(n.slotProp in DOC.props)) DOC.props[n.slotProp] = ''; });
+      if (made.length && !quiet) toast(`New prop ${made.map((k) => `<b>{{${k}}}</b>`).join(', ')} · set its default in Content`);
+      return made;
+    }
+    function slotProps() { const s = new Set(); walk((n) => { if (n.slotProp) s.add(n.slotProp); }); return [...s]; }
+    function toSlot(name) {
+      let n0 = 0, blocked = 0;
+      (function w(n) { (n.children || []).forEach((c, i) => { if (c.t === 'leaf' && TEXTY.includes(c.kind) && (c.text || '').includes(`{{${name}}}`)) { if (c.text.trim() === `{{${name}}}`) { n.children[i] = F({ name: `{{${name}}}`, slotProp: name, slot: name, dir: 'row', gap: 'sm', align: 'center', wrap: true, sw: n.dir === 'abs' ? Math.max(c.sw || 0, 200) : 'fill', children: [], ...(n.dir === 'abs' ? { x: c.x, y: c.y } : {}) }); n0++; } else blocked++; } else w(c); }); })(DOC.root);
+      return { n0, blocked };
+    }
+    function toText(name) { (function w(n) { (n.children || []).forEach((c, i) => { if (c.slotProp === name) { n.children[i] = c.children.length ? c : L('text', { text: `{{${name}}}` }); if (c.children.length) delete c.slotProp; } else w(c); }); })(DOC.root); }
+    function propsTab() {
+      const text = propsInUse(), slots = slotProps(), all = [...new Set([...text, ...slots])];
+      return `<div class="sub"><h4>Block props <span class="dim">· type {{name}} in any text and the prop exists</span></h4><div class="field"><label>Canvas shows</label>${seg('preview', ['values', 'props'], state.preview ? 'values' : 'props', (x) => (x === 'values' ? 'Values' : '{{props}}'))}</div>
+    <div class="props5">${all.map((k) => { const isSlot = slots.includes(k); return `<div class="prow"><code>{{${k}}}</code>${seg('ptype', ['text|' + k, 'slot|' + k], (isSlot ? 'slot' : 'text') + '|' + k, (x) => (x.startsWith('text') ? 'Text' : 'Slot'))}${isSlot ? `<span class="ro">takes any component · ${(() => { let c = 0; walk((n) => { if (n.slotProp === k) c += n.children.length; }); return c; })()} inside now</span>` : `<input type="text" data-k="prop" data-v="${k}" value="${esc(DOC.props[k] ?? '')}" placeholder="default value" aria-label="Default for ${k}">`}</div>`; }).join('')}</div>
+    <p class="hint">A slot prop is a place in the block where each page drops its own components. Only text that is exactly <code>{{name}}</code> can become a slot.</p></div>`;
+    }
+
+    /* ---- panel with tabs ---- */
+    function renderPanel() {
+      const s = DOC.sel && find(DOC.sel), tab = state.tab || (state.variant === 'C' ? 'content' : 'layout'), out = [];
+      out.push(`<div class="ptabs" role="tablist">${[['layout', 'Layout'], ['style', 'Style'], ['content', 'Content']].map(([k, l]) => `<button type="button" role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" data-act="ptab" data-v="${k}">${l}</button>`).join('')}</div>`);
+      if (!s) out.push(`<div class="sec"><h3>Nothing selected</h3><p class="hint">Click the block. Double-click goes inside a container, again to go deeper. ⌘-click reaches anything.</p></div>`);
+      else {
+        const n = s.n, crumbs = pathTo(n.id).map((x) => `<button type="button" data-act="sel" data-v="${x.id}">${esc(label(x))}</button>`).join('›');
+        out.push(`<div class="sec"><h3>${esc(label(n))} <span class="dim">· ${n.slotProp ? 'slot prop' : n.t === 'frame' ? (n.shape ? 'shape, a container' : 'container') : KIND[n.kind].label.toLowerCase()}</span>${n.t === 'frame' && s.p && !state.iso ? `<button type="button" class="iso-btn" data-act="iso" data-v="${n.id}" title="Work on it alone">⧉ Isolate</button>` : ''}</h3><div class="crumbs">${crumbs}</div>
+      ${n.t === 'frame' && tab === 'layout' ? `<div class="field"><label>Name</label><input type="text" data-k="name" value="${esc(n.name || '')}"></div>` : ''}
+      ${tab === 'layout' ? layoutTab(n, s.p) : tab === 'style' ? styleTab(n) : contentSec(n)}</div>`);
+      }
+      if (tab === 'content') out.push(`<div class="sec">${propsTab()}</div>`, htmlSec());
+      out.push('<div class="sec"><pre class="state" id="state"></pre></div>');
+      $('panel').innerHTML = out.join('');
+      const t = (n) => (n.t === 'leaf' ? n.kind : { [`${label(n)}:${n.dir}${n.slotProp ? '[slot]' : ''}`]: n.children.map(t) });
+      showState({ variant: state.variant, tab, sel: s && label(s.n), scope: label(find(scopeId()).n), iso: state.iso && label(find(state.iso.id)?.n || {}), shelf: state.shelf.map(label), props: DOC.props, tree: t(DOC.root) });
+    }
+
+    /* ---- isolate: one container alone, sketch it, park what you do not need, put it back ---- */
+    function isolate(id) {
+      const f = find(id); if (!f) return;
+      const snap = clone(DOC.root);
+  if (f.n.dir !== 'abs') { state.iso = null; render(); toSketch(f.n, false); }
+  state.iso = { id, snap, shelf: clone(state.shelf), was: f.n.dir };
+  state.scope = id; DOC.sel = id;
+      snapshot(`Isolate ${label(f.n)}`); render();
+      toast(`<b>${esc(label(f.n))}</b> on its own · sketch freely, park items on the shelf, then put it back`);
+    }
+    function putBack(how) {
+      const f = find(state.iso.id); if (!f) return;
+      flip(() => {
+        if (how === 'cancel') { DOC.root = state.iso.snap; state.shelf = state.iso.shelf; }
+        else if (how !== 'sketch') { const o = tidyOptions(f.n)[how === 'ai' ? 1 : 0]; if (o) applyTidy(f.n, o); }
+        const id = state.iso.id; state.iso = null; state.scope = null; DOC.sel = find(id) ? id : null; snapshot(how === 'cancel' ? 'Cancel isolate' : 'Put back'); render();
+      });
+      toast(how === 'cancel' ? 'Back as it was' : how === 'sketch' ? 'Put back as a sketch' : `Tidied and put back${state.shelf.length ? ` · ${state.shelf.length} parked, still on the shelf` : ''}`);
+    }
+    const renderStage4 = renderStage;
+    renderStage = function () {
+      if (!state.iso || !find(state.iso.id)) return renderStage4();
+      const f = find(state.iso.id).n, g = emit(DOC.root, { ids: true, only: f.id }), path = pathTo(f.id).slice(0, -1).map(label).join(' › ');
+      DOC.owners = g.owners;
+      $('stage').innerHTML = `<div class="ov" id="ov"></div><div class="stage-in"><div class="board-col"><div class="board-label"><b>⧉ ${esc(label(f))}</b> isolated · in ${esc(path)}<span class="tag on">the rest of the block is hidden</span></div>
+    <div class="page iso-board" id="board"><style>${g.css}</style>${g.html}</div>
+    <div class="shelf" id="shelf" aria-label="Parking shelf"><span class="shelf-lbl">Parking shelf · left out of the layout</span>${state.shelf.map((n, i) => `<span class="shelf-item" data-src='${JSON.stringify({ shelf: i })}' role="button" tabindex="0">${esc(label(n))}${n.text ? ` <small>${esc(n.text.slice(0, 14))}</small>` : ''}</span>`).join('') || '<span class="ro">drag an item here to park it</span>'}</div>
+    <div class="tidy-bar"><span>✎ Sketching <b>${esc(label(f))}</b> alone · drag around the frame, or to the shelf</span><button type="button" class="primary" data-act="putback" data-v="tidy">Tidy & put back</button><button type="button" class="ai" data-act="putback" data-v="ai">✦ AI tidy</button><button type="button" data-act="putback" data-v="sketch">Keep sketch</button><button type="button" data-act="putback" data-v="cancel">Cancel</button></div></div></div>`;
+      drawOverlay();
+    };
+    const placeAt4 = placeAt;
+    placeAt = function (x, y, dragNode) {
+      if (!state.iso) return placeAt4(x, y, dragNode);
+      const sh = $('shelf')?.getBoundingClientRect();
+      if (sh && x >= sh.left && x <= sh.right && y >= sh.top && y <= sh.bottom) return { shelf: true, key: 'shelf', label: 'Park it · left out of the layout' };
+      const f = find(state.iso.id).n, fe = elOf(f.id), br = $('board').getBoundingClientRect();
+      if (x < br.left || x > br.right || y < br.top || y > br.bottom) return null;
+      const inner = frameRects(dragNode).filter((q) => q.n !== f && contains(f, q.n.id) && x >= q.m.left && x <= q.m.left + q.m.width && y >= q.m.top && y <= q.m.top + q.m.height).sort((a, b) => b.depth - a.depth);
+      if (inner.length && inner[0].n.dir !== 'abs') return placeAt4(x, y, dragNode);
+      const fr = fe.getBoundingClientRect();
+      return { f, abs: true, x: Math.round(x - fr.left), y: Math.round(y - fr.top), label: x < fr.left || x > fr.right || y < fr.top || y > fr.bottom ? 'Around the frame · it grows to fit when tidied' : `Place in ${label(f)} (sketch)` };
+    };
+    const makeSrc4 = makeSrc;
+    makeSrc = function (src) { if (src.shelf != null) return state.shelf.splice(src.shelf, 1)[0]; return makeSrc4(src); };
+    const srcLabel4 = srcLabel;
+    srcLabel = function (src) { return src.shelf != null ? label(state.shelf[src.shelf] || { t: 'frame', name: 'Parked item' }) : srcLabel4(src); };
+
+    /* ---- the grid editor's drags: column splits and moving cells ---- */
+    function beginSplit(e, i) {
+      const n = find(DOC.sel).n, wrap = $('ged-cols').getBoundingClientRect(), sx = e.clientX, a0 = frOf(n.tracks[i]), b0 = frOf(n.tracks[i + 1]);
+      if (a0 == null || b0 == null) return toast('Drag works between two fr columns; set px columns with the number.');
+      const total = n.tracks.reduce((s, t) => s + (frOf(t) ?? 0), 0);
+      drag = {
+        move(ev) { const d = ((ev.clientX - sx) / wrap.width) * total, a = Math.max(0.25, Math.round((a0 + d) * 4) / 4), b = Math.max(0.25, Math.round((a0 + b0 - a) * 4) / 4); n.tracks[i] = `${a}fr`; n.tracks[i + 1] = `${b}fr`; renderStage(); clearInd(); ind('ind pill', { left: ev.clientX + 12, top: ev.clientY + 12 }, `${n.tracks.join(' ')}`); },
+        up() { clearInd(); snapshot('Column split'); render(); }, cancel() { render(); }
+      };
+    }
+    function beginCellMove(e, id) {
+      const f = find(DOC.sel).n.children.find((c) => c.id === id) ? find(DOC.sel).n : find(id).p, sx = e.clientX, sy = e.clientY; let moved = false;
+      drag = {
+        move(ev) { if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return; moved = true; clearInd(); const t = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-gchild],[data-gempty]'); ind('ind pill', { left: ev.clientX + 12, top: ev.clientY + 12 }, t ? `Move ${label(find(id).n)} here` : 'Drop on a cell'); },
+        up(ev) {
+          clearInd(); if (!moved) { DOC.sel = id; return render(); }
+          const t = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-gchild],[data-gempty]'); if (!t) return;
+          const kids = f.children, from = kids.findIndex((c) => c.id === id), to = t.dataset.gchild ? kids.findIndex((c) => c.id === t.dataset.gchild) : Math.min(kids.length - 1, +t.dataset.gempty);
+          commit(`Move ${label(kids[from])} in the grid`, () => { const [c] = kids.splice(from, 1); kids.splice(to, 0, c); });
+        },
+      };
+    }
+
+    /* ---- round-5 events (capture phase, so they run before round 4's handlers) ---- */
+    document.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const sp = e.target.closest('[data-split]'), gc = e.target.closest('[data-gchild]');
+      if (sp) { e.preventDefault(); e.stopImmediatePropagation(); return beginSplit(e, +sp.dataset.split); }
+      if (gc) { e.preventDefault(); e.stopImmediatePropagation(); return beginCellMove(e, gc.dataset.gchild); }
+    }, true);
+    document.addEventListener('mouseover', (e) => {
+      const v = e.target.closest?.('[data-var]');
+      if (v && v.dataset.var !== String(state.hoverVar)) { state.hoverVar = +v.dataset.var; previewVar(state.hoverVar); }
+      else if (!v && state.hoverVar != null && !e.target.closest?.('.vars')) { state.hoverVar = null; previewVar(null); }
+    });
+    document.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-act]'); if (!a) return;
+      const v = a.dataset.v, s = DOC.sel && find(DOC.sel), act = a.dataset.act, mine = (fn) => { e.stopImmediatePropagation(); fn(); };
+      const set5 = (lbl, fn) => { if (s) commit(`${label(s.n)}: ${lbl}`, () => fn(s.n, s.p)); };
+      const sv = (k, val) => set5(`${k} ${val || 'none'}`, (n) => { n.st = { ...(n.st || {}) }; if (val === '' || val === '0' || val == null) delete n.st[k]; else n.st[k] = k === 'bw' ? +val : val; });
+      const map = {
+        ptab: () => { state.tab = v; renderPanel(); },
+        iso: () => isolate(v), putback: () => putBack(v),
+        'var-keep': () => { state.hoverVar = null; set5(`try ${variations(s.n)[+v].name}`, (n) => { variations(n)[+v].patch(n); if (n.dir === 'grid' && !n.tracks) n.tracks = ['1fr', '1fr']; }); },
+        gdel: () => { const [k, i] = v.split('|'); set5(`remove ${k} ${+i + 1}`, (n) => { (k === 'col' ? n.tracks : n.rows).splice(+i, 1); }); },
+        gpreset: () => set5(`grid ${v}`, (n) => { n.tracks = v.split(' '); }),
+        galign: () => set5(`cells ${v}`, (n) => { n.align = v; }),
+        gfit: () => set5(a.checked ? 'responsive columns' : 'fixed columns', (n) => { n.tracks = a.checked ? ['repeat(auto-fit, minmax(160px, 1fr))'] : ['1fr', '1fr']; }),
+        'all-sw': () => set5(`every item width ${v}`, (n) => n.children.forEach((c) => { c.sw = v; })),
+        'all-sh': () => set5(`every item height ${v}`, (n) => n.children.forEach((c) => { c.sh = v; })),
+        'all-self': () => set5(`every item align ${v || 'auto'}`, (n) => n.children.forEach((c) => { if (v) c.self = v; else delete c.self; })),
+        'all-span': () => set5(`every item span ${v}`, (n) => n.children.forEach((c) => { c.span = +v; })),
+        'all-reset': () => set5('reset every item', (n) => n.children.forEach((c) => { ['self', 'span', 'rspan', 'push', 'minw', 'maxw'].forEach((k) => delete c[k]); if (!RATIO(c) && !c.shape) { delete c.sw; delete c.sh; } })),
+        'st-bg': () => sv('bg', v), 'st-color': () => sv('color', v), 'st-radius': () => sv('radius', v), 'st-bw': () => sv('bw', v), 'st-bc': () => sv('bc', v), 'st-shadow': () => sv('shadow', v),
+        ptype: () => { const [t, k] = v.split('|'); if (t === 'slot') { let r; commit(`{{${k}}} → slot`, () => { r = toSlot(k); }); if (!r.n0) toast(r.blocked ? `<b>{{${k}}}</b> sits inside other text: give it a text of its own first` : 'Nothing to convert'); else toast(`<b>{{${k}}}</b> is a slot now · drop any component into it`); } else commit(`{{${k}}} → text`, () => toText(k)); },
+      };
+      if (map[act]) mine(map[act]);
+    }, true);
+    document.addEventListener('input', (e) => {
+      const k = e.target.dataset.k, s = DOC.sel && find(DOC.sel);
+      if (k === 'text') { setTimeout(() => { if (syncProps()) renderPanelKeepFocus(); }, 0); }
+      if (k === 'st-op') { s.n.st = { ...(s.n.st || {}), opacity: +e.target.value }; e.target.nextElementSibling.textContent = Math.round(+e.target.value * 100) + '%'; renderStage(); }
+    });
+    function renderPanelKeepFocus() { const ae = document.activeElement, k = ae?.dataset?.k, pos = ae?.selectionStart; renderPanel(); const el = k && $('panel').querySelector(`[data-k="${k}"]`); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { } } }
+    document.addEventListener('change', (e) => {
+      const k = e.target.dataset.k, s = DOC.sel && find(DOC.sel); if (!k || !s) return;
+      const i = +e.target.dataset.v, n = s.n;
+      if (k === 'gtrack') { e.stopImmediatePropagation(); const u = (n.tracks[i].match(/fr|px/) || ['fr'])[0]; commit(`column ${i + 1} → ${e.target.value}${u}`, () => { n.tracks[i] = `${e.target.value}${u}`; }); }
+      if (k === 'gunit') { e.stopImmediatePropagation(); const u = e.target.value; commit(`column ${i + 1} → ${u}`, () => { n.tracks[i] = u === 'auto' ? 'auto' : u === 'px' ? '160px' : '1fr'; }); }
+      if (k === 'grow') { e.stopImmediatePropagation(); commit(`row ${i + 1} → ${e.target.value}`, () => { n.rows ||= []; while (n.rows.length <= i) n.rows.push('auto'); n.rows[i] = e.target.value; }); }
+      if (k === 'gfitmin') { e.stopImmediatePropagation(); commit(`min column ${e.target.value}px`, () => { n.tracks = [`repeat(auto-fit, minmax(${e.target.value}px, 1fr))`]; }); }
+      if (k === 'st-op') { e.stopImmediatePropagation(); snapshot('Opacity'); render(); }
+    }, true);
+    /* the original text-edit path also creates props when you finish editing on the canvas */
+    const editText4 = editText;
+    editText = function (id) { const ok = editText4(id); if (ok) { const el = elOf(id); el?.addEventListener('blur', () => { if (syncProps()) renderPanel(); }, { once: true }); el?.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') setTimeout(() => { if (syncProps()) renderPanel(); }, 0); }); } return ok; };
+
     function boot() {
       NID = 0; DOC.root = seed(); DOC.sel = null; DOC.hist = []; DOC.at = -1; state.scope = null; mount(); render();
-      if (state.variant === 'C') { toSketch(DOC.root, true); DOC.root.children.forEach((c, i) => { c.x += [3, -2, 4, -3, 2, -4, 1][i % 7]; c.y += [2, -3, 1, 3, -2, 2, -1][i % 7]; }); DOC.sel = DOC.root.id; }
+      if (state.variant === 'C' && params.get('sketch')) { toSketch(DOC.root, true); DOC.root.children.forEach((c, i) => { c.x += [3, -2, 4, -3, 2, -4, 1][i % 7]; c.y += [2, -3, 1, 3, -2, 2, -1][i % 7]; }); DOC.sel = DOC.root.id; }
       snapshot('Open'); render();
     }
     const sim = params.get('sim');
     function runSim() {
-      if (params.get('sel')) { const n = byName(params.get('sel')); if (n) { DOC.sel = n.id; state.scope = find(n.id).p?.id || null; } render(); }
-      if (!sim) return;
-      const R = (n) => elOf(n.id).getBoundingClientRect();
-      if (sim === 'resize') { const ic = byName('bolt'); ic.sw = 20; ic.sh = 20; DOC.sel = ic.id; state.scope = find(ic.id).p.id; render(); const r = R(ic); beginResize({ clientX: r.right, clientY: r.bottom }, 'se'); drag.move({ clientX: r.right + 10, clientY: r.bottom + 4 }); }
-      if (sim === 'magnet') { const hd = byName('Header'); render(); const r = R(hd); beginDrag({ clientX: 0, clientY: 0 }, { icon: 'star' }); drag.move({ clientX: r.left + 200, clientY: r.top - 9 }); drag.move({ clientX: r.left + 210, clientY: r.top - 8 }); }
-      if (sim === 'sketch' && byName('Header').dir !== 'abs') { const f = byName('Header'); DOC.sel = f.id; toSketch(f, false); f.children[2].x -= 120; f.children[2].y += 4; snapshot('sketch'); render(); }
-      if (sim === 'html' && !state.htmlDone) { state.htmlDone = true; DOC.sel = byName('Actions').id; state.htmlScope = 'sel'; render(); const ta = $('html-ed'); ta.value = ta.value.replace('Read the docs', 'See pricing').replace('</div>', '  <span class="badge">Beta</span>\n</div>'); htmlEdited(ta); }
-      if (sim === 'menu') { DOC.sel = byName('{{title}}').id; render(); openCombo('ts', $('panel').querySelector('[data-v="ts"]')); }
-      if ((sim === 'tidy' || sim === 'aitidy') && DOC.root.dir === 'abs') { const o = tidyOptions(DOC.root)[sim === 'tidy' ? 0 : 1]; applyTidy(DOC.root, o); snapshot('tidy'); DOC.sel = DOC.root.id; render(); }
-  if (sim === 'deep') { const t = byName('Global'); DOC.sel = t.id; state.scope = find(t.id).p.id; render(); }
-    }
+  if (params.get('sel')) { const n = byName(params.get('sel')); if (n) { DOC.sel = n.id; state.scope = find(n.id).p?.id || null; } render(); }
+  if (!sim) return;
+  const R = (n) => elOf(n.id).getBoundingClientRect();
+  if (state.simDone) { if (drag) { const d = drag; drag = null; d.cancel?.(); } render(); }
+  if (sim === 'iso' && !state.simDone) { state.simDone = 1; isolate(byName('Header').id); const l = byName('All →'); l.x = -70; l.y = 46; const b = byName('{{tag}}'); b.x += 400; b.y += 0; snapshot('move'); DOC.sel = l.id; render(); }
+  if (sim === 'park' && !state.simDone) { state.simDone = 1; isolate(byName('Features').id); const f = find(byName('Features').id).n; const kid = f.children[3]; detach(kid.id); state.shelf.push(kid); f.children[2].x += 250; f.children[2].y -= 4; snapshot('park'); DOC.sel = f.id; render(); }
+  if (sim === 'park' || sim === 'iso') { const s = DOC.sel && find(DOC.sel); if (s && s.p && s.p.dir === 'abs') { const r = R(s.n); /* show a drag toward the shelf */ if (sim === 'park') { const sh = $('shelf').getBoundingClientRect(); beginDrag({ clientX: r.left + 10, clientY: r.top + 10 }, { id: s.n.id }); drag.move({ clientX: r.left + 30, clientY: r.top + 20 }); drag.move({ clientX: sh.left + 260, clientY: sh.top + sh.height / 2 }); } } }
+  if (sim === 'vary') { DOC.sel = byName('Actions').id; state.scope = DOC.root.id; render(); const v = $('panel').querySelectorAll('[data-var]')[3]; v.scrollIntoView({ block: 'center' }); state.hoverVar = 3; previewVar(3); v.classList.add('hov'); }
+  if (sim === 'split') { DOC.sel = byName('Features').id; state.scope = DOC.root.id; render(); setTimeout(() => { const g = $('panel').querySelector('.ged'); let sc = g?.parentElement; while (sc && sc.scrollHeight <= sc.clientHeight + 2) sc = sc.parentElement; if (g && sc) sc.scrollTop += g.getBoundingClientRect().top - sc.getBoundingClientRect().top - 150; }, 200); }
+  if (sim === 'every') { DOC.sel = byName('Features').id; render(); $('panel').querySelector('.every')?.scrollIntoView({ block: 'center' }); }
+  if (sim === 'slot' && !state.simDone) { state.simDone = 1; toSlot('cta'); syncProps(true); const sl = byName('{{cta}}'); sl.children.push(L('button', { text: 'Start trial' }), L('badge', { text: '30 days' })); const t = byName('{{title}}'); t.text = '{{title}} · {{version}}'; syncProps(true); DOC.props.version = 'v4.0'; snapshot('slot'); DOC.sel = sl.id; render(); }
+  if (sim === 'style' && !state.simDone) { state.simDone = 1; const h = byName('Hero'); h.st = { radius: 'lg', shadow: 'lifted', bw: 1 }; snapshot('style'); DOC.sel = h.id; state.tab = 'style'; render(); }
+  if (sim === 'deep' && !state.simDone) { state.simDone = 1; const f = byName('Features'); DOC.sel = f.id; render(); toSketch(f, true); f.children.forEach((c, i) => { c.x += [0, 6, -4, 8, 0, -6, 4, 2, -2, 5, 3, -3][i % 12]; }); snapshot('deep'); render(); }
+  if (sim === 'dbl' && !state.simDone) { state.simDone = 1; const ic = byName('globe'); onDouble(elOf(ic.id)); onDouble(elOf(ic.id)); onDouble(elOf(ic.id)); }
+}
+
     boot();
     (function settle(t0 = performance.now()) {
       if (params.get('shot') && innerWidth < 1200 && performance.now() - t0 < 8000) return setTimeout(() => settle(t0), 100);

@@ -420,6 +420,8 @@ export class ViewportPreview {
   #reserve = 0;
   /** Whether the previewed width is wider than the room beside the dock. */
   #overflows = false;
+  /** Whether the frame sheet makes the root relative (it was static), so a rewrite keeps saying so. */
+  #containsRoot = false;
   /** The room beside a docked panel, in screen px: where the frame and its label fit. */
   #room = 0;
   #unreadable = 0;
@@ -777,10 +779,21 @@ export class ViewportPreview {
      */
     const left = round2(this.#frameLeft / this.#scale);
     const top = round2(this.#top / this.#scale);
+    /*
+     * The root is the containing block of whatever is absolute with no positioned ancestor. On a
+     * real phone that is the initial containing block, the phone's own 375px viewport at the
+     * page's origin; here it is the whole window, so such a box was placed from the window's edge
+     * and sized to its width: outside the frame, and wider than the phone. Relative on the root
+     * puts it back in the frame, as wide as the width previewed.
+     */
+    const contains = getComputedStyle(document.documentElement).position === 'static' || this.#containsRoot
+      ? ' position: relative !important;'
+      : '';
+    this.#containsRoot = contains !== '';
     this.#busy = true;
     try {
       this.#frame.write(
-        `html { width: ${width}px !important; min-width: 0 !important; max-width: none !important; ` +
+        `html {${contains} width: ${width}px !important; min-width: 0 !important; max-width: none !important; ` +
         `margin-left: ${left}px !important; margin-right: ${this.#reserve}px !important; ` +
         `margin-top: ${top}px !important; ` +
         `box-sizing: border-box !important;${scrolls}${scaled} }`,
@@ -833,6 +846,7 @@ export class ViewportPreview {
     this.#scale = 1;
     this.#reserve = 0;
     this.#overflows = false;
+    this.#containsRoot = false;
     this.#room = 0;
     this.#evaluator.setHeight(null);
     this.#render = null;

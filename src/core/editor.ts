@@ -267,6 +267,7 @@ import {
   linearOf,
   originOf,
   pinnedOffsets,
+  pinnedSize,
   readSnapshot,
   resolvesOffsets,
   stepFor,
@@ -2458,24 +2459,53 @@ export class EditorEngine {
   }
 
   /**
-   * The offsets to write alongside a switch to `absolute` or `fixed`, if any are needed.
+   * The offsets and the size to write alongside a switch to `absolute` or `fixed`, if any are
+   * needed: where it is (pinnedOffsets) and how big it is (pinnedSize), so it neither moves nor
+   * changes shape.
    *
    * Only on the way out of the flow the element is currently in. Re-picking the position it
    * already has changes nothing and should not rewrite its offsets, and `static`, `relative` and
    * `sticky` all leave the element where the flow put it, so none of them need pinning.
    */
   #pinOffsets(el: HTMLElement, value: string): Record<string, string> | null {
-    const scheme = value.trim();
+    const scheme = splitImportant(value).value.trim();
     if (scheme !== 'absolute' && scheme !== 'fixed') return null;
-    if (getComputedStyle(el).position === scheme) return null;
+    const now = getComputedStyle(el).position;
+    if (now === scheme || now === 'absolute' || now === 'fixed') return null;
 
     const cascade = cascadedDeclarations(appliedRules(el));
-    const pin = pinnedOffsets(
-      el,
-      scheme,
-      (property) => this.inlineStyle(property, el) || cascade.get(property)?.value || '',
-    );
+    const authored = (property: string): string => this.inlineStyle(property, el) || cascade.get(property)?.value || '';
+    const pin = { ...pinnedOffsets(el, scheme, authored), ...pinnedSize(el, authored) };
     return Object.keys(pin).length ? pin : null;
+  }
+
+  /**
+   * Whether a destination styles this element alone: its inline style, its own new class, or a
+   * rule or class nothing else matches. The pins a switch to absolute writes are one element's
+   * place and size, and written into a rule shared by four cards they would stack all four there.
+   */
+  #stylesAlone(dest: AddDestination, el: HTMLElement): boolean {
+    const count = (selector: string): number => {
+      try {
+        return document.querySelectorAll(peelPseudos(selector).base || selector).length;
+      } catch {
+        return Infinity;
+      }
+    };
+    switch (dest.kind) {
+      case 'auto-class':
+        return true;
+      case 'new-rule':
+        return count(dest.selector) <= 1;
+      case 'target': {
+        const target = dest.target;
+        if (target.kind === 'inline') return target.element === el;
+        if (target.kind === 'class') return document.getElementsByClassName(target.name).length <= 1;
+        if (target.kind === 'live' || target.kind === 'block') return count(target.rule.selectorText) <= 1;
+        if (target.kind === 'design-rule') return count(this.rules.get(target.key)?.selector ?? '*') <= 1;
+        return false;
+      }
+    }
   }
 
   /**
@@ -4635,6 +4665,21 @@ export class EditorEngine {
    * picked: writing a class's value inline was the point, and it was silently dropped.
    */
   writeDeclarationTo(dest: AddDestination, property: string, value: string): { hint: string | null } {
+    /*
+     * Out of flow in a class or a rule (a size picked, say), it keeps its place and its size there
+     * too, in the same block and the same undo step, as an inline switch does in setStyle. Under a
+     * phone size the position went into the element's phone class alone, and the element leapt to
+     * its container's corner and spread to the window's width.
+     */
+    if (property === 'position' && !(dest.kind === 'target' && dest.target.kind === 'inline')) {
+      const el = dest.kind === 'auto-class' ? dest.element : this.store.value.selected;
+      const pin = el && this.#stylesAlone(dest, el) ? this.#pinOffsets(el, value) : null;
+      if (el && pin) {
+        // The batch adds the pins (see writeDeclarationsTo).
+        this.writeDeclarationsTo([{ dest, property, value }], `Position ${labelFor(el)}`, el);
+        return { hint: null };
+      }
+    }
     if (dest.kind === 'target' && dest.target.kind === 'inline') {
       const el = dest.target.element;
       if (!splitImportant(value).value) this.overrideStyle(property, value, el);
@@ -4653,10 +4698,23 @@ export class EditorEngine {
    * batch, whose sides can be written in different places. Nothing elsewhere is taken away.
    */
   writeDeclarationsTo(
-    writes: ReadonlyArray<{ dest: AddDestination; property: string; value: string; remove?: boolean }>,
+    given: ReadonlyArray<{ dest: AddDestination; property: string; value: string; remove?: boolean }>,
     label: string,
     el: HTMLElement,
   ): void {
+    /*
+     * A `position` taking the element out of flow brings its place and size, measured now, into
+     * the same block (#pinOffsets), unless the batch already says them or the block styles other
+     * elements too. Measured before anything in the batch is written.
+     */
+    const writes = [...given];
+    for (const one of given) {
+      if (one.property !== 'position' || one.remove || !this.#stylesAlone(one.dest, el)) continue;
+      const pin = this.#pinOffsets(el, one.value);
+      for (const [property, value] of Object.entries(pin ?? {})) {
+        if (!writes.some((other) => other.property === property)) writes.push({ dest: one.dest, property, value });
+      }
+    }
     const inline = writes.filter((one) => one.dest.kind === 'target' && one.dest.target.kind === 'inline');
     const others = writes.filter((one) => !inline.includes(one));
     this.#asOneEntry(label, () => {

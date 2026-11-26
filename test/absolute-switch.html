@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Made absolute, an element stays where it was and keeps its size</title>
+  <style>
+    body { font: 15px/1.5 system-ui; margin: 0; padding: 24px; }
+    .col { display: flex; flex-direction: column; gap: 12px; max-width: 520px; margin: 0 auto; }
+    .card { padding: 12px; background: #c7d2fe; }
+    .row { display: flex; gap: 8px; }
+    .row > div { flex: 1; background: #fde68a; padding: 8px; }
+    /* Absolute with no positioned ancestor: placed in the initial containing block. */
+    .corner { position: absolute; right: 0; top: 0; width: 40px; height: 20px; background: #f43f5e; }
+  </style>
+</head>
+<body>
+  <div class="col">
+    <p class="card" id="a">A card with a sentence long enough to wrap onto two or three lines at a phone's width.</p>
+    <p class="card" id="b">Second card, made absolute under the phone size.</p>
+    <p class="card" id="d">Third card, made absolute in the rule all the cards share.</p>
+    <div class="row"><div id="c">Stretched flex item</div><div>Neighbour with more text so it is taller than the first one here</div></div>
+  </div>
+  <div class="corner" id="corner"></div>
+  <pre id="progress">start</pre>
+  <pre id="out">pending</pre>
+  <script src="settle.js"></script>
+  <script src="../dist/html-editor-overlay.iife.js"></script>
+  <script>
+    (async () => {
+      const progress = document.getElementById('progress');
+      const results = {};
+      const settle = () => HeoSettle.quiet(200);
+      const api = window.HtmlEditorOverlay.mount({ theme: 'dark', presets: false, detectScriptContent: false });
+      const engine = api.engine;
+      api.setEditing(true);
+      await engine.whenReady();
+      // In the page's own coordinates: selecting scrolls the page, which moves every viewport rect.
+      const box = (el) => {
+        const r = el.getBoundingClientRect();
+        const page = document.documentElement.getBoundingClientRect();
+        return { left: r.left - page.left, top: r.top - page.top, width: r.width, height: r.height };
+      };
+      // Within a pixel: a pinned width is rounded up to the whole pixel.
+      const same = (a, b) => ['left', 'top', 'width', 'height'].every((k) => Math.abs(a[k] - b[k]) <= 1.01);
+      const switchInline = async (el) => {
+        api.select(el);
+        await settle();
+        const before = box(el);
+        engine.setStyle('position', 'absolute', el);
+        await settle();
+        return { before, after: box(el), style: el.getAttribute('style') ?? '' };
+      };
+
+      /* ---- 1. Previewing a phone: inline, it neither moves nor spreads to the window ---- */
+      progress.textContent = 'phone';
+      engine.setPreviewWidth(375);
+      await settle();
+      const a = document.getElementById('a');
+      const inA = await switchInline(a);
+      results.phone = {
+        staysWhereItWas: same(inA.before, inA.after),
+        keepsItsWidth: /width: \d+px/.test(inA.style),
+        // A column's child is as tall as its content: that is left to its content.
+        itsHeightIsLeftToItsText: !/height/.test(inA.style),
+        andTheOffsetsArePinned: /left: \d+px/.test(inA.style) && /top: \d+px/.test(inA.style),
+      };
+      const historyBefore = engine.history.size;
+      engine.undo();
+      await settle();
+      results.phone.oneUndoTakesItAllBack = !a.hasAttribute('style') && engine.history.size <= historyBefore;
+
+      // A flex row stretched its item: it keeps that height too.
+      const c = document.getElementById('c');
+      const inC = await switchInline(c);
+      results.phone.aStretchedItemKeepsItsHeight = same(inC.before, inC.after) && /height: \d+px/.test(inC.style);
+      engine.undo();
+      await settle();
+
+      /* ---- 2. Under the phone size, into its own class there: the pins go with it ---- */
+      progress.textContent = 'class';
+      const b = document.getElementById('b');
+      api.select(b);
+      await settle();
+      const beforeB = box(b);
+      engine.writeDeclarationTo({ kind: 'auto-class', element: b, media: '(max-width: 767px)', state: '' }, 'position', 'absolute');
+      await settle();
+      const own = engine.elementModel(b).entries.find((entry) => entry.media && entry.declarations.some((one) => one.property === 'position'));
+      const props = own ? own.declarations.map((one) => one.property) : [];
+      results.atASize = {
+        staysWhereItWas: same(beforeB, box(b)),
+        noInlineStyle: !b.hasAttribute('style'),
+        thePinsAreInTheSameRule: ['position', 'left', 'top', 'width'].every((one) => props.includes(one)),
+      };
+      engine.undo();
+      await settle();
+      results.atASize.oneUndo = !engine.elementModel(b).entries.some((entry) => entry.declarations.some((one) => one.property === 'position'));
+
+      /* ---- 3. A rule other elements share gets the position alone: no one element's place ---- */
+      progress.textContent = 'shared';
+      const d = document.getElementById('d');
+      api.select(d);
+      await settle();
+      const cardRule = Array.from(document.styleSheets).flatMap((sheet) => {
+        try { return Array.from(sheet.cssRules); } catch { return []; }
+      }).find((rule) => rule.selectorText === '.card');
+      engine.writeDeclarationTo({ kind: 'target', target: { kind: 'live', rule: cardRule } }, 'position', 'relative');
+      await settle();
+      engine.undo();
+      await settle();
+      engine.writeDeclarationTo({ kind: 'target', target: { kind: 'live', rule: cardRule } }, 'position', 'absolute');
+      await settle();
+      results.shared = {
+        foundTheRule: Boolean(cardRule),
+        thePositionIsWritten: cardRule?.style.getPropertyValue('position') === 'absolute',
+        noOneElementsPlaceInIt: !cardRule?.style.getPropertyValue('left') && !cardRule?.style.getPropertyValue('width'),
+      };
+      engine.undo();
+      await settle();
+
+      /* ---- 4. The preview frame holds what is absolute with nowhere else to go ---- */
+      progress.textContent = 'frame';
+      const corner = document.getElementById('corner');
+      const root = document.documentElement.getBoundingClientRect();
+      const cr = corner.getBoundingClientRect();
+      results.frame = {
+        // right: 0 is the phone's right edge, not the window's.
+        aCornerBoxSitsInTheFrame: Math.abs(cr.right - root.right) <= 1 && cr.left >= root.left,
+      };
+      engine.setPreviewWidth(null);
+      await settle();
+
+      /* ---- 5. At Actual, with body padding and no positioned ancestor ---- */
+      progress.textContent = 'actual';
+      const inActual = await switchInline(a);
+      results.actual = {
+        staysWhereItWas: same(inActual.before, inActual.after),
+        // The initial containing block, not <body>: its 24px padding is part of the offset.
+        measuredFromTheDocument: /left: (\d+)px/.test(inActual.style) &&
+          Math.abs(Number(/left: (\d+)px/.exec(inActual.style)[1]) - inActual.before.left) <= 1,
+      };
+      engine.undo();
+      await settle();
+
+      const failed = Object.entries(results)
+        .filter(([, group]) => group && typeof group === 'object')
+        .filter(([, group]) => Object.values(group).some((value) => value === false))
+        .map(([name]) => name);
+      document.getElementById('out').textContent = 'RESULTS:' + JSON.stringify({ ok: failed.length === 0, failed, ...results }, null, 1) + ':END';
+    })().catch((e) => {
+      document.getElementById('out').textContent = 'RESULTS:' + JSON.stringify({ ok: false, failed: ['threw'], error: String(e && e.stack) }) + ':END';
+    });
+  </script>
+</body>
+</html>

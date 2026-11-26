@@ -633,11 +633,20 @@ export function containingFrame(el: HTMLElement, scheme?: string): Box {
    */
   // Page CSS px, as `untransformedBox` is: the window measures `innerWidth / pageScale()` in them.
   const s = pageScale();
-  if ((scheme ?? getComputedStyle(el).position) === 'fixed') {
-    return { left: 0, top: 0, width: innerWidth / s, height: innerHeight / s };
+  const fixed = (scheme ?? getComputedStyle(el).position) === 'fixed';
+  /*
+   * The block the offsets resolve in, found as the browser finds it, not from `offsetParent`. A
+   * static element's offsetParent is the nearest positioned ancestor or else `<body>`, and also a
+   * table cell, none of which is where an absolute box is placed once it has nowhere better: that
+   * is the initial containing block, at the document's origin. Measured against `<body>`, a page
+   * with body padding saw its element jump by that padding as it was made absolute.
+   */
+  const parent = containingBlockOf(el, fixed);
+  if (!parent) {
+    if (fixed) return { left: 0, top: 0, width: innerWidth / s, height: innerHeight / s };
+    const root = document.documentElement;
+    return { left: -scrollX / s, top: -scrollY / s, width: root.clientWidth, height: root.clientHeight };
   }
-  const parent =
-    el.offsetParent instanceof HTMLElement ? el.offsetParent : document.documentElement;
   const rect = parent.getBoundingClientRect();
   return {
     left: rect.left / s + parent.clientLeft,
@@ -645,6 +654,75 @@ export function containingFrame(el: HTMLElement, scheme?: string): Box {
     width: parent.clientWidth,
     height: parent.clientHeight,
   };
+}
+
+/**
+ * The nearest ancestor an absolute (or, `fixed`, a fixed) box is placed in: a positioned one, or
+ * one a transform, filter, perspective, `contain` or `will-change` makes a containing block. Null
+ * for none: the initial containing block, or for fixed the viewport.
+ */
+export function containingBlockOf(el: HTMLElement, fixed = false): HTMLElement | null {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (!fixed && style.position !== 'static') return node;
+    if (
+      style.transform !== 'none' ||
+      style.perspective !== 'none' ||
+      style.filter !== 'none' ||
+      (style.backdropFilter ?? 'none') !== 'none' ||
+      /\b(paint|layout|strict|content)\b/.test(style.contain) ||
+      /\b(transform|perspective|filter)\b/.test(style.willChange)
+    ) {
+      return node;
+    }
+  }
+  return null;
+}
+
+/**
+ * The size that keeps an element as wide (and, stretched or grown by a flex or grid parent, as tall) as
+ * it is when it becomes absolute or fixed.
+ *
+ * Out of flow, an element with no width shrinks to fit its content, up to its containing block's
+ * width. That block is often a far ancestor or the whole window, so a paragraph that wrapped in
+ * its column spread across the page on one line, past the edge of a phone's preview. A flex or grid
+ * item loses the height its row stretched it to. Pinned to what it measured, it keeps its shape.
+ * Only what is not declared: a width the author wrote is left to say what it says.
+ */
+export function pinnedSize(el: HTMLElement, authored: (property: string) => string): Record<string, string> {
+  const computed = getComputedStyle(el);
+  if (computed.display === 'inline' || computed.display === 'contents' || computed.display === 'none') return {};
+  const free = (property: string): boolean => {
+    const value = authored(property).trim();
+    return !value || value === 'auto';
+  };
+  const px = (value: string): string | null => {
+    const number = Number.parseFloat(value);
+    // Up to the whole pixel, so the content never has less room than it had and does not re-wrap.
+    return Number.isFinite(number) && number > 0 ? `${Math.ceil(number - 0.01)}px` : null;
+  };
+  const out: Record<string, string> = {};
+  if (free('width')) {
+    const width = px(computed.width);
+    if (width) out.width = width;
+  }
+  // Tall because its row stretched it (a flex row, a grid area) or a column grew it: not its content.
+  const parent = el.parentElement ? getComputedStyle(el.parentElement) : null;
+  const stretches = /^(normal|stretch|auto)$/.test(computed.alignSelf);
+  const stretched = !parent
+    ? false
+    : /\bgrid\b/.test(parent.display)
+      ? stretches
+      : /\bflex\b/.test(parent.display)
+        ? parent.flexDirection.startsWith('column')
+          ? Number.parseFloat(computed.flexGrow) > 0
+          : stretches
+        : false;
+  if (free('height') && stretched) {
+    const height = px(computed.height);
+    if (height) out.height = height;
+  }
+  return out;
 }
 
 /**
