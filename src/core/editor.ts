@@ -10353,7 +10353,9 @@ export class EditorEngine {
     const el = gesture.el;
     const model = this.elementModel(el);
     const cond = { media: size, state: '' };
+    const atBase = { media: 'base', state: '' };
     const options = { ownedClass: (name: string) => this.classes.get(name) ?? null };
+    const inline: AddDestination = { kind: 'target', target: { kind: 'inline', element: el } };
     const writes: Array<{ dest: AddDestination; property: string; value: string }> = [];
     const handedOff: string[] = [];
     let where = '';
@@ -10362,23 +10364,64 @@ export class EditorEngine {
       const places = placesFor(model, property, cond, el, options);
       const picked = places.length ? defaultPlace(model, el, cond, places) : undefined;
       if (!picked || picked.target?.kind === 'readonly') return null;
+      /*
+       * The element's own inline value would hide the one written at the size: the usual case
+       * right after it was made absolute, which pins its offsets inline. It moves to Base in the
+       * picked place's family (the element's own class, else its new class), so every other size
+       * keeps it. The panel's hand-off is tried first; it declines when it cannot prove the order of
+       * two rules not written yet, which is this case, so the base place is then taken directly and
+       * the result checked on the page below.
+       */
+      const own = model.inline.find((one) => one.property.toLowerCase() === property.toLowerCase());
       const handOff = inlineHandOff(model, property, cond, picked, el, options);
-      if (handOff) {
-        writes.push(
-          { dest: handOff.base.dest, property, value: handOff.value },
-          { dest: { kind: 'target', target: { kind: 'inline', element: el } }, property, value: '' },
-        );
+      const base = handOff?.base.dest ?? (own && !own.important ? this.#baseOf(picked, property, el, model, atBase, options) : null);
+      if (own && !own.important && base) {
+        writes.push({ dest: base, property, value: handOff?.value ?? own.value }, { dest: inline, property, value: '' });
         handedOff.push(property);
       }
       writes.push({ dest: picked.dest, property, value });
       where ||= `${picked.label}${picked.media ? ` ${mediaLabel(picked.media)}` : ''}`;
     }
     if (!writes.length) return null;
+    // Its own step, so taking it back below takes back this write alone.
+    this.history.sealStep();
+    const before = this.history.size;
     this.writeDeclarationsTo(writes, label, el);
+    /*
+     * Landed where the hand let go, or not at all. A size's rule that something still beats (the
+     * inline value it could not be moved past, a stronger rule) would leave the element drawn
+     * where it started: the drag "came back". Then it is taken back, and the caller writes inline.
+     */
+    const computed = getComputedStyle(el);
+    const landed = Object.entries(gesture.written).every(([property, value]) => {
+      const want = /^(-?[\d.]+)px$/.exec(value.trim());
+      if (!want) return true;
+      return Math.abs(Number.parseFloat(computed.getPropertyValue(property)) - Number(want[1])) < 0.75;
+    });
+    if (!landed) {
+      if (this.history.size > before) this.history.undo();
+      return null;
+    }
     if (handedOff.length) {
       this.notify(`Moved the element's inline ${handedOff.join(', ')} to Base, so the values at this size can apply.`, 'info');
     }
     return where;
+  }
+
+  /** The Base place of a picked place's family: its own class's rule at Base, or its new class at Base. */
+  #baseOf(
+    picked: { key: string; family: string | null },
+    property: string,
+    el: HTMLElement,
+    model: ElementModel,
+    atBase: { media: string; state: string },
+    options: { ownedClass: (name: string) => DesignClass | null },
+  ): AddDestination | null {
+    if (picked.key.startsWith('new-class|')) return { kind: 'auto-class', element: el, media: null, state: '' };
+    if (!picked.family) return null;
+    const found = placesFor(model, property, atBase, el, options).find((one) => one.key === `${picked.family}|base`);
+    if (found && found.target?.kind !== 'readonly') return found.dest;
+    return { kind: 'new-rule', selector: picked.family, media: null };
   }
 
   /** Land the gesture as one undoable change. */
@@ -10406,7 +10449,9 @@ export class EditorEngine {
     const at = size === 'base' ? null : this.#writeTransformAt(gesture, size, TRANSFORM_LABEL[gesture.mode]);
     if (at === null) this.setStyles(gesture.written, TRANSFORM_LABEL[gesture.mode], gesture.el);
     this.#bumpGeometry();
-    this.notify(`${TRANSFORM_LABEL[gesture.mode]} ${labelFor(gesture.el)}${at ? ` in ${at}` : ''}.`, 'success', {
+    // Fallen back to inline at a size: said, since it now applies at every size.
+    const fell = size !== 'base' && at === null ? ' inline, at every size: nothing at this size could hold it' : '';
+    this.notify(`${TRANSFORM_LABEL[gesture.mode]} ${labelFor(gesture.el)}${at ? ` in ${at}` : fell}.`, 'success', {
       label: 'Undo',
       run: () => this.undo(),
     });

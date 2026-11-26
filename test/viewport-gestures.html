@@ -10,6 +10,8 @@
     .pic { position: absolute; left: 240px; top: 40px; width: 120px; height: 90px; }
     .note { position: absolute; top: 200px; width: 120px; height: 60px; background: #fde68a; }
     .flow { color: #333; }
+    .col { display: flex; flex-direction: column; gap: 12px; max-width: 520px; }
+    .card { padding: 12px; background: #c7d2fe; }
     @media (min-width: 768px) { .flow { color: rgb(200, 0, 0); } }
   </style>
 </head>
@@ -18,6 +20,11 @@
     <div id="badge" class="badge">Badge</div>
     <img id="pic" class="pic" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='90'%3E%3Crect width='120' height='90' fill='%23f59e0b'/%3E%3C/svg%3E" />
     <div id="note" class="note" style="left: 60px">Note</div>
+  </div>
+  <div class="col">
+    <p class="card" id="card1">A card in the flow, made absolute then dragged at a phone's width.</p>
+    <p class="card" id="card2">Another card wearing the same class.</p>
+    <p class="solo" id="solo">A paragraph with a class of its own.</p>
   </div>
   <p id="flow" class="flow">In the flow.</p>
   <pre id="progress">start</pre>
@@ -195,6 +202,32 @@
       results.grab.stillMarkedWhileExporting = pic.hasAttribute('data-heo-movable');
       results.grab.notInTheExport = !exported.querySelector('[data-heo-movable], [data-heo-moving]') &&
         !exported.documentElement.hasAttribute('data-heo-moving');
+
+      /* ---- 6b. Made absolute (its offsets pinned inline), then dragged at a phone: it lands ---- */
+      progress.textContent = 'after absolute';
+      results.afterAbsolute = {};
+      for (const id of ['card1', 'solo']) {
+        const el = document.getElementById(id);
+        engine.setPreviewWidth(375);
+        await settle();
+        api.select(el);
+        await settle();
+        engine.setStyle('position', 'absolute', el);
+        await settle();
+        const pinned = { left: left(el), top: getComputedStyle(el).top };
+        await drag(el, 30, 20);
+        const dropped = { left: left(el), top: getComputedStyle(el).top };
+        engine.setPreviewWidth(1280);
+        await settle();
+        const elsewhere = { left: left(el), top: getComputedStyle(el).top };
+        // The inline pins moved to Base, where they still say where it is at every other size.
+        results.afterAbsolute[`${id}LandsWhereItWasDropped`] = parseFloat(dropped.left) === parseFloat(pinned.left) + 30 &&
+          parseFloat(dropped.top) === parseFloat(pinned.top) + 20;
+        results.afterAbsolute[`${id}StaysPutAtOtherSizes`] = elsewhere.left === pinned.left && elsewhere.top === pinned.top;
+        results.afterAbsolute[`${id}HasNoInlineOffsetsLeft`] = !/\b(left|top):/.test(el.getAttribute('style') ?? '');
+        engine.setPreviewWidth(null);
+        await settle();
+      }
 
       /* ---- 7. The edge handles reach past the insert button on the same edge ---- */
       progress.textContent = 'handles';
