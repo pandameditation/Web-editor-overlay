@@ -14,6 +14,7 @@ import { HeoElement } from '../context.js';
 import { icon } from '../icons.js';
 import { baseStyles } from '../theme.js';
 import { modLabel } from '../chrome/toolbar.js';
+import '../controls/search-field.js';
 
 interface Row {
   el: HTMLElement;
@@ -53,23 +54,10 @@ export class HeoTreePanel extends HeoElement {
         min-height: 0;
       }
 
+      /* The same band as the other panels' search: 10px by 12px, ruled off below. */
       .filter {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        padding: 9px 12px;
+        padding: 10px 12px;
         border-bottom: 1px solid var(--heo-line);
-      }
-      .filter input {
-        flex: 1 1 auto;
-        min-width: 0;
-        height: 24px;
-        border: 0;
-        background: transparent;
-        color: var(--heo-text);
-      }
-      .filter input:focus {
-        outline: none;
       }
 
       .crumbs {
@@ -340,36 +328,20 @@ export class HeoTreePanel extends HeoElement {
 
     return html`
       <div class="filter">
-        ${icon('search', 13)}
-        <input
-          type="text"
+        <!--
+          The shared search field, as in the Styles, Elements, Library and Tokens panels: this bar
+          was the last hand-rolled one, a bare input with no ring, so it read as a different kind
+          of control. Filter mode with no action: the results are the tree, and there is nothing to
+          create from here. Escape and the clear button come with the field.
+        -->
+        <heo-search-field
+          label="Filter elements"
           placeholder="Filter by tag, #id or .class"
           .value=${this.query}
-          spellcheck="false"
-          autocomplete="off"
-          aria-label="Filter elements"
-          @input=${(event: Event) => {
-        this.query = (event.target as HTMLInputElement).value;
+          @search-input=${(event: CustomEvent<{ value: string }>) => {
+        this.query = event.detail.value;
       }}
-          @keydown=${(event: KeyboardEvent) => {
-        if (event.key === 'Escape') {
-          event.stopPropagation();
-          this.query = '';
-        }
-      }}
-        />
-        ${this.query
-        ? html`<button
-              class="btn icon ghost sm"
-              type="button"
-              aria-label="Clear filter"
-              @click=${() => {
-            this.query = '';
-          }}
-            >
-              ${icon('close', 11)}
-            </button>`
-        : nothing}
+        ></heo-search-field>
       </div>
 
       ${selected && !this.query ? this.#renderCrumbs(selected) : nothing}

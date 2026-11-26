@@ -1,0 +1,1968 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PROTOTYPE — Canvas round 2: containers, own primitives, deterministic structure</title>
+  <!--
+PROTOTYPE — throwaway, not part of the overlay build. Open the file directly in a browser.
+Round 2 of demo/canvas-compose.prototype.html, built on its variant A (sketch, then structure).
+Shared in all variants: the library rail lists Primitives, Containers (the existing layout presets
+and the Card, each with its slot = where its items go) and My primitives (user-made, saved from the
+canvas, optionally with a slot). Anything inside a container is laid out by that container's CSS,
+live and deterministic: inference only ever places the boxes it is not told about.
+Open question, one per variant (how does the user get the structure they mean?):
+  A — Containers first: drop a Stack / Row / Grid / Sidebar / Card, fill its slot; HEO only infers
+      how the top-level boxes sit together.
+  B — Group bottom-up: select a few items, HEO suggests a layout for just those; accepting makes a
+      locked container; repeat until one block remains.
+  C — Correct top-down: HEO infers the whole tree at once; every frame tag is a menu of ranked
+      alternatives (other cuts, Row/Column/Grid/Layer, gap, align) and a lock; the rest re-infers.
+?variant=A|B|C, ?theme=light, ?shot=1, ?sim=save (A: save-as-primitive), ?sim=group (B), ?sim=menu (C).
+-->
+  <style>
+    :root {
+      --heo-accent: #6366f1;
+      --heo-bg: oklch(19% .014 265);
+      --heo-raised: oklch(23.5% .016 265);
+      --heo-sunken: oklch(14% .012 265);
+      --heo-hover: oklch(28% .018 265);
+      --heo-text: oklch(96% .005 265);
+      --heo-dim: oklch(74% .012 265);
+      --heo-faint: oklch(62% .014 265);
+      --heo-line: oklch(100% 0 0/9%);
+      --heo-line2: oklch(100% 0 0/16%);
+      --lay: oklch(64% .19 300);
+      --heo-font: 'Inter var', Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+      --heo-mono: ui-monospace, 'SF Mono', Menlo, monospace
+    }
+
+    [data-theme=light] {
+      --heo-bg: oklch(99% .002 265);
+      --heo-raised: #fff;
+      --heo-sunken: oklch(95% .005 265);
+      --heo-hover: oklch(94% .006 265);
+      --heo-text: oklch(24% .014 265);
+      --heo-dim: oklch(45% .014 265);
+      --heo-faint: oklch(52% .012 265);
+      --heo-line: oklch(20% .02 265/11%);
+      --heo-line2: oklch(20% .02 265/20%)
+    }
+
+    * {
+      box-sizing: border-box
+    }
+
+    body {
+      margin: 0;
+      height: 100vh;
+      display: grid;
+      grid-template-rows: 44px 1fr;
+      background: var(--heo-sunken);
+      color: var(--heo-text);
+      font: 13px/1.4 var(--heo-font);
+      overflow: hidden
+    }
+
+    header.top {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--heo-line);
+      background: var(--heo-bg)
+    }
+
+    header.top b {
+      font-size: 13px
+    }
+
+    header.top #q {
+      color: var(--heo-dim)
+    }
+
+    main {
+      display: grid;
+      grid-template-columns: 224px 1fr 400px;
+      min-height: 0
+    }
+
+    .rail,
+    .panel {
+      background: var(--heo-bg);
+      overflow: auto;
+      min-height: 0
+    }
+
+    .rail {
+      border-right: 1px solid var(--heo-line)
+    }
+
+    .panel {
+      border-left: 1px solid var(--heo-line)
+    }
+
+    .sec {
+      padding: 14px;
+      border-bottom: 1px solid var(--heo-line)
+    }
+
+    .sec h3 {
+      margin: 0 0 10px;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      color: var(--heo-faint);
+      font-weight: 650
+    }
+
+    .hint {
+      margin: 8px 0 0;
+      color: var(--heo-faint);
+      font-size: 12px
+    }
+
+    .dim {
+      color: var(--heo-faint);
+      font-weight: 400;
+      text-transform: none;
+      letter-spacing: 0
+    }
+
+    kbd {
+      font: 600 10px var(--heo-mono);
+      padding: 1px 4px;
+      border: 1px solid var(--heo-line2);
+      border-radius: 4px
+    }
+
+    .prims {
+      display: grid;
+      gap: 2px
+    }
+
+    .prim {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      cursor: grab;
+      user-select: none;
+      touch-action: none
+    }
+
+    .prim:hover,
+    .prim:focus-visible {
+      background: var(--heo-hover);
+      outline: none
+    }
+
+    .glyph {
+      width: 26px;
+      height: 26px;
+      display: grid;
+      place-items: center;
+      border-radius: 7px;
+      background: var(--heo-raised);
+      border: 1px solid var(--heo-line);
+      font-weight: 700;
+      color: var(--heo-dim)
+    }
+
+    .col {
+      display: grid;
+      gap: 6px
+    }
+
+    button {
+      font: inherit;
+      color: inherit
+    }
+
+    .pill-btn,
+    .ghost-btn,
+    .seg button,
+    .chip {
+      border: 1px solid var(--heo-line2);
+      background: var(--heo-raised);
+      border-radius: 8px;
+      padding: 5px 10px;
+      cursor: pointer;
+      text-align: left
+    }
+
+    .pill-btn.on,
+    .seg button.on,
+    .chip.on {
+      border-color: var(--heo-accent);
+      background: color-mix(in oklab, var(--heo-accent) 20%, transparent)
+    }
+
+    .seg {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap
+    }
+
+    .seg button {
+      padding: 4px 9px;
+      font-size: 12px
+    }
+
+    .chips {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap
+    }
+
+    .chip {
+      padding: 2px 8px;
+      font-size: 11.5px;
+      border-radius: 999px
+    }
+
+    .field {
+      display: grid;
+      grid-template-columns: 84px 1fr;
+      gap: 8px;
+      align-items: center;
+      margin-top: 8px
+    }
+
+    .field>label {
+      color: var(--heo-faint);
+      font-size: 12px
+    }
+
+    .field input[type=text] {
+      width: 100%;
+      background: var(--heo-sunken);
+      border: 1px solid var(--heo-line2);
+      border-radius: 7px;
+      padding: 5px 8px;
+      color: inherit;
+      font: inherit
+    }
+
+    .ro {
+      color: var(--heo-dim);
+      font-size: 12px
+    }
+
+    .stage {
+      position: relative;
+      overflow: auto;
+      background: radial-gradient(circle at 1px 1px, var(--heo-line2) 1px, transparent 0) 0 0/20px 20px, var(--heo-sunken)
+    }
+
+    .stage-in {
+      min-height: 100%;
+      display: grid;
+      place-items: center;
+      padding: 70px 32px 110px
+    }
+
+    .board-col {
+      display: grid;
+      justify-items: center;
+      gap: 12px
+    }
+
+    .board-label {
+      justify-self: start;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      color: var(--heo-dim);
+      font-size: 12px
+    }
+
+    .tag {
+      font-size: 10.5px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--heo-line2);
+      color: var(--heo-faint)
+    }
+
+    .tag.on {
+      border-color: var(--lay);
+      color: var(--lay)
+    }
+
+    .ov {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 0;
+      height: 0;
+      overflow: visible;
+      pointer-events: none;
+      z-index: 5
+    }
+
+    .lay-box {
+      position: absolute;
+      border: 1px dashed color-mix(in oklab, var(--lay) 80%, transparent);
+      border-radius: 3px
+    }
+
+    .lay-box.root {
+      border-style: solid;
+      border-color: color-mix(in oklab, var(--lay) 45%, transparent)
+    }
+
+    .lay-box.user {
+      border-color: var(--heo-faint)
+    }
+
+    .lay-box.sel {
+      border: 2px solid var(--heo-accent)
+    }
+
+    .lay-tag {
+      position: absolute;
+      left: -1px;
+      top: 0;
+      transform: translateY(-100%);
+      font: 600 10px/1.5 var(--heo-font);
+      padding: 0 6px;
+      border-radius: 4px 4px 0 0;
+      background: var(--lay);
+      color: #fff;
+      white-space: nowrap
+    }
+
+    .sel>.lay-tag {
+      background: var(--heo-accent)
+    }
+
+    .gap-stripe {
+      position: absolute;
+      background: repeating-linear-gradient(45deg, oklch(66% .2 350/.4) 0 2px, transparent 2px 6px)
+    }
+
+    .preview {
+      position: absolute;
+      opacity: .62;
+      outline: 2px dashed var(--heo-accent);
+      outline-offset: 4px;
+      border-radius: 22px
+    }
+
+    .preview>.lay-tag {
+      background: var(--heo-accent);
+      top: -6px
+    }
+
+    .ind {
+      position: fixed;
+      z-index: 60;
+      pointer-events: none
+    }
+
+    .ind.bar {
+      background: var(--heo-accent);
+      border-radius: 2px;
+      box-shadow: 0 0 0 2px oklch(100% 0 0/.6)
+    }
+
+    .ind.box {
+      border: 2px dashed var(--heo-accent);
+      border-radius: 8px;
+      background: color-mix(in oklab, var(--heo-accent) 8%, transparent)
+    }
+
+    .ind.dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--heo-accent);
+      box-shadow: 0 0 0 3px #fff
+    }
+
+    .ind.pill {
+      background: var(--heo-accent);
+      color: #fff;
+      font: 600 11px var(--heo-font);
+      padding: 4px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+      box-shadow: 0 6px 18px rgb(0 0 0/.3)
+    }
+
+    .ind.pill.no {
+      background: oklch(56% .2 25)
+    }
+
+    .ghost {
+      position: fixed;
+      z-index: 70;
+      pointer-events: none;
+      padding: 5px 10px;
+      border-radius: 8px;
+      background: var(--heo-raised);
+      border: 1px solid var(--heo-accent);
+      font-weight: 600;
+      box-shadow: 0 10px 30px rgb(0 0 0/.35);
+      translate: -50% -50%
+    }
+
+    .suggest {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 5px 5px 5px 14px;
+      border-radius: 999px;
+      background: var(--heo-bg);
+      border: 1px solid var(--heo-line2);
+      box-shadow: 0 10px 30px rgb(0 0 0/.25)
+    }
+
+    .suggest button {
+      border: 1px solid var(--heo-line2);
+      background: var(--heo-raised);
+      border-radius: 999px;
+      padding: 5px 12px;
+      cursor: pointer
+    }
+
+    .suggest .primary {
+      background: var(--heo-accent);
+      border-color: var(--heo-accent);
+      color: #fff
+    }
+
+    .spark {
+      color: var(--lay);
+      font-weight: 700
+    }
+
+    .score {
+      color: var(--heo-faint);
+      font-variant-numeric: tabular-nums
+    }
+
+    .cands {
+      display: grid;
+      gap: 8px
+    }
+
+    .cand {
+      display: grid;
+      grid-template-columns: 140px 1fr;
+      gap: 10px;
+      padding: 8px;
+      border: 1px solid var(--heo-line);
+      border-radius: 10px;
+      background: var(--heo-raised);
+      cursor: pointer
+    }
+
+    .cand:hover,
+    .cand:focus-visible {
+      border-color: var(--heo-line2);
+      outline: none
+    }
+
+    .cand.on {
+      border-color: var(--heo-accent)
+    }
+
+    .thumb {
+      position: relative;
+      height: 96px;
+      overflow: hidden;
+      border-radius: 6px;
+      background: #eef1f7
+    }
+
+    .thumb-in {
+      position: absolute;
+      left: 0;
+      top: 0;
+      transform-origin: 0 0;
+      pointer-events: none
+    }
+
+    .cand-body {
+      display: grid;
+      gap: 3px;
+      align-content: start
+    }
+
+    .cand-body .sum {
+      color: var(--heo-dim);
+      font-size: 11.5px
+    }
+
+    .meter {
+      height: 4px;
+      border-radius: 2px;
+      background: var(--heo-line);
+      overflow: hidden;
+      margin-top: 4px
+    }
+
+    .meter i {
+      display: block;
+      height: 100%;
+      background: var(--lay)
+    }
+
+    .meta {
+      font-size: 11px;
+      color: var(--heo-faint)
+    }
+
+    .good {
+      color: oklch(72% .15 155);
+      font-style: normal
+    }
+
+    .bad {
+      color: oklch(70% .17 40);
+      font-style: normal
+    }
+
+    ol.why {
+      margin: 0;
+      padding-left: 18px;
+      display: grid;
+      gap: 6px;
+      color: var(--heo-dim);
+      font-size: 12px
+    }
+
+    ol.why b {
+      color: var(--heo-text)
+    }
+
+    .tabs {
+      display: flex;
+      gap: 4px;
+      align-items: center;
+      margin-bottom: 8px
+    }
+
+    .tabs .grow {
+      flex: 1
+    }
+
+    .tabs button {
+      border: 0;
+      background: none;
+      padding: 4px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+      color: var(--heo-faint);
+      font-weight: 600;
+      font-size: 11.5px
+    }
+
+    .tabs button.on {
+      background: var(--heo-hover);
+      color: var(--heo-text)
+    }
+
+    pre.code {
+      margin: 0;
+      padding: 10px 12px;
+      background: #0d1117;
+      color: #c9d1d9;
+      border-radius: 8px;
+      font: 11px/1.55 var(--heo-mono);
+      overflow: auto;
+      max-height: 300px;
+      white-space: pre
+    }
+
+    pre.code .t {
+      color: #7ee787;
+      font-weight: 400
+    }
+
+    pre.code .a {
+      color: #79c0ff;
+      font-style: normal
+    }
+
+    pre.code .s {
+      color: #a5d6ff;
+      font-style: normal
+    }
+
+    pre.code .v {
+      color: #d2a8ff;
+      font-style: normal
+    }
+
+    pre.code .k {
+      color: #ffa657;
+      font-style: normal
+    }
+
+    pre.state {
+      margin: 0;
+      max-height: 180px;
+      overflow: auto;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #0f1320;
+      color: #c7d2fe;
+      font: 10px/1.45 var(--heo-mono)
+    }
+
+    .layer {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      width: 100%;
+      border: 0;
+      background: none;
+      padding: 4px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+      text-align: left;
+      font-size: 12px;
+      color: var(--heo-dim)
+    }
+
+    .layer:hover {
+      background: var(--heo-hover)
+    }
+
+    .layer.on {
+      background: color-mix(in oklab, var(--heo-accent) 22%, transparent);
+      color: var(--heo-text)
+    }
+
+    .layer .lg {
+      width: 14px;
+      text-align: center;
+      color: var(--lay)
+    }
+
+    .layer em {
+      margin-left: auto;
+      font-style: normal;
+      font-size: 10px;
+      color: var(--lay)
+    }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 64px;
+      translate: -50% 0;
+      background: var(--heo-raised);
+      border: 1px solid var(--heo-line2);
+      padding: 8px 14px;
+      border-radius: 10px;
+      box-shadow: 0 10px 30px rgb(0 0 0/.3);
+      z-index: 80
+    }
+
+    .menu {
+      position: fixed;
+      z-index: 80;
+      background: var(--heo-bg);
+      border: 1px solid var(--heo-line2);
+      border-radius: 10px;
+      padding: 4px;
+      box-shadow: 0 14px 40px rgb(0 0 0/.35);
+      display: grid;
+      min-width: 160px
+    }
+
+    .menu button {
+      border: 0;
+      background: none;
+      text-align: left;
+      padding: 6px 10px;
+      border-radius: 6px;
+      cursor: pointer
+    }
+
+    .menu button:hover,
+    .menu button:focus-visible {
+      background: var(--heo-hover);
+      outline: none
+    }
+
+    .proto-bar {
+      position: fixed;
+      left: calc(224px + (100% - 624px)/2);
+      bottom: 16px;
+      translate: -50% 0;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 999px;
+      background: #111;
+      color: #fff;
+      font: 600 12px var(--heo-font);
+      z-index: 90;
+      box-shadow: 0 10px 30px rgb(0 0 0/.3)
+    }
+
+    .proto-bar button {
+      border: 0;
+      background: #333;
+      color: #fff;
+      border-radius: 999px;
+      min-width: 28px;
+      height: 28px;
+      cursor: pointer
+    }
+
+    .proto-bar span {
+      padding: 0 10px;
+      min-width: 220px;
+      text-align: center
+    }
+
+    #probe {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      visibility: hidden
+    }
+
+    /* ---- the page's own design tokens (what blocks are written against) ---- */
+    .page {
+      --ink: #0f172a;
+      --ink-muted: #4a5568;
+      --surface: #fff;
+      --surface-subtle: #f4f6fb;
+      --accent: #4f46e5;
+      --accent-soft: #eef0ff;
+      --accent-ink: #fff;
+      --border-color: #dfe4ee;
+      --space-xs: 4px;
+      --space-sm: 8px;
+      --space-md: 16px;
+      --space-lg: 24px;
+      --space-xl: 40px;
+      --space-2xl: 72px;
+      --radius-sm: 8px;
+      --radius-md: 14px;
+      --radius-lg: 22px;
+      --radius-full: 999px;
+      --font-body: 'Inter var', Inter, ui-sans-serif, system-ui, sans-serif;
+      color: var(--ink);
+      font-family: var(--font-body)
+    }
+
+    /* sketch (A) */
+    .artboard {
+      position: relative
+    }
+
+    .artboard.sk {
+      background: var(--surface);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      box-shadow: 0 20px 50px -20px rgb(0 0 0/.5)
+    }
+
+    .artboard.applied>article,
+    .b-host>article {
+      box-shadow: 0 20px 50px -20px rgb(0 0 0/.5)
+    }
+
+    .sk-item {
+      position: absolute;
+      cursor: move;
+      touch-action: none;
+      user-select: none
+    }
+
+    .sk-item:hover {
+      outline: 1px solid var(--heo-accent)
+    }
+
+    .sk-item.sel {
+      outline: 2px solid var(--heo-accent)
+    }
+
+    .sk-item>.pk-image,
+    .sk-item>.pk-icon,
+    .sk-item>.pk-button,
+    .sk-item>.pk-stat,
+    .sk-item>.pk-quote {
+      width: 100%;
+      height: 100%
+    }
+
+    .rh,
+    .fh {
+      position: absolute;
+      width: 10px;
+      height: 10px;
+      background: #fff;
+      border: 2px solid var(--heo-accent);
+      border-radius: 2px;
+      cursor: nwse-resize
+    }
+
+    .rh {
+      right: -6px;
+      bottom: -6px;
+      display: none
+    }
+
+    .sel>.rh {
+      display: block
+    }
+
+    .fh {
+      right: -5px;
+      bottom: -5px;
+      border-color: var(--heo-faint)
+    }
+
+    /* B */
+    .b-host [data-id] {
+      cursor: default
+    }
+
+    .b-host [data-id]:empty {
+      min-height: 64px;
+      min-width: 140px;
+      background: repeating-linear-gradient(45deg, #f4f6fb 0 6px, #fff 6px 12px);
+      border-radius: 8px;
+      display: grid;
+      place-items: center
+    }
+
+    .b-host [data-id]:empty::after {
+      content: 'Empty frame · drop here';
+      color: #8a94a8;
+      font-size: 12px
+    }
+
+    .dragging-src {
+      opacity: .3
+    }
+
+    /* C */
+    .c-host [data-path] {
+      outline: 1px dashed color-mix(in oklab, var(--lay) 55%, transparent);
+      outline-offset: 3px;
+      border-radius: 4px
+    }
+
+    .c-host [data-path][data-fixed] {
+      outline: none
+    }
+
+    .c-host.dragging [data-path].ok {
+      outline: 2px dashed var(--heo-accent);
+      background: color-mix(in oklab, var(--heo-accent) 7%, transparent)
+    }
+
+    .c-host.dragging [data-path].no:not(.ok-anc) {
+      opacity: .4
+    }
+
+    .c-host [data-path].hot {
+      outline: 2px solid var(--heo-accent) !important
+    }
+
+    .c-host [data-path].sel {
+      outline: 2px solid var(--lay)
+    }
+
+    .c-host [data-iid].isel {
+      outline: 2px solid var(--heo-accent);
+      outline-offset: 2px
+    }
+
+    .slot-add {
+      display: grid;
+      gap: 2px;
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px dashed color-mix(in oklab, var(--lay) 70%, transparent);
+      border-radius: 8px;
+      background: color-mix(in oklab, var(--lay) 6%, transparent);
+      color: oklch(48% .19 300);
+      font: 600 12px var(--font-body);
+      cursor: pointer;
+      text-align: left
+    }
+
+    .slot-add small {
+      font-weight: 400;
+      opacity: .85
+    }
+
+    .slot-chip {
+      position: absolute;
+      transform: translateY(calc(-100% - 4px));
+      font: 600 10px/1.5 var(--heo-font);
+      padding: 0 6px;
+      border-radius: 4px;
+      background: var(--lay);
+      color: #fff;
+      pointer-events: auto;
+      cursor: pointer;
+      white-space: nowrap;
+      border: 0
+    }
+
+    .slot-chip.ok {
+      background: var(--heo-accent)
+    }
+
+    .slot-chip.no {
+      background: #6b7280
+    }
+
+    .slot-chip.sel {
+      box-shadow: 0 0 0 2px #fff
+    }
+
+    .switch {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      margin-top: 10px;
+      cursor: pointer
+    }
+
+    .slot-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 2px 8px;
+      padding: 8px 0;
+      border-top: 1px solid var(--heo-line)
+    }
+
+    .slot-row small {
+      color: var(--heo-faint)
+    }
+  </style>
+  <style>
+    /* round 2 */
+    .rail .sec h3 .dim {
+      float: right
+    }
+
+    .prim small {
+      display: block;
+      font-size: 10.5px;
+      color: var(--heo-faint)
+    }
+
+    .prim .glyph.box {
+      color: var(--heo-accent);
+      border-color: color-mix(in oklab, var(--heo-accent) 40%, transparent)
+    }
+
+    .prim .glyph.mine {
+      color: oklch(74% .15 75);
+      border-color: oklch(74% .15 75 / .4)
+    }
+
+    .sk-box {
+      position: absolute;
+      cursor: move;
+      touch-action: none;
+      user-select: none
+    }
+
+    .sk-box.sel,
+    .sk-item.sel {
+      outline: 2px solid var(--heo-accent);
+      outline-offset: 4px
+    }
+
+    .sk-box.multi,
+    .sk-item.multi {
+      outline: 2px dashed oklch(74% .15 75);
+      outline-offset: 4px
+    }
+
+    .sk-box>.rh {
+      display: none
+    }
+
+    .sk-box.sel>.rh {
+      display: block;
+      top: calc(50% - 5px);
+      bottom: auto;
+      cursor: ew-resize
+    }
+
+    .artboard [data-slot] {
+      outline: 1px dashed color-mix(in oklab, var(--lay) 60%, transparent);
+      outline-offset: 2px
+    }
+
+    .artboard [data-slot]:empty {
+      min-height: 52px;
+      display: grid;
+      place-items: center;
+      background: repeating-linear-gradient(45deg, #f4f6fb 0 6px, #fff 6px 12px);
+      border-radius: 8px
+    }
+
+    .artboard [data-slot]:empty::after {
+      content: 'Drop into ' attr(data-slot);
+      color: #8a94a8;
+      font: 12px var(--heo-font)
+    }
+
+    .artboard [data-slot].hot {
+      outline: 2px solid var(--heo-accent)
+    }
+
+    .artboard.applied [data-slot] {
+      outline: none
+    }
+
+    .lay-box.locked {
+      border: 1.5px solid color-mix(in oklab, var(--heo-accent) 80%, transparent)
+    }
+
+    .lay-box.locked>.lay-tag {
+      background: var(--heo-accent)
+    }
+
+    .lay-box.inf:not(.root)>.lay-tag {
+      left: auto;
+      right: -1px
+    }
+
+    .lay-tag.btn {
+      pointer-events: auto;
+      cursor: pointer;
+      border: 0;
+      font: 600 10px/1.5 var(--heo-font)
+    }
+
+    .lay-tag.btn::after {
+      content: ' ▾'
+    }
+
+    .marquee {
+      position: fixed;
+      z-index: 65;
+      border: 1px solid oklch(74% .15 75);
+      background: oklch(74% .15 75 / .1);
+      pointer-events: none
+    }
+
+    .pop {
+      position: fixed;
+      z-index: 75;
+      width: 380px;
+      background: var(--heo-bg);
+      border: 1px solid var(--heo-line2);
+      border-radius: 12px;
+      padding: 10px;
+      box-shadow: 0 18px 50px rgb(0 0 0 / .4);
+      display: grid;
+      gap: 6px
+    }
+
+    .pop h4,
+    .save h4 {
+      margin: 0 0 2px;
+      font-size: 12px
+    }
+
+    .pop .hint {
+      margin: 0
+    }
+
+    .opt {
+      display: grid;
+      grid-template-columns: 104px 1fr auto;
+      gap: 10px;
+      align-items: center;
+      padding: 6px;
+      border-radius: 9px;
+      border: 1px solid var(--heo-line);
+      background: var(--heo-raised);
+      cursor: pointer;
+      text-align: left;
+      width: 100%
+    }
+
+    .opt:hover,
+    .opt:focus-visible {
+      border-color: var(--heo-accent);
+      outline: none
+    }
+
+    .opt.on {
+      border-color: var(--heo-accent);
+      background: color-mix(in oklab, var(--heo-accent) 14%, var(--heo-raised))
+    }
+
+    .opt .thumb {
+      height: 64px
+    }
+
+    .opt b {
+      display: block
+    }
+
+    .opt small {
+      color: var(--heo-faint)
+    }
+
+    .opt .pc {
+      font-variant-numeric: tabular-nums;
+      color: var(--heo-dim);
+      font-weight: 600
+    }
+
+    .opt.flat {
+      grid-template-columns: 1fr auto
+    }
+
+    .save {
+      margin-top: 12px;
+      padding: 10px;
+      border: 1px dashed oklch(74% .15 75 / .6);
+      border-radius: 10px;
+      display: grid;
+      gap: 8px
+    }
+
+    .save select,
+    .save input {
+      background: var(--heo-sunken);
+      border: 1px solid var(--heo-line2);
+      border-radius: 7px;
+      padding: 5px 8px;
+      color: inherit;
+      font: inherit
+    }
+
+    .primary-btn {
+      background: var(--heo-accent);
+      border: 0;
+      color: #fff;
+      border-radius: 8px;
+      padding: 6px 12px;
+      cursor: pointer;
+      font-weight: 600
+    }
+
+    .frow {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 6px;
+      align-items: center;
+      padding: 6px 0;
+      border-top: 1px solid var(--heo-line)
+    }
+
+    .frow .chips {
+      grid-column: 1 / -1
+    }
+
+    .lockbtn {
+      border: 1px solid var(--heo-line2);
+      background: none;
+      border-radius: 6px;
+      padding: 2px 7px;
+      cursor: pointer;
+      font-size: 11px
+    }
+
+    .lockbtn.on {
+      border-color: var(--heo-accent);
+      color: var(--heo-text);
+      background: color-mix(in oklab, var(--heo-accent) 22%, transparent)
+    }
+  </style>
+  <style id="kinds"></style>
+</head>
+
+<body>
+  <header class="top"><b>Canvas</b><span class="tag on" id="vname"></span><span id="q"></span></header>
+  <main id="app"></main>
+  <div class="proto-bar" role="toolbar" aria-label="Prototype variant switcher">
+    <button type="button" data-step="-1" aria-label="Previous variant">←</button>
+    <span id="proto-label" aria-live="polite"></span>
+    <button type="button" data-step="1" aria-label="Next variant">→</button>
+    <button type="button" id="theme" aria-label="Switch theme" title="Switch theme">◐</button>
+  </div>
+  <div id="probe" class="page" aria-hidden="true"></div>
+  <div id="ind" aria-hidden="true"></div>
+  <pre id="out" hidden></pre>
+  <script>
+    /* =================== shared =================== */
+    const params = new URLSearchParams(location.search);
+    const VARIANTS = [
+      { k: 'A', name: 'Containers first', q: 'Drop containers, fill their slots. HEO only infers how the top-level boxes sit together.' },
+      { k: 'B', name: 'Group bottom-up', q: 'Select a few items: HEO suggests a layout for just those. Accepting locks it as a container.' },
+      { k: 'C', name: 'Correct top-down', q: 'HEO infers the whole tree. Each frame offers ranked alternatives and a lock; the rest re-infers.' },
+    ];
+    const state = { variant: (params.get('variant') || 'A').toUpperCase(), theme: params.get('theme') === 'light' ? 'light' : 'dark', codeTab: 'html', lastCode: '' };
+    if (!VARIANTS.some((v) => v.k === state.variant)) state.variant = 'A';
+    document.documentElement.dataset.theme = state.theme;
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const $ = (id) => document.getElementById(id);
+    const pct = (x) => Math.round(x * 100) + '%';
+    const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor((s.length - 1) / 2)] : 0; };
+    const rng = (a) => Math.max(...a) - Math.min(...a);
+
+    const IMG = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a5b4fc"/><stop offset="1" stop-color="#f0abfc"/></linearGradient></defs><rect width="400" height="300" fill="url(#g)"/><circle cx="300" cy="80" r="40" fill="#fff" opacity=".55"/><path d="M0 240 120 140 220 220 300 170 400 250V300H0Z" fill="#6366f1" opacity=".45"/></svg>');
+    const SPARK = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/></svg>';
+
+    /* Primitives. `css` is the look, written against the page's tokens; sizing comes from layout. */
+    const KIND = {
+      heading: { label: 'Heading', glyph: 'H', cls: 'title', css: ['margin: 0', 'font: 650 22px/1.2 var(--font-body)', 'letter-spacing: -0.01em', 'color: var(--ink)'], def: { text: 'Ship pages faster', w: 260, h: 30 } },
+      text: { label: 'Text', glyph: '¶', cls: 'text', css: ['margin: 0', 'font: 400 15px/1.5 var(--font-body)', 'color: var(--ink-muted)'], def: { text: 'Drop primitives on the canvas. HEO writes the HTML and CSS.', w: 280, h: 46 } },
+      image: { label: 'Image', glyph: '▣', cls: 'image', css: ['display: block', 'border-radius: var(--radius-md)', 'object-fit: cover'], def: { w: 200, h: 140 } },
+      icon: { label: 'Icon', glyph: '✦', cls: 'icon', css: ['display: grid', 'place-items: center', 'border-radius: var(--radius-sm)', 'background: var(--accent-soft)', 'color: var(--accent)'], def: { w: 36, h: 36 } },
+      button: { label: 'Button', glyph: '⬭', cls: 'cta', css: ['display: inline-flex', 'align-items: center', 'justify-content: center', 'padding: 10px 18px', 'border-radius: var(--radius-full)', 'background: var(--accent)', 'color: var(--accent-ink)', 'font: 600 14px/1 var(--font-body)', 'text-decoration: none', 'white-space: nowrap'], def: { text: 'Get started', w: 124, h: 38 } },
+      link: { label: 'Link', glyph: '→', cls: 'link', css: ['color: var(--accent)', 'font: 600 14px/1.4 var(--font-body)', 'text-decoration: none', 'white-space: nowrap'], def: { text: 'Learn more →', w: 110, h: 22 } },
+      badge: { label: 'Badge', glyph: '●', cls: 'badge', css: ['display: inline-block', 'padding: 4px 10px', 'border-radius: var(--radius-full)', 'background: var(--surface)', 'color: var(--ink)', 'font: 600 12px/1.2 var(--font-body)', 'box-shadow: 0 2px 8px rgb(15 23 42 / 18%)'], def: { text: 'New', w: 52, h: 24 } },
+      stat: { label: 'Stat', glyph: '#', cls: 'stat', css: ['display: grid', 'gap: 2px', 'padding: var(--space-md)', 'border-radius: var(--radius-md)', 'background: var(--surface-subtle)', 'font-family: var(--font-body)'], sub: [[' strong', ['font-size: 28px', 'color: var(--ink)']], [' span', ['font-size: 13px', 'color: var(--ink-muted)']]], def: { text: '98%', sub: 'Uptime', w: 220, h: 96 } },
+      quote: { label: 'Quote', glyph: '“', cls: 'quote', css: ['margin: 0', 'padding: var(--space-md)', 'border-left: 3px solid var(--accent)', 'background: var(--surface)', 'font: italic 15px/1.5 var(--font-body)', 'color: var(--ink)'], sub: [[' p', ['margin: 0']], [' span', ['display: block', 'margin-top: 6px', 'font: 500 13px var(--font-body)', 'color: var(--ink-muted)']]], def: { text: '“It feels like editing the real site.”', sub: '— A. Designer', w: 240, h: 96 } },
+    };
+    const FIXED_KINDS = ['image', 'icon', 'button', 'badge', 'link'];
+    const kindRules = (sel, kind, extra = []) => [[sel, [...KIND[kind].css, ...extra]], ...(KIND[kind].sub || []).map(([s, d]) => [sel + s, d])];
+    const cssText = (rules) => rules.map(([s, d]) => `${s} {\n${d.map((x) => '  ' + x + ';').join('\n')}\n}`).join('\n');
+    $('kinds').textContent = cssText(Object.keys(KIND).flatMap((k) => [...kindRules('.pk-' + k, k), ...kindRules('.c-' + k, k)]));
+
+    function leafMarkup(n, cls, attrs, code) {
+      const t = esc(n.text ?? KIND[n.kind].def.text), s = esc(n.sub ?? KIND[n.kind].def.sub);
+      switch (n.kind) {
+        case 'heading': return `<h3 class="${cls}"${attrs}>${t}</h3>`;
+        case 'text': return `<p class="${cls}"${attrs}>${t}</p>`;
+        case 'image': return `<img class="${cls}"${attrs} src="${code ? 'photo.jpg' : IMG}" alt="">`;
+        case 'icon': return `<span class="${cls}"${attrs} aria-hidden="true">${code ? '<svg>…</svg>' : SPARK}</span>`;
+        case 'button': case 'link': return `<a class="${cls}"${attrs} href="#">${t}</a>`;
+        case 'badge': return `<span class="${cls}"${attrs}>${t}</span>`;
+        case 'stat': return `<div class="${cls}"${attrs}><strong>${t}</strong><span>${s}</span></div>`;
+        case 'quote': return `<blockquote class="${cls}"${attrs}><p>${t}</p><span>${s}</span></blockquote>`;
+      }
+    }
+
+    /* Spacing tokens: every inferred gap and padding snaps to one of these. */
+    const TOKS = [['xs', 4], ['sm', 8], ['md', 16], ['lg', 24], ['xl', 40], ['2xl', 72]];
+    const TOKPX = Object.fromEntries(TOKS);
+    function snap(px) { if (px < 2) return null; let b = TOKS[0]; for (const t of TOKS) if (Math.abs(t[1] - px) < Math.abs(b[1] - px)) b = t; return b[0]; }
+    const tv = (t) => (t ? `var(--space-${t})` : '0');
+    const tokName = (t) => (t ? `${TOKPX[t]} (--space-${t})` : '0');
+    const AL = { start: 'flex-start', center: 'center', end: 'flex-end', stretch: 'stretch' };
+    const FRAME_CLS = { column: 'stack', row: 'row', grid: 'grid', layer: 'media', abs: 'layer' };
+    const FRAME_GLYPH = { column: '↓', row: '→', grid: '▦', layer: '◱', abs: '⌖' };
+    function frameLabel(f) {
+      if (f.dir === 'column') return `Column · gap ${f.gap || 0}${f.align && f.align !== 'stretch' ? ' · ' + f.align : ''}`;
+      if (f.dir === 'row') return `Row · gap ${f.gap || 0} · ${f.align || 'stretch'}`;
+      if (f.dir === 'grid') return `Grid ${f.cols} col · gap ${f.gap || 0}`;
+      if (f.dir === 'layer') return 'Layer · pinned';
+      return 'Absolute';
+    }
+    function padVal(p) {
+      if (!Array.isArray(p)) return tv(p);
+      const [t, r, b, l] = p;
+      if (t === r && r === b && b === l) return tv(t);
+      if (t === b && r === l) return `${tv(t)} ${tv(r)}`;
+      return p.map(tv).join(' ');
+    }
+
+    /*
+     * Node → HTML + CSS. One generator serves the inferred sketch (A), the live tree (B) and the
+     * thumbnails. frame: {t:'frame', dir, gap, align, pad, cols, size, children}; leaf: {t:'leaf',
+     * kind, size: hug|fill|fixed, w, h, pin?, x, y}.
+     */
+    function gen(root, base, o = {}) {
+      const rules = [], counts = {}, leafCls = new Map(), lines = [];
+      const uniq = (k) => { counts[k] = (counts[k] || 0) + 1; return counts[k] > 1 ? `${base}__${k}-${counts[k]}` : `${base}__${k}`; };
+      const attrs = (n) => (o.ids ? ` data-id="${n.id}"${n.t === 'leaf' ? ` data-leaf data-kind="${n.kind}"` : ''}` : '') + (o.ids && n.slot ? ` data-slot="${n.slot}"` : '');
+      function own(n, p) {
+        if (p && p.dir === 'abs') return [];
+        if (n.kind === 'image') {
+          const fill = p && p.dir === 'layer' ? p.size === 'fill' : n.size === 'fill' || (p && p.dir === 'grid');
+          return [fill ? 'width: 100%' : `width: ${Math.round(n.w)}px`, `aspect-ratio: ${Math.round(n.w)} / ${Math.round(n.h)}`];
+        }
+        if (n.kind === 'icon') return [`width: ${Math.round(n.w)}px`, `height: ${Math.round(n.h)}px`];
+        if (n.size === 'fixed' && n.w && !FIXED_KINDS.includes(n.kind)) return [`width: ${Math.round(n.w)}px`];
+        return [];
+      }
+      function child(n, p) {
+        if (!p) return [];
+        if (p.dir === 'abs') return ['position: absolute', `left: ${Math.round(n.x)}px`, `top: ${Math.round(n.y)}px`, `width: ${Math.round(n.w)}px`, ...(['image', 'icon', 'stat', 'quote'].includes(n.kind) ? [`height: ${Math.round(n.h)}px`] : [])];
+        if (n.pin) return ['position: absolute', `${n.pin.v}: ${tv(n.pin.vt)}`, `${n.pin.h}: ${tv(n.pin.ht)}`];
+        const d = [];
+        if (p.dir === 'row') { if (n.size === 'fill') d.push('flex: 1', 'min-width: 0'); else if (n.size === 'fixed' || (n.t === 'leaf' && FIXED_KINDS.includes(n.kind))) d.push('flex: none'); }
+        if (p.dir === 'column') {
+          const st = (p.align || 'stretch') === 'stretch';
+          if (st && n.size !== 'fill') d.push('align-self: flex-start');
+          if (!st && n.size === 'fill') d.push('align-self: stretch');
+        }
+        return d;
+      }
+      function frameDecls(f) {
+        const d = [];
+        if (f.dir === 'column') d.push('display: flex', 'flex-direction: column', `gap: ${tv(f.gap)}`, ...(f.align && f.align !== 'stretch' ? [`align-items: ${AL[f.align]}`] : []));
+        else if (f.dir === 'row') d.push('display: flex', `gap: ${tv(f.gap)}`, `align-items: ${AL[f.align || 'stretch']}`, ...(f.wrap ? ['flex-wrap: wrap'] : []));
+        else if (f.dir === 'grid') d.push('display: grid', `grid-template-columns: repeat(${f.cols || 2}, minmax(0, 1fr))`, `gap: ${f.rowGap && f.rowGap !== f.gap ? tv(f.rowGap) + ' ' + tv(f.gap) : tv(f.gap)}`);
+        else if (f.dir === 'layer') d.push('position: relative', ...(f.size === 'fill' ? [] : ['width: fit-content']));
+        else if (f.dir === 'abs') d.push('position: relative', `width: ${f.w}px`, `height: ${f.h}px`);
+        if (f.pad) d.push(`padding: ${padVal(f.pad)}`);
+        if (f.deco === 'card') d.push('background: var(--surface)', 'border: 1px solid var(--border-color)', 'border-radius: var(--radius-md)');
+        if (f.deco === 'aside') d.push('flex: none', 'width: 160px');
+        return d;
+      }
+      function visit(n, p, depth) {
+        const pad = '  '.repeat(depth);
+        if (n.t === 'leaf') {
+          const extra = [...own(n, p), ...child(n, p)];
+          const key = n.kind + '|' + extra.join(';');
+          let cls = leafCls.get(key);
+          if (!cls) { cls = uniq(KIND[n.kind].cls); leafCls.set(key, cls); rules.push(...kindRules('.' + cls, n.kind, extra)); }
+          lines.push(pad + leafMarkup(n, cls, attrs(n), o.code));
+          return;
+        }
+        const cls = p ? uniq(n.cls || FRAME_CLS[n.dir]) : base;
+        const rootD = p || o.bare ? [] : ['box-sizing: border-box', ...(n.dir === 'abs' ? [] : [`max-width: ${o.maxW || 520}px`]), 'background: var(--surface)', 'border: 1px solid var(--border-color)', 'border-radius: var(--radius-lg)', 'font-family: var(--font-body)'];
+        rules.push(['.' + cls, [...rootD, ...frameDecls(n), ...child(n, p)]]);
+        const tag = p || o.bare ? 'div' : 'article';
+        if (!n.children.length) { lines.push(`${pad}<${tag} class="${cls}"${attrs(n)}></${tag}>`); return; }
+        lines.push(`${pad}<${tag} class="${cls}"${attrs(n)}>`);
+        n.children.forEach((c) => visit(c, n, depth + 1));
+        lines.push(`${pad}</${tag}>`);
+      }
+      visit(root, null, 0);
+      return { html: lines.join('\n'), css: cssText(rules) };
+    }
+
+    function hl(src, lang) {
+      let s = esc(src);
+      if (lang === 'html') s = s.replace(/(&lt;\/?)([\w-]+)/g, '$1<b class="t">$2</b>').replace(/ ([\w-:]+)=(&quot;.*?&quot;)/g, (m, a, v) => ` <i class="${a.startsWith('data-heo') ? 'k' : 'a'}">${a}</i>=<i class="s">${v}</i>`);
+      else if (lang === 'css') s = s.replace(/^([^\n{]+)\{/gm, '<b class="t">$1</b>{').replace(/^(\s+)([\w-]+):/gm, '$1<i class="a">$2</i>:').replace(/(var\(--[\w-]+\))/g, '<i class="v">$1</i>');
+      else s = s.replace(/(&quot;[\w-]+&quot;):/g, '<i class="a">$1</i>:');
+      return s;
+    }
+    function codeSec(tabs, extraHead = '') {
+      const keys = Object.keys(tabs);
+      if (!keys.includes(state.codeTab)) state.codeTab = keys[0];
+      const t = state.codeTab, lang = t === 'css' ? 'css' : t === 'slots' ? 'json' : 'html';
+      state.lastCode = tabs[t];
+      return `<div class="sec" id="code"><h3>Written for you${extraHead}</h3><div class="tabs" role="tablist">${keys.map((k) => `<button type="button" role="tab" aria-selected="${t === k}" class="${t === k ? 'on' : ''}" data-act="code-tab" data-v="${k}">${k.toUpperCase()}</button>`).join('')}<span class="grow"></span><button type="button" class="ghost-btn" data-act="copy">Copy</button></div><pre class="code">${hl(tabs[t], lang)}</pre></div>`;
+    }
+
+    /* FLIP: leaves glide from where they were to where the new layout puts them. */
+    function flip(fn) {
+      const before = new Map();
+      $('stage')?.querySelectorAll('[data-leaf]').forEach((e) => before.set(e.dataset.id || e.dataset.iid, e.getBoundingClientRect()));
+      fn();
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      $('stage').querySelectorAll('[data-leaf]').forEach((e) => {
+        const b = before.get(e.dataset.id || e.dataset.iid), a = e.getBoundingClientRect();
+        if (!b) { e.animate([{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'ease-out' }); return; }
+        const dx = b.left - a.left, dy = b.top - a.top, sx = b.width / a.width || 1, sy = b.height / a.height || 1;
+        const sc = e.dataset.kind === 'image';
+        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && (!sc || (Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01))) return;
+        e.animate([{ transformOrigin: '0 0', transform: `translate(${dx}px,${dy}px)${sc ? ` scale(${sx},${sy})` : ''}` }, { transformOrigin: '0 0', transform: 'none' }], { duration: 360, easing: 'cubic-bezier(.2,.8,.2,1)' });
+      });
+    }
+
+    /* Overlay helpers, in stage coordinates so they scroll with the canvas. */
+    function rel(r) { const st = $('stage'), s = st.getBoundingClientRect(); return { x: r.left - s.left + st.scrollLeft, y: r.top - s.top + st.scrollTop, w: r.width, h: r.height }; }
+    function ovBox(r, cls, label) {
+      const p = rel(r), d = document.createElement('div');
+      d.className = cls; Object.assign(d.style, { left: p.x + 'px', top: p.y + 'px', width: p.w + 'px', height: p.h + 'px' });
+      if (label) { const t = document.createElement('span'); t.className = 'lay-tag'; t.textContent = label; d.append(t); }
+      $('ov').append(d); return d;
+    }
+    function gapStripes(el, dir) {
+      if (dir !== 'row' && dir !== 'column') return;
+      const kids = [...el.children].filter((c) => c.dataset && c.dataset.id), f = el.getBoundingClientRect(), cs = getComputedStyle(el);
+      const pl = parseFloat(cs.paddingLeft), pr = parseFloat(cs.paddingRight), pt = parseFloat(cs.paddingTop), pb = parseFloat(cs.paddingBottom);
+      for (let i = 1; i < kids.length; i++) {
+        const a = kids[i - 1].getBoundingClientRect(), b = kids[i].getBoundingClientRect();
+        const r = dir === 'column' ? { left: f.left + pl, top: a.bottom, width: f.width - pl - pr, height: b.top - a.bottom } : { left: a.right, top: f.top + pt, width: b.left - a.right, height: f.height - pt - pb };
+        if (r.width > 0 && r.height > 0) ovBox(r, 'gap-stripe');
+      }
+    }
+    /* Drop indicators, fixed to the viewport. */
+    function ind(cls, r, text) {
+      const d = document.createElement('div'); d.className = 'ind ' + cls;
+      if (r) Object.assign(d.style, { left: r.left + 'px', top: r.top + 'px', ...(r.width != null ? { width: r.width + 'px' } : {}), ...(r.height != null ? { height: r.height + 'px' } : {}) });
+      if (text) d.textContent = text;
+      $('ind').append(d); return d;
+    }
+    const clearInd = () => { $('ind').innerHTML = ''; };
+    function ghost(text) { const g = document.createElement('div'); g.className = 'ghost'; g.textContent = text; document.body.append(g); return g; }
+    const placeGhost = (g, e) => { g.style.left = e.clientX + 'px'; g.style.top = e.clientY + 'px'; };
+    function toast(msg) { document.querySelector('.toast')?.remove(); const t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); t.innerHTML = msg; document.body.append(t); setTimeout(() => t.remove(), 3200); }
+    const primBtn = (k, attr = 'data-prim') => `<div class="prim" ${attr}="${k}" role="button" tabindex="0" aria-label="Add ${KIND[k]?.label || k}"><span class="glyph">${KIND[k]?.glyph || '▤'}</span>${KIND[k]?.label || k}</div>`;
+    const showState = (o) => { const s = $('state'); if (s) s.textContent = 'STATE ' + JSON.stringify(o, null, 1); };
+
+
+    /* =================== round 2: model =================== */
+    let NID = 0;
+    const uid = (p = 'n') => p + ++NID;
+    const clone = (x) => structuredClone(x);
+    function reid(n) { n.id = uid(n.t === 'leaf' ? 'l' : 'f'); (n.children || []).forEach(reid); return n; }
+    const leafNode = (kind, o = {}) => ({ t: 'leaf', id: uid('l'), kind, text: KIND[kind].def.text, sub: KIND[kind].def.sub, w: KIND[kind].def.w, h: KIND[kind].def.h, size: ['heading', 'text', 'stat', 'quote'].includes(kind) ? 'fill' : 'hug', ...o });
+    const frameNode = (o) => ({ t: 'frame', id: uid('f'), children: [], ...o });
+
+    /* Containers are the existing layout presets (src/core/presets.ts) plus the Card. Each says where its slot is. */
+    const CONTAINERS = {
+      stack: { label: 'Stack', glyph: '↓', preset: 'flex-column', slotHint: 'slot: its items', w: 260, make: () => frameNode({ dir: 'column', gap: 'sm', align: 'stretch', slot: 'items', cls: 'stack' }) },
+      row: { label: 'Flex row', glyph: '→', preset: 'flex-row', slotHint: 'slot: its items', w: 320, make: () => frameNode({ dir: 'row', gap: 'sm', align: 'center', slot: 'items', cls: 'row' }) },
+      grid: { label: 'CSS grid', glyph: '▦', preset: 'css-grid', slotHint: 'slot: its items', w: 340, make: () => frameNode({ dir: 'grid', cols: 2, gap: 'md', slot: 'items', cls: 'grid' }) },
+      cluster: { label: 'Cluster', glyph: '⋯', preset: 'cluster', slotHint: 'slot: its items, wrapping', w: 300, make: () => frameNode({ dir: 'row', wrap: true, gap: 'sm', align: 'center', slot: 'items', cls: 'cluster' }) },
+      sidebar: { label: 'Sidebar', glyph: '◧', preset: 'sidebar-layout', slotHint: 'slots: aside, main', w: 500, make: () => frameNode({ dir: 'row', gap: 'md', align: 'start', cls: 'sidebar', children: [frameNode({ dir: 'column', gap: 'sm', align: 'stretch', slot: 'aside', cls: 'aside', deco: 'aside' }), frameNode({ dir: 'column', gap: 'sm', align: 'stretch', slot: 'main', cls: 'main', size: 'fill' })] }) },
+      card: { label: 'Card', glyph: '▤', preset: 'card', slotHint: 'slot: its items', w: 260, make: () => frameNode({ dir: 'column', gap: 'sm', align: 'stretch', pad: 'md', deco: 'card', slot: 'items', cls: 'card' }) },
+    };
+    /* User primitives: a saved subtree, with an optional slot somewhere inside it. */
+    const MINE = [
+      { id: 'u1', label: 'Feature item', glyph: '★', slotHint: 'slot: text', w: 250, tpl: frameNode({ dir: 'row', gap: 'sm', align: 'start', cls: 'feature', children: [leafNode('icon'), frameNode({ dir: 'column', gap: 'xs', align: 'stretch', slot: 'text', cls: 'feature-text', size: 'fill', children: [leafNode('heading', { text: 'Fast' }), leafNode('text', { text: 'Ships in one click.' })] })] }) },
+      { id: 'u2', label: 'Price', glyph: '$', slotHint: 'no slot', w: 170, tpl: frameNode({ dir: 'row', gap: 'xs', align: 'end', cls: 'price', children: [leafNode('heading', { text: '$29', size: 'hug' }), leafNode('text', { text: '/ month', size: 'hug' })] }) },
+    ];
+    function makeFrom(src) {
+      if (src.prim) return leafNode(src.prim);
+      if (src.box) { const c = CONTAINERS[src.box], n = c.make(); n.ctype = src.box; n.locked = true; return n; }
+      const m = MINE.find((x) => x.id === src.mine), n = reid(clone(m.tpl)); n.ctype = m.id; n.locked = true; return n;
+    }
+    const widthOf = (src) => (src.prim ? KIND[src.prim].def.w : src.box ? CONTAINERS[src.box].w : MINE.find((m) => m.id === src.mine).w);
+    const typeLabel = (n) => (n.t === 'leaf' ? KIND[n.kind].label : n.ctype ? (CONTAINERS[n.ctype] || MINE.find((m) => m.id === n.ctype) || { label: n.ctype === 'group' ? 'Group' : 'Container' }).label : n.dir === 'layer' ? 'Layer' : n.dir === 'grid' ? 'Grid' : n.dir === 'row' ? 'Row' : n.dir === 'abs' ? 'Absolute' : 'Column');
+
+    /* A document: loose entries on the frame, each a leaf or a container subtree. */
+    const S = {};
+    function newDoc(frame) { return { frame, top: [], sel: null, multi: new Set(), mode: 'sketch', pick: 0, locks: [], saving: null }; }
+    const ent = (node, x, y, w, h) => ({ id: uid('e'), node, x, y, w, h: h ?? node.h ?? 40 });
+    function seedDocs() {
+      const A = newDoc({ w: 600, h: 420 });
+      const card = makeFrom({ box: 'card' });
+      card.children = [leafNode('badge', { text: 'Pro' }), clone(Object.assign(reid(clone(MINE[1].tpl)), { ctype: 'u2', locked: true })), leafNode('text', { text: 'Everything in Starter, plus teams and analytics.' }), leafNode('button', { text: 'Choose Pro' })];
+      const f1 = makeFrom({ mine: 'u1' }), f2 = makeFrom({ mine: 'u1' });
+      f2.children[1].children[0].text = 'Private'; f2.children[1].children[1].text = 'Your data stays on your page.';
+      A.top = [ent(card, 26, 24, 250), ent(leafNode('image', { w: 270, h: 120 }), 304, 22, 270, 120), ent(f1, 300, 160, 270), ent(f2, 306, 236, 268)];
+      const B = newDoc({ w: 600, h: 400 });
+      B.top = [ent(leafNode('heading', { text: 'Plans that scale' }), 24, 24, 380, 30), ent(leafNode('text', { text: 'Start free. Upgrade when your team grows, cancel any time.' }), 26, 64, 420, 46),
+      ent(leafNode('stat', { text: '3', sub: 'Projects' }), 24, 136, 170, 92), ent(leafNode('stat', { text: '10 GB', sub: 'Storage' }), 214, 132, 172, 94), ent(leafNode('stat', { text: '24/7', sub: 'Support' }), 404, 136, 172, 90),
+      ent(leafNode('button', { text: 'Start free' }), 24, 262, 124, 40), ent(leafNode('link', { text: 'Compare plans →' }), 168, 272, 140, 22)];
+      const C = newDoc({ w: 560, h: 300 });
+      C.top = [ent(leafNode('image', { w: 200, h: 150 }), 24, 24, 200, 150), ent(leafNode('heading', { text: 'Visual editing' }), 246, 28, 280, 30), ent(leafNode('text', { text: 'Edit the live page. HEO writes the change as HTML and CSS.' }), 244, 70, 290, 66),
+      ent(leafNode('button', { text: 'Try it' }), 24, 198, 100, 40), ent(leafNode('link', { text: 'Docs →' }), 140, 208, 80, 22)];
+      C.mode = 'applied';
+      Object.assign(S, { A, B, C });
+    }
+    const D = () => S[state.variant];
+    function findNode(id, d = D()) {
+      for (const e of d.top) { let r = null; (function w(n, p) { if (r) return; if (n.id === id) r = { node: n, parent: p, entry: e }; (n.children || []).forEach((c) => w(c, n)); })(e.node, null); if (r) return r; }
+      return null;
+    }
+    function fitSize(n, p) {
+      if (n.t !== 'leaf' || !p) return;
+      if (n.kind === 'image') n.size = p.dir === 'row' ? 'fixed' : 'fill';
+      else if (['heading', 'text', 'stat', 'quote'].includes(n.kind)) n.size = 'fill';
+    }
+
+    /* =================== round 2: inference with atoms and locks =================== */
+    function bbox(l) { const x = Math.min(...l.map((b) => b.x)), y = Math.min(...l.map((b) => b.y)); return { x, y, w: Math.max(...l.map((b) => b.x + b.w)) - x, h: Math.max(...l.map((b) => b.y + b.h)) - y }; }
+    function bands(items, axis) {
+      const s = axis === 'y' ? 'h' : 'w', out = []; let end = -1e9;
+      for (const it of [...items].sort((a, b) => a[axis] - b[axis])) {
+        if (out.length && it[axis] < end - 2) { out[out.length - 1].push(it); end = Math.max(end, it[axis] + it[s]); }
+        else { out.push([it]); end = it[axis] + it[s]; }
+      }
+      return out;
+    }
+    function minGap(groups, axis) { const s = axis === 'y' ? 'h' : 'w'; let m = 1e9; for (let i = 1; i < groups.length; i++) { const a = bbox(groups[i - 1]), b = bbox(groups[i]); m = Math.min(m, b[axis] - (a[axis] + a[s])); } return m; }
+    const memberIds = (items) => items.flatMap((i) => i.members || [i.id]);
+    const sameIds = (set, ids) => ids.length === set.size && ids.every((i) => set.has(i));
+    function collapse(items, ctx) {
+      for (const l of [...(ctx.locks || [])].sort((a, b) => a.ids.size - b.ids.size)) {
+        const inL = items.filter((it) => (it.members || [it.id]).every((id) => l.ids.has(id)));
+        if (inL.length >= 2 && inL.length < items.length && sameIds(l.ids, memberIds(inL))) {
+          const b = bbox(inL); items = [...items.filter((i) => !inL.includes(i)), { id: 'L' + [...l.ids].join(''), ...b, members: [...l.ids], sub: inL }];
+        }
+      }
+      return items;
+    }
+    function atom(it, ctx) { if (it.sub) return infer2(it.sub, ctx); const n = clone(it.node); if (n.t === 'leaf') { n.w = Math.round(it.w); n.h = Math.round(it.h); } return n; }
+    function layerFit(items) {
+      const area = (b) => b.w * b.h, base = [...items].sort((a, b) => area(b) - area(a))[0];
+      const inside = (o) => { const w = Math.min(o.x + o.w, base.x + base.w) - Math.max(o.x, base.x), h = Math.min(o.y + o.h, base.y + base.h) - Math.max(o.y, base.y); return w > 0 && h > 0 && (w * h) / area(o) >= 0.8; };
+      const others = items.filter((i) => i !== base);
+      return others.every(inside) ? { base, others } : null;
+    }
+    function feasible(items) {
+      const rows = bands(items, 'y'), cols = bands(items, 'x'), out = [];
+      if (rows.length >= 2) {
+        const per = rows.map((r) => bands(r, 'x')), k = per[0].length;
+        if (k >= 2 && per.every((p) => p.length === k && p.every((g) => g.length === 1))) {
+          const xs = per[0].map((g) => g[0].x), drift = Math.max(...per.flatMap((p) => p.map((g, i) => Math.abs(g[0].x - xs[i]))));
+          if (drift <= 16) out.push({ dir: 'grid', per, drift });
+        }
+      }
+      if (rows.length === 1 && cols.length >= 2 && cols.every((g) => g.length === 1)) out.push({ dir: 'grid', per: [cols.map((g) => g)], drift: 0, oneRow: true });
+      if (rows.length > 1) out.push({ dir: 'column', groups: rows, gap: minGap(rows, 'y') });
+      if (cols.length > 1) out.push({ dir: 'row', groups: cols, gap: minGap(cols, 'x') });
+      const lay = layerFit(items); if (lay) out.push({ dir: 'layer', ...lay });
+      out.push({ dir: 'abs' });
+      return out;
+    }
+    function pickDefault(opts) {
+      const g = opts.find((o) => o.dir === 'grid' && !o.oneRow); if (g) return g;
+      const c = opts.find((o) => o.dir === 'column'), r = opts.find((o) => o.dir === 'row');
+      if (c && r) return c.gap >= r.gap ? c : r;
+      return c || r || opts.find((o) => o.dir === 'layer') || opts.find((o) => o.dir === 'abs');
+    }
+    function infer2(items, ctx, force) {
+      items = collapse(items, ctx);
+      if (items.length === 1) return atom(items[0], ctx);
+      const ids = memberIds(items), lock = (ctx.locks || []).find((l) => sameIds(l.ids, ids));
+      const opts = feasible(items), want = force || lock?.dir;
+      const o = (want && opts.find((x) => x.dir === want)) || pickDefault(opts);
+      const node = build(items, o, ctx);
+      node.members = ids;
+      if (lock) { node.locked = true; node.lockKey = lock.key; if (lock.gap !== undefined) node.gap = lock.gap; if (lock.align) node.align = lock.align; ctx.why.push(`<b>${typeLabel(node)} is locked</b> by you → kept as ${frameLabel(node)}.`); }
+      if (ctx.alts) node.alts = opts.map((x) => {
+        const c2 = { why: [], n: 1000 + ctx.n, locks: ctx.locks }, alt = x === o ? node : build(items, x, c2);
+        return { dir: x.dir, summary: summary(alt), score: scoreOf(alt) };
+      }).sort((a, b) => b.score - a.score);
+      return node;
+    }
+    function build(items, o, ctx) {
+      if (o.dir === 'grid') {
+        const k = o.per[0].length, rowsB = o.per.map((p) => bbox(p.map((g) => g[0])));
+        const gap = snap(median(o.per.flatMap((p) => p.slice(1).map((g, i) => g[0].x - (p[i][0].x + p[i][0].w))))), rowGap = snap(median(rowsB.slice(1).map((b, i) => b.y - (rowsB[i].y + rowsB[i].h))));
+        ctx.why.push(o.oneRow ? `<b>${k} similar boxes in a row</b> → <b>Grid</b> of ${k} equal columns, gap ${tokName(gap)}.` : `<b>${o.per.length} rows × ${k}</b> on shared columns (drift ${o.drift}px) → <b>Grid</b>, gap ${tokName(rowGap)}.`);
+        return { t: 'frame', id: 'f' + ++ctx.n, dir: 'grid', cols: k, gap, rowGap, children: o.per.flatMap((p) => p.map((g) => Object.assign(atom(g[0], ctx), { size: 'fill' }))), score: o.oneRow ? Math.max(0.05, 0.85 - rng(o.per[0].map((g) => g[0].w)) / 60) : 1 - o.drift / 40 };
+      }
+      if (o.dir === 'column' || o.dir === 'row') return flex2(o.dir, o.groups.map((g) => ({ node: infer2(g, ctx), box: bbox(g) })), ctx);
+      if (o.dir === 'layer') {
+        const base = o.base, pins = o.others.map((x) => {
+          const top = x.y - base.y, bottom = base.y + base.h - (x.y + x.h), left = x.x - base.x, right = base.x + base.w - (x.x + x.w);
+          const n = atom(x, ctx); n.pin = { v: top <= bottom ? 'top' : 'bottom', vt: snap(Math.min(top, bottom)), h: left <= right ? 'left' : 'right', ht: snap(Math.min(left, right)) };
+          ctx.why.push(`<b>${typeLabel(n)} sits on ${typeLabel(base.node || {})}</b> → pinned ${n.pin.v} ${n.pin.h}.`); return n;
+        });
+        return { t: 'frame', id: 'f' + ++ctx.n, dir: 'layer', children: [atom(base, ctx), ...pins], score: 0.9 };
+      }
+      const b = bbox(items);
+      ctx.why.push(`<b>${items.length} boxes overlap</b> without one containing the others → <b>kept absolute</b>.`);
+      return { t: 'frame', id: 'f' + ++ctx.n, dir: 'abs', w: Math.round(b.w), h: Math.round(b.h), children: items.map((i) => Object.assign(atom(i, ctx), { x: i.x - b.x, y: i.y - b.y, w: Math.round(i.w), h: Math.round(i.h) })), score: 0.4 };
+    }
+    function flex2(dir, kids, ctx) {
+      const col = dir === 'column', p = col ? 'y' : 'x', s = col ? 'h' : 'w', q = col ? 'x' : 'y', t = col ? 'w' : 'h';
+      const box = bbox(kids.map((k) => k.box));
+      const gaps = kids.slice(1).map((k, i) => Math.round(k.box[p] - (kids[i].box[p] + kids[i].box[s])));
+      const gap = snap(median(gaps.map((g) => Math.max(0, g)))), spread = rng(gaps);
+      const fixedK = (n) => n.t === 'leaf' && FIXED_KINDS.includes(n.kind);
+      kids.forEach((k) => { const n = k.node; n.size = col ? ((!fixedK(n) || n.kind === 'image') && k.box.w >= box.w * 0.8 ? 'fill' : 'hug') : fixedK(n) ? 'fixed' : 'hug'; });
+      if (!col) kids.filter((k) => !fixedK(k.node)).forEach((k) => { k.node.size = 'fill'; });
+      const st = kids.map((k) => k.box[q] - box[q]), en = kids.map((k) => box[q] + box[t] - (k.box[q] + k.box[t])), ce = kids.map((k) => k.box[q] + k.box[t] / 2 - (box[q] + box[t] / 2));
+      let align, aSpread;
+      if (kids.every((k) => (col ? k.node.size === 'fill' : box[t] - k.box[t] <= 10))) { align = 'stretch'; aSpread = Math.max(rng(st), rng(en)); }
+      else[align, aSpread] = [['start', rng(st)], ['center', rng(ce)], ['end', rng(en)]].sort((a, b) => a[1] - b[1])[0];
+      const f = { t: 'frame', id: 'f' + ++ctx.n, dir, gap, align, children: kids.map((k) => k.node) };
+      f.score = Math.max(0.05, 1 - 0.4 * Math.min(1, spread / 20) - 0.3 * Math.min(1, aSpread / 24) - (Math.min(...gaps) < 0 ? 0.35 : 0));
+      ctx.why.push(`<b>${kids.length} ${col ? 'stacked' : 'side by side'}</b> (${f.children.map(typeLabel).join(', ')}), ${col ? 'gaps' : 'gutter'} ${gaps.join(' / ')}px → <b>${col ? 'Column' : 'Row'}</b>, gap ${tokName(gap)}, align ${align}.`);
+      return f;
+    }
+    function scoreOf(n) { const s = []; (function w(x) { if (x.t === 'frame' && !x.ctype) { s.push(x.score ?? 1); x.children.forEach(w); } else if (x.t === 'frame') x.children.forEach(w); })(n); return s.length ? s.reduce((a, b) => a + b, 0) / s.length : 1; }
+    function summary(n, d = 0) {
+      if (n.t === 'leaf' || n.ctype) return typeLabel(n);
+      const nm = { column: 'Column', row: 'Row', grid: `Grid ${n.cols}×${Math.ceil(n.children.length / n.cols)}`, layer: 'Layer', abs: 'Absolute' }[n.dir];
+      if (d >= 1) return `${nm} (${n.children.length})`;
+      const parts = []; n.children.map((c) => summary(c, d + 1)).forEach((x) => { const l = parts[parts.length - 1]; if (l && l.s === x) l.n++; else parts.push({ s: x, n: 1 }); });
+      return `${nm} › ${parts.map((x) => (x.n > 1 ? `${x.n} × ${x.s}` : x.s)).join(' + ')}`;
+    }
+    const itemsOf = (d) => d.top.map((e) => ({ id: e.id, x: e.x, y: e.y, w: e.w, h: e.h, node: e.node }));
+    function rootCands(d) {
+      if (!d.top.length) return [];
+      const items = itemsOf(d), fr = d.frame, b = bbox(items), out = [];
+      const pad = [b.y, fr.w - (b.x + b.w), fr.h - (b.y + b.h), b.x].map((v) => snap(Math.round(v)));
+      const fin = (root, ctx) => { if (root.t === 'leaf' || root.ctype) root = { t: 'frame', id: 'f0', dir: 'column', gap: null, align: 'stretch', children: [Object.assign(root, { size: 'fill' })], score: 1 }; root.pad = pad; root.why = ctx.why; return root; };
+      const c1 = { why: [], n: 0, locks: d.locks, alts: state.variant === 'C' };
+      out.push({ key: 'fit', name: d.locks.length ? 'Best fit, with your locks' : 'Best fit', root: fin(infer2(items, c1), c1) });
+      const c2 = { why: [], n: 0 }, sorted = [...items].sort((a, b2) => a.y - b2.y || a.x - b2.x);
+      const stack = fin(flex2('column', sorted.map((i) => ({ node: atom(i, c2), box: i })), c2), c2);
+      if (summary(stack) !== summary(out[0].root)) out.push({ key: 'stack', name: 'One column', root: stack });
+      out.push({ key: 'abs', name: 'Keep absolute', root: { t: 'frame', id: 'f0', dir: 'abs', w: fr.w, h: fr.h, why: ['Every box keeps its x / y from the sketch. Containers still lay out their slot.'], children: items.map((i) => Object.assign(atom(i, c2), { x: i.x, y: i.y, w: Math.round(i.w), h: Math.round(i.h) })), score: 0.3 } });
+      out.forEach((c, i) => { c.score = scoreOf(c.root); c.overflow = overflow340(c.root, i, fr.w); if (c.overflow) c.score *= 0.8; });
+      $('probe').innerHTML = '';
+      return out;
+    }
+    function overflow340(root, i, maxW) {
+      const g = gen(root, `p${i}-b`, { maxW }), host = $('probe');
+      host.innerHTML = `<style>${g.css}</style><div style="width:340px">${g.html}</div>`;
+      const el = host.querySelector('article');
+      return Math.max(0, Math.round(el.getBoundingClientRect().width - 340), el.scrollWidth - el.clientWidth);
+    }
+    /* =================== round 2: rail =================== */
+    const srcAttr = (o) => esc(JSON.stringify(o));
+    const railItem = (src, label, glyph, hint, cls = '') => `<div class="prim" data-src="${srcAttr(src)}" role="button" tabindex="0" aria-label="Add ${esc(label)}"><span class="glyph ${cls}">${glyph}</span><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ''}</span></div>`;
+    function renderRail() {
+      $('rail').innerHTML = `
+    <div class="sec"><h3>Primitives</h3><div class="prims">${['heading', 'text', 'image', 'icon', 'button', 'link', 'badge', 'stat'].map((k) => railItem({ prim: k }, KIND[k].label, KIND[k].glyph)).join('')}</div></div>
+    <div class="sec"><h3>Containers <span class="dim">from the library</span></h3><div class="prims">${Object.entries(CONTAINERS).map(([k, c]) => railItem({ box: k }, c.label, c.glyph, c.slotHint, 'box')).join('')}</div>
+      <p class="hint">Their items are their slot. What you drop in is laid out by the container's CSS, not guessed.</p></div>
+    <div class="sec"><h3>My primitives</h3><div class="prims">${MINE.map((m) => railItem({ mine: m.id }, m.label, m.glyph, m.slotHint, 'mine')).join('')}</div>
+      <p class="hint">Select any container on the canvas, then <b>Save as primitive</b>.</p></div>`;
+    }
+
+    /* =================== round 2: stage =================== */
+    function entryHtml(e, d) {
+      const cls = (d.sel === e.node.id ? ' sel' : '') + (d.multi.size > 1 && d.multi.has(e.id) ? ' multi' : '');
+      if (e.node.t === 'leaf') return `<div class="sk-item${cls}" data-entry="${e.id}" data-id="${e.node.id}" data-leaf data-kind="${e.node.kind}" style="left:${e.x}px;top:${e.y}px;width:${e.w}px;height:${e.h}px">${leafMarkup(e.node, 'pk-' + e.node.kind, '', false)}<i class="rh" title="Resize"></i></div>`;
+      const g = gen(e.node, 'k' + e.id, { ids: true, bare: true });
+      return `<div class="sk-box${cls}" data-entry="${e.id}" style="left:${e.x}px;top:${e.y}px;width:${e.w}px"><style>${g.css}</style>${g.html}<i class="rh" title="Width"></i></div>`;
+    }
+    function frameTags(root, opts) {
+      const map = {}; (function w(n, inC) { if (n.t === 'frame') { map[n.id] = { n, inC }; n.children.forEach((c) => w(c, inC || !!n.ctype)); } })(root, false);
+      $('board').querySelectorAll('[data-id]:not([data-leaf])').forEach((el) => {
+        const m = map[el.dataset.id]; if (!m) return;
+        const n = m.n, isRoot = n === root && opts.applied;
+        if (m.inC && !n.ctype) return;
+        const locked = n.ctype || n.locked;
+        const label = n.ctype ? `${typeLabel(n)} · container${n.ctype === 'group' ? ' (your group)' : ''}` : `${isRoot ? 'block · ' : ''}${frameLabel(n)} · ${n.locked ? 'locked' : 'inferred'}`;
+        const box = ovBox(el.getBoundingClientRect(), 'lay-box' + (isRoot ? ' root' : '') + (locked ? ' locked' : '') + (n.ctype ? '' : ' inf'), opts.menus && !n.ctype && n.members ? null : label);
+        if (opts.menus && !n.ctype && n.members) {
+          const b = document.createElement('button'); b.type = 'button'; b.className = 'lay-tag btn'; b.dataset.act = 'c-menu'; b.dataset.v = n.id; b.textContent = label; b.setAttribute('aria-haspopup', 'true'); box.append(b);
+        }
+        if (opts.applied && !n.ctype) gapStripes(el, n.dir);
+      });
+    }
+    function renderStage(d) {
+      const pillId = '<div id="pill"></div>';
+      $('stage').innerHTML = `<div class="ov" id="ov"></div><div class="stage-in"><div class="board-col">
+    <div class="board-label"><b>Frame</b> ${d.frame.w} × ${d.frame.h}<span class="tag">sketch · containers lay out their slots live</span></div>
+    <div class="artboard page sk" id="board" style="width:${d.frame.w}px;height:${d.frame.h}px">${d.top.map((e) => entryHtml(e, d)).join('')}<i class="fh" title="Resize frame"></i></div>${pillId}</div></div>`;
+      const br = $('board').getBoundingClientRect();
+      d.top.forEach((e) => { const el = $('board').querySelector(`[data-entry="${e.id}"]`); if (el && e.node.t === 'frame') e.h = Math.round(el.getBoundingClientRect().height); });
+      d.cands = rootCands(d);
+      if (d.pick >= d.cands.length) d.pick = 0;
+      const c = d.cands[d.pick];
+      if (d.mode === 'applied' && c) {
+        const g = gen(c.root, 'block', { ids: true, maxW: d.frame.w });
+        $('stage').querySelector('.board-col').innerHTML = `<div class="board-label"><b>block</b> ${esc(summary(c.root))}<span class="tag on">HTML + CSS</span></div>
+      <div class="artboard page applied" id="board"><style>${g.css}</style>${g.html}</div>${pillId}`;
+        $('pill').outerHTML = `<div class="suggest" id="pill" role="status"><span class="spark">✓</span><span>${esc(c.name)} · ${c.overflow ? `<span class="bad">overflows ${c.overflow}px at 340px</span>` : 'reflows down to 340px'}</span><button type="button" data-act="to-sketch">Back to sketch</button></div>`;
+
+      } else {
+        d.mode = 'sketch';
+
+        $('pill').outerHTML = c ? `<div class="suggest" id="pill" role="status"><span class="spark">✦</span><span>Top level reads as <b>${esc(summary(c.root))}</b></span><span class="score">${pct(c.score)}</span><button type="button" class="primary" data-act="apply" data-v="0">Apply <kbd>⏎</kbd></button></div>` : '<div id="pill"></div>';
+        void br;
+      }
+      $('ov').innerHTML = '';
+      if (d.mode === 'applied' && c) frameTags(c.root, { applied: true, menus: state.variant === 'C' });
+      else d.top.forEach((e) => { if (e.node.t === 'frame') frameTags(e.node, {}); });
+    }
+
+    /* =================== round 2: drops =================== */
+    function slotAt(x, y, exclude) {
+      const b = $('board');
+      for (const e of document.elementsFromPoint(x, y)) {
+        const s = e.closest?.('[data-slot]');
+        if (s && b.contains(s) && !(exclude && exclude.contains(s))) return s;
+        if (e === b) break;
+      }
+      return null;
+    }
+    function slotIndex(slotEl, x, y, dragId) {
+      const kids = [...slotEl.children].filter((c) => c.dataset.id && c.dataset.id !== dragId), cs = getComputedStyle(slotEl);
+      const flow = cs.display === 'grid' ? 'grid' : cs.display === 'flex' && !cs.flexDirection.startsWith('column') ? 'row' : 'column';
+      const rs = kids.map((k) => k.getBoundingClientRect()), sr = slotEl.getBoundingClientRect(); let index = 0;
+      rs.forEach((r) => { if (flow === 'column' ? y > r.top + r.height / 2 : flow === 'grid' ? y > r.bottom || (y >= r.top && x > r.left + r.width / 2) : x > r.left + r.width / 2) index++; });
+      let bar;
+      if (!rs.length) bar = { left: sr.left + 6, top: sr.top + sr.height / 2 - 1.5, width: sr.width - 12, height: 3 };
+      else if (flow === 'column') { const yy = index === 0 ? rs[0].top - 3 : index === rs.length ? rs[rs.length - 1].bottom + 3 : (rs[index - 1].bottom + rs[index].top) / 2; bar = { left: sr.left, top: yy - 1.5, width: sr.width, height: 3 }; }
+      else { const r = rs[Math.min(index, rs.length - 1)], xx = index >= rs.length ? r.right + 4 : index === 0 ? r.left - 4 : (rs[index - 1].right + r.left) / 2; bar = { left: xx - 1.5, top: r.top, width: 3, height: r.height }; }
+      return { index, bar };
+    }
+    function dropAt(x, y, exclude, dragId) {
+      const s = slotAt(x, y, exclude);
+      if (s) { const f = findNode(s.dataset.id), owner = findNode(f.entry.node.id); return { type: 'slot', el: s, frame: f.node, ...slotIndex(s, x, y, dragId), label: `Into ${typeLabel(owner.node)} › ${f.node.slot} · item ${slotIndex(s, x, y, dragId).index + 1}` }; }
+      const b = $('board').getBoundingClientRect();
+      if (x >= b.left && x <= b.right && y >= b.top && y <= b.bottom) return { type: 'loose', bx: x - b.left, by: y - b.top, label: 'Free position · HEO will infer it' };
+      return null;
+    }
+    function showDrop(op, x, y) {
+      clearInd(); document.querySelectorAll('[data-slot].hot').forEach((s) => s.classList.remove('hot'));
+      if (!op) return;
+      if (op.type === 'slot') { op.el.classList.add('hot'); ind('bar', op.bar); }
+      ind('pill', { left: x + 16, top: y + 14 }, op.label);
+    }
+    function detach(id, d) { const f = findNode(id, d); if (!f) return null; if (f.parent) f.parent.children.splice(f.parent.children.indexOf(f.node), 1); else d.top.splice(d.top.indexOf(f.entry), 1); return f; }
+    function applyDrop(op, node, d, w) {
+      if (op.type === 'slot') { op.frame.children.splice(op.index, 0, node); fitSize(node, op.frame); }
+      else { const h = node.t === 'leaf' ? node.h : 60; d.top.push(ent(node, Math.max(0, Math.round(op.bx - w / 2)), Math.max(0, Math.round(op.by - h / 2)), w, h)); if (node.t === 'leaf') node.size = KIND[node.kind] && ['heading', 'text', 'stat'].includes(node.kind) ? 'fill' : 'hug'; }
+      d.sel = node.id; d.multi = new Set();
+    }
+    let drag = null;
+    function down(e) {
+      const d = D(), src = e.target.closest('[data-src]');
+      if (src) {
+        e.preventDefault(); const s = JSON.parse(src.dataset.src), sx = e.clientX, sy = e.clientY; let g = null, op = null;
+        drag = {
+          move(ev) { if (!g && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 4) g = ghost(src.textContent.trim().split('\n')[0]); if (!g) return; placeGhost(g, ev); if (d.mode === 'sketch') { op = dropAt(ev.clientX, ev.clientY); showDrop(op, ev.clientX, ev.clientY); } },
+          up() {
+            clearInd(); g?.remove();
+            if (d.mode === 'applied') { d.mode = 'sketch'; render(); }
+            if (!g) { const f = d.sel && findNode(d.sel, d); const slotF = f && (f.node.slot ? f.node : null); op = slotF ? { type: 'slot', frame: slotF, index: slotF.children.length } : { type: 'loose', bx: 40 + widthOf(s) / 2, by: Math.min(d.frame.h - 40, 40 + Math.max(0, ...d.top.map((t) => t.y + t.h))) }; }
+            if (op) flip(() => { applyDrop(op, makeFrom(s), d, widthOf(s)); render(); });
+          },
+        };
+        return;
+      }
+      if (d.mode !== 'sketch') { const l = e.target.closest('#board [data-id]'); if (l) { d.sel = l.dataset.id; render(); } return; }
+      const board = $('board'); if (!board.contains(e.target)) return;
+      const fh = e.target.closest('.fh'), rh = e.target.closest('.rh'), entEl = e.target.closest('[data-entry]');
+      e.preventDefault();
+      if (fh) { const sx = e.clientX, sy = e.clientY, w0 = d.frame.w, h0 = d.frame.h; drag = { move(ev) { d.frame.w = Math.max(240, Math.round(w0 + ev.clientX - sx)); d.frame.h = Math.max(160, Math.round(h0 + ev.clientY - sy)); board.style.width = d.frame.w + 'px'; board.style.height = d.frame.h + 'px'; }, up: render }; return; }
+      if (!entEl) {
+        if (state.variant !== 'B') { d.sel = null; d.multi = new Set(); render(); return; }
+        const sx = e.clientX, sy = e.clientY, m = document.createElement('div'); m.className = 'marquee'; document.body.append(m);
+        drag = {
+          move(ev) { Object.assign(m.style, { left: Math.min(sx, ev.clientX) + 'px', top: Math.min(sy, ev.clientY) + 'px', width: Math.abs(ev.clientX - sx) + 'px', height: Math.abs(ev.clientY - sy) + 'px' }); },
+          up(ev) {
+            m.remove(); const r = { l: Math.min(sx, ev.clientX), t: Math.min(sy, ev.clientY), r: Math.max(sx, ev.clientX), b: Math.max(sy, ev.clientY) };
+            d.multi = new Set(d.top.filter((t) => { const q = board.querySelector(`[data-entry="${t.id}"]`).getBoundingClientRect(); return q.left < r.r && q.right > r.l && q.top < r.b && q.bottom > r.t; }).map((t) => t.id));
+            d.sel = d.multi.size === 1 ? d.top.find((t) => d.multi.has(t.id)).node.id : null; render();
+          },
+        };
+        return;
+      }
+      const entry = d.top.find((t) => t.id === entEl.dataset.entry);
+      if (e.shiftKey) { d.multi.has(entry.id) ? d.multi.delete(entry.id) : d.multi.add(entry.id); d.sel = null; render(); return; }
+      const inner = e.target.closest('[data-id]'), innerF = inner && entEl.contains(inner) && inner.dataset.id !== entry.node.id ? findNode(inner.dataset.id, d) : null;
+      const child = innerF && (innerF.node.t === 'leaf' || innerF.node.ctype) ? innerF.node : null;
+      const sx = e.clientX, sy = e.clientY, o = { x: entry.x, y: entry.y, w: entry.w, h: entry.h };
+      let moved = false, g = null, op = null;
+      const childEl = child && board.querySelector(`[data-id="${child.id}"]`);
+      drag = {
+        move(ev) {
+          const dx = Math.round(ev.clientX - sx), dy = Math.round(ev.clientY - sy);
+          if (!moved && Math.hypot(dx, dy) > 4) { moved = true; if (child) { g = ghost(typeLabel(child)); childEl.classList.add('dragging-src'); } }
+          if (!moved) return;
+          if (rh) { entry.w = Math.max(40, o.w + dx); entEl.style.width = entry.w + 'px'; if (entry.node.t === 'leaf') { entry.h = Math.max(12, o.h + dy); entEl.style.height = entry.h + 'px'; } return; }
+          if (child) { placeGhost(g, ev); op = dropAt(ev.clientX, ev.clientY, childEl, child.id); showDrop(op, ev.clientX, ev.clientY); return; }
+          entry.x = o.x + dx; entry.y = o.y + dy; entEl.style.left = entry.x + 'px'; entEl.style.top = entry.y + 'px';
+          const s = slotAt(ev.clientX, ev.clientY, entEl); clearInd(); document.querySelectorAll('[data-slot].hot').forEach((x) => x.classList.remove('hot'));
+          if (s) { op = dropAt(ev.clientX, ev.clientY, entEl); showDrop(op, ev.clientX, ev.clientY); } else op = null;
+        },
+        up() {
+          clearInd(); g?.remove();
+          if (!moved) { d.sel = child ? child.id : entry.node.id; d.multi = new Set([entry.id]); return render(); }
+          if (rh) return render();
+          if (child) { if (!op) return render(); const r = childEl.getBoundingClientRect(); flip(() => { detach(child.id, d); applyDrop(op, child, d, Math.round(r.width)); render(); }); return; }
+          if (op && op.type === 'slot') { flip(() => { d.top.splice(d.top.indexOf(entry), 1); applyDrop(op, entry.node, d, entry.w); render(); }); return; }
+          render();
+        },
+      };
+    }
+
+    /* =================== round 2: grouping (B) and locks (C) =================== */
+    function groupOptions(d) {
+      const items = itemsOf(d).filter((i) => d.multi.has(i.id)); if (items.length < 2) return [];
+      return feasible(items).map((o) => { const ctx = { why: [], n: 500 }, node = build(items, o, ctx); return { dir: o.dir, node, score: scoreOf(node), why: ctx.why, items }; }).sort((a, b) => b.score - a.score);
+    }
+    function groupAs(d, opt) {
+      const b = bbox(opt.items), node = opt.node;
+      Object.assign(node, { id: uid('f'), ctype: 'group', locked: true, slot: 'items', cls: 'group' });
+      flip(() => { d.top = d.top.filter((t) => !d.multi.has(t.id)); d.top.push(ent(node, Math.round(b.x), Math.round(b.y), Math.round(b.w))); d.multi = new Set(); d.sel = node.id; render(); });
+    }
+    function unwrap(d, f) {
+      const board = $('board'), br = board.getBoundingClientRect();
+      const kids = f.node.children.map((c) => { const r = board.querySelector(`[data-id="${c.id}"]`)?.getBoundingClientRect(); delete c.pin; return ent(c, Math.round(r.left - br.left), Math.round(r.top - br.top), Math.round(r.width), Math.round(r.height)); });
+      flip(() => { if (f.parent) f.parent.children.splice(f.parent.children.indexOf(f.node), 1); else d.top.splice(d.top.indexOf(f.entry), 1); d.top.push(...kids); d.sel = null; render(); });
+    }
+    function nodeInApplied(id) { const c = D().cands[D().pick]; let r = null; (function w(n) { if (n.id === id) r = n; (n.children || []).forEach(w); })(c.root); return r; }
+    function setLock(d, n, patch) {
+      const key = [...n.members].sort().join(',');
+      let l = d.locks.find((x) => x.key === key);
+      if (!l) { l = { key, ids: new Set(n.members), dir: n.dir }; d.locks.push(l); }
+      Object.assign(l, patch);
+      flip(() => render());
+      if (state.menu) openMenu(state.menu);
+    }
+    function openMenu(id) {
+      document.querySelector('.pop')?.remove(); state.menu = id;
+      const n = nodeInApplied(id); if (!n) return;
+      const tag = [...document.querySelectorAll('.lay-tag.btn')].find((b) => b.dataset.v === id), r = (tag || $('board')).getBoundingClientRect();
+      const p = document.createElement('div'); p.className = 'pop'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Alternatives for this frame');
+      const lock = D().locks.find((l) => l.key === [...n.members].sort().join(','));
+      p.innerHTML = `<h4>${n.members.length} boxes · ${esc(frameLabel(n))}</h4><p class="hint">Other ways to read the same boxes, best first. Picking one locks it; everything around it re-infers.</p>
+    ${n.alts.map((a) => `<button type="button" class="opt flat ${a.dir === n.dir ? 'on' : ''}" data-act="c-alt" data-v="${id}|${a.dir}"><span><b>${esc(a.summary)}</b><small>${a.dir === n.dir ? 'current' : { column: 'cut into rows', row: 'cut into columns', grid: 'shared columns', layer: 'stacked on the largest', abs: 'keep positions' }[a.dir]}</small></span><span class="pc">${pct(a.score)}</span></button>`).join('')}
+    ${n.dir === 'row' || n.dir === 'column' || n.dir === 'grid' ? `<div class="field"><label>Gap</label><div class="seg">${[null, 'xs', 'sm', 'md', 'lg', 'xl'].map((t) => `<button type="button" class="${(n.gap ?? null) === t ? 'on' : ''}" data-act="c-gap" data-v="${id}|${t ?? ''}">${t ? TOKPX[t] : 0}</button>`).join('')}</div></div>` : ''}
+    ${n.dir === 'row' || n.dir === 'column' ? `<div class="field"><label>Align</label><div class="seg">${['start', 'center', 'end', 'stretch'].map((a) => `<button type="button" class="${n.align === a ? 'on' : ''}" data-act="c-align" data-v="${id}|${a}">${a}</button>`).join('')}</div></div>` : ''}
+    <div class="field"><label></label><div class="seg"><button type="button" class="${lock ? 'on' : ''}" data-act="c-lock" data-v="${id}">${lock ? '🔒 Locked · unlock' : '🔓 Lock as is'}</button></div></div>`;
+      Object.assign(p.style, { left: Math.min(innerWidth - 400, r.left) + 'px', top: r.bottom + 6 + 'px' });
+      document.body.append(p);
+    }
+
+    /* =================== round 2: panel =================== */
+    function slotsIn(n) { const out = []; (function w(x) { if (x.t === 'frame') { if (x.slot) out.push(x); x.children.forEach(w); } })(n); return out; }
+    function inspector(d) {
+      const f = d.sel && findNode(d.sel, d);
+      if (!f) return `<div class="sec"><h3>Inspector</h3><p class="hint">${{ A: 'Drop a <b>container</b>, then drop primitives into its slot: their layout is the container\'s, exactly. Loose boxes are the only thing HEO infers.', B: '<b>Drag a marquee</b> or shift-click to select a few boxes. HEO suggests a layout for just those.', C: 'Click a frame tag on the block to see the other ways HEO could read it.' }[state.variant]}</p></div>`;
+      const n = f.node, where = f.parent ? `in ${typeLabel(findNode(f.entry.node.id, d).node)} › ${f.parent.slot || 'inner'}` : 'loose, position inferred';
+      if (n.t === 'leaf') return `<div class="sec"><h3>${KIND[n.kind].label} <span class="dim">${esc(where)}</span></h3>${n.text != null ? `<div class="field"><label>Text</label><input type="text" data-k="text" value="${esc(n.text)}"></div>` : ''}<div class="field"><label></label><div class="seg"><button type="button" data-act="remove">Remove</button></div></div></div>`;
+      const seg = (act, opts, cur, fmt = (x) => x) => `<div class="seg">${opts.map((o) => `<button type="button" class="${cur === o ? 'on' : ''}" data-act="${act}" data-v="${o ?? ''}">${fmt(o)}</button>`).join('')}</div>`;
+      const slots = slotsIn(n);
+      return `<div class="sec"><h3>${esc(typeLabel(n))} <span class="dim">${n.ctype ? 'container' : 'frame'} · ${esc(where)}</span></h3>
+    <div class="field"><label>Layout</label>${seg('f-dir', ['column', 'row', 'grid'], n.dir)}</div>
+    ${n.dir === 'grid' ? `<div class="field"><label>Columns</label>${seg('f-cols', [2, 3, 4], n.cols)}</div>` : ''}
+    <div class="field"><label>Gap</label>${seg('f-gap', [null, 'xs', 'sm', 'md', 'lg'], n.gap ?? null, (t) => (t ? TOKPX[t] : 0))}</div>
+    ${n.dir !== 'grid' ? `<div class="field"><label>Align</label>${seg('f-align', ['start', 'center', 'end', 'stretch'], n.align || 'stretch')}</div>` : ''}
+    <div class="field"><label>Slots</label><span class="ro">${slots.length ? slots.map((s) => `<b>${s.slot}</b> · ${s.children.length} item${s.children.length === 1 ? '' : 's'}`).join('<br>') : 'none'}</span></div>
+    <div class="save"><h4>Save as primitive</h4><input type="text" data-k="save-name" value="${esc(d.saving?.name ?? (n.ctype === 'group' ? 'Stat row' : typeLabel(n) + ' copy'))}" aria-label="Primitive name">
+      <label class="ro">Slot <select data-k="save-slot">${[...slots.map((s) => s.slot), 'none'].map((s) => `<option ${d.saving?.slot === s ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
+      <span class="ro">The current content becomes the default content. Drop it again and its slot takes new items.</span>
+      <button type="button" class="primary-btn" data-act="save-prim">Save to My primitives</button></div>
+    <div class="field"><label></label><div class="seg"><button type="button" data-act="unwrap">${n.ctype === 'group' ? 'Ungroup' : 'Unwrap'}</button><button type="button" data-act="remove">Remove</button></div></div></div>`;
+    }
+    function candCards(d) {
+      return d.cands.map((x, i) => {
+        const t = gen(x.root, `t${i}-b`, { maxW: d.frame.w });
+        return `<div class="cand ${d.mode === 'applied' && d.pick === i ? 'on' : ''}" role="button" tabindex="0" data-act="apply" data-v="${i}">
+      <span class="thumb"><span class="thumb-in page" style="width:${d.frame.w}px;transform:scale(${140 / d.frame.w})"><style>${t.css}</style>${t.html}</span></span>
+      <span class="cand-body"><b>${esc(x.name)}</b><span class="sum">${esc(summary(x.root))}</span><span class="meter"><i style="width:${pct(x.score)}"></i></span>
+      <span class="meta">${pct(x.score)} fit · ${x.overflow ? '<em class="bad">overflows at 340px</em>' : '<em class="good">reflows to 340px</em>'}</span></span></div>`;
+      }).join('');
+    }
+    function groupSec(d) {
+      const opts = groupOptions(d); if (!opts.length) return '';
+      return `<div class="sec"><h3>Group ${d.multi.size} selected as</h3>${opts.map((o, i) => {
+        const t = gen(o.node, `gp${i}`, { bare: true }); const w = bbox(o.items).w;
+        return `<button type="button" class="opt" data-act="group" data-v="${i}"><span class="thumb"><span class="thumb-in page" style="width:${Math.round(w)}px;transform:scale(${Math.min(1, 96 / w)})"><style>${t.css}</style>${t.html}</span></span><span><b>${esc(summary(o.node))}</b><small>${trimWords(o.why[0], 96)}</small></span><span class="pc">${pct(o.score)}</span></button>`;
+      }).join('')}
+    <p class="hint">Accepting makes a locked container: its items lay out by its CSS from then on.</p></div>`;
+    }
+    function framesSec(d) {
+      const c = d.cands[d.pick]; if (!c) return '';
+      const rows = []; (function w(n, depth) { if (n.t !== 'frame' || n.ctype) return; if (n.members) { const lock = d.locks.find((l) => l.key === [...n.members].sort().join(',')); rows.push(`<div class="frow" style="padding-left:${depth * 12}px"><span><b>${esc(frameLabel(n))}</b> <span class="dim">· ${n.members.length} boxes</span></span><button type="button" class="lockbtn ${lock ? 'on' : ''}" data-act="c-lock" data-v="${n.id}" aria-pressed="${!!lock}">${lock ? '🔒 locked' : '🔓 lock'}</button><div class="chips">${n.alts.map((a) => `<button type="button" class="chip ${a.dir === n.dir ? 'on' : ''}" data-act="c-alt" data-v="${n.id}|${a.dir}">${{ column: 'Column', row: 'Row', grid: 'Grid', layer: 'Layer', abs: 'Absolute' }[a.dir]} ${pct(a.score)}</button>`).join('')}</div></div>`); } n.children.forEach((k) => w(k, depth + 1)); })(c.root, 0);
+      return `<div class="sec"><h3>Frames HEO inferred</h3>${rows.join('')}<p class="hint">Containers you placed are never re-read. Locks survive edits to the sketch.</p></div>`;
+    }
+    function renderPanel(d) {
+      const c = d.cands[d.pick], code = c ? gen(c.root, 'block', { code: true, maxW: d.frame.w }) : { html: '', css: '' };
+      const why = c ? `<div class="sec"><h3>How HEO read it <span class="dim">· ${esc(c.name)}</span></h3><ol class="why">${(c.root.why || []).map((w) => `<li>${w}</li>`).join('')}</ol></div>` : '';
+      const struct = `<div class="sec"><h3>Top-level structure</h3><div class="cands">${candCards(d)}</div></div>`;
+      const parts = { A: () => [inspector(d), struct, why], B: () => [d.multi.size > 1 ? groupSec(d) : inspector(d), struct], C: () => [d.mode === 'applied' ? framesSec(d) : inspector(d), struct, why] }[state.variant]();
+      $('panel').innerHTML = parts.join('') + codeSec({ html: code.html, css: code.css }) + '<div class="sec"><pre class="state" id="state"></pre></div>';
+      const tree = (n) => (n.t === 'leaf' ? n.kind : { [(n.ctype ? n.ctype + ':' : '') + n.dir + (n.slot ? `[slot ${n.slot}]` : '')]: n.children.map(tree) });
+      showState({ variant: state.variant, mode: d.mode, sel: d.sel, multi: [...d.multi], top: d.top.map((e) => ({ at: `${e.x},${e.y} ${e.w}×${e.h}`, node: tree(e.node) })), locks: d.locks.map((l) => ({ dir: l.dir, n: l.ids.size, gap: l.gap, align: l.align })), structure: c && summary(c.root), mine: MINE.map((m) => m.label + ' (' + m.slotHint + ')') });
+    }
+    function groupPop(d) {
+      document.querySelector('.pop.grp')?.remove();
+      if (state.variant !== 'B' || d.mode !== 'sketch' || d.multi.size < 2) return;
+      const opts = groupOptions(d).slice(0, 3), els = [...d.multi].map((id) => $('board').querySelector(`[data-entry="${id}"]`).getBoundingClientRect());
+      const r = { left: Math.min(...els.map((x) => x.left)), bottom: Math.max(...els.map((x) => x.bottom)) };
+      const p = document.createElement('div'); p.className = 'pop grp'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Group suggestions');
+      p.innerHTML = `<h4>Group ${d.multi.size} boxes as</h4>${opts.map((o, i) => `<button type="button" class="opt flat ${i === 0 ? 'on' : ''}" data-act="group" data-v="${i}"><span><b>${esc(summary(o.node))}</b><small>${esc(trimWords(o.why[0], 80))}</small></span><span class="pc">${pct(o.score)}</span></button>`).join('')}`;
+      Object.assign(p.style, { left: Math.min(innerWidth - 400, r.left) + 'px', top: r.bottom + 10 + 'px' });
+      document.body.append(p);
+    }
+
+    /* =================== round 2: wiring =================== */
+    function mount() { $('app').innerHTML = `<aside class="rail" id="rail" aria-label="Library"></aside><section class="stage" id="stage" aria-label="Canvas"></section><aside class="panel" id="panel" aria-label="Inspector and code"></aside>`; }
+    function render() {
+      const d = D(); document.querySelector('.pop')?.remove();
+      renderRail(); renderStage(d); renderPanel(d); groupPop(d);
+      const v = VARIANTS.find((x) => x.k === state.variant);
+      $('proto-label').textContent = `${v.k} — ${v.name}`; $('vname').textContent = v.k; $('q').textContent = v.q;
+    }
+    function go(step) {
+      const i = VARIANTS.findIndex((v) => v.k === state.variant);
+      state.variant = VARIANTS[(i + step + VARIANTS.length) % VARIANTS.length].k; state.menu = null;
+      const url = new URL(location.href); url.searchParams.set('variant', state.variant); history.replaceState(null, '', url);
+      clearInd(); mount(); render();
+    }
+    function readBack(d) {
+      const root = $('board').querySelector('article'); if (!root) return; const rr = root.getBoundingClientRect();
+      d.top.forEach((e) => { const el = root.querySelector(`[data-id="${e.node.id}"]`); if (!el) return; const r = el.getBoundingClientRect(); Object.assign(e, { x: Math.round(r.left - rr.left), y: Math.round(r.top - rr.top), w: Math.round(r.width), h: Math.round(r.height) }); });
+      d.frame = { w: Math.round(rr.width), h: Math.round(rr.height) };
+    }
+    document.addEventListener('pointerdown', (e) => { if (e.button !== 0 || !e.target.closest('main') || e.target.closest('[data-act], input, select')) return; down(e); });
+    document.addEventListener('pointermove', (e) => drag?.move?.(e));
+    document.addEventListener('pointerup', (e) => { const x = drag; drag = null; x?.up?.(e); });
+    document.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-act]'); if (!e.target.closest('.pop') && !a) { document.querySelector('.pop:not(.grp)')?.remove(); state.menu = null; }
+      if (!a) return;
+      const d = D(), v = a.dataset.v, f = d.sel && findNode(d.sel, d);
+      const edit = (fn) => flip(() => { fn(); render(); });
+      switch (a.dataset.act) {
+        case 'code-tab': state.codeTab = v; render(); break;
+        case 'copy': navigator.clipboard?.writeText(state.lastCode); toast('Copied'); break;
+        case 'apply': flip(() => { d.mode = 'applied'; d.pick = +v; d.sel = null; d.multi = new Set(); render(); }); break;
+        case 'to-sketch': flip(() => { readBack(d); d.mode = 'sketch'; render(); }); break;
+        case 'f-dir': edit(() => { f.node.dir = v; if (v === 'grid') f.node.cols ||= 2; }); break;
+        case 'f-cols': edit(() => { f.node.cols = +v; }); break;
+        case 'f-gap': edit(() => { f.node.gap = v || null; }); break;
+        case 'f-align': edit(() => { f.node.align = v; }); break;
+        case 'remove': edit(() => { detach(f.node.id, d); d.sel = null; }); break;
+        case 'unwrap': if (f.parent) edit(() => { f.parent.children.splice(f.parent.children.indexOf(f.node), 1, ...f.node.children); }); else unwrap(d, f); break;
+        case 'save-prim': {
+          const name = (d.saving?.name ?? $('panel').querySelector('[data-k="save-name"]').value).trim() || 'My primitive';
+          const slot = $('panel').querySelector('[data-k="save-slot"]').value, tpl = clone(f.node);
+          (function w(n) { if (n.t === 'frame') { if (n.slot && n.slot !== slot) delete n.slot; n.children.forEach(w); } })(tpl);
+          delete tpl.ctype; delete tpl.members; tpl.cls = slugify(name);
+          MINE.push({ id: 'u' + (MINE.length + 1), label: name, glyph: name[0].toUpperCase(), slotHint: slot === 'none' ? 'no slot' : 'slot: ' + slot, w: f.entry.w, tpl });
+          d.saving = null; render(); toast(`Saved <b>${esc(name)}</b> to My primitives · ${slot === 'none' ? 'no slot' : 'slot: ' + esc(slot)}`); break;
+        }
+        case 'group': groupAs(d, groupOptions(d)[+v]); break;
+        case 'c-menu': e.stopPropagation(); openMenu(v); break;
+        case 'c-alt': { const [id, dir] = v.split('|'); setLock(d, nodeInApplied(id), { dir }); break; }
+        case 'c-gap': { const [id, t] = v.split('|'), n = nodeInApplied(id); setLock(d, n, { dir: n.dir, gap: t || null }); break; }
+        case 'c-align': { const [id, al] = v.split('|'), n = nodeInApplied(id); setLock(d, n, { dir: n.dir, align: al }); break; }
+        case 'c-lock': { const n = nodeInApplied(v), key = [...n.members].sort().join(','), i = d.locks.findIndex((l) => l.key === key); if (i >= 0) { d.locks.splice(i, 1); flip(() => render()); if (state.menu) openMenu(state.menu); } else setLock(d, n, { dir: n.dir }); break; }
+      }
+    });
+    const trimWords = (h, n) => { const t = (h || '').replace(/<[^>]+>/g, ''); return t.length <= n ? t : t.slice(0, t.lastIndexOf(' ', n)) + '…'; };
+    const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'primitive';
+    document.addEventListener('input', (e) => {
+      const k = e.target.dataset.k, d = D(); if (!k) return;
+      if (k === 'text') { findNode(d.sel, d).node.text = e.target.value; renderStage(d); }
+      if (k === 'save-name') d.saving = { ...(d.saving || {}), name: e.target.value };
+      if (k === 'save-slot') d.saving = { ...(d.saving || {}), slot: e.target.value };
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { document.querySelector('.pop')?.remove(); state.menu = null; clearInd(); return; }
+      if (document.activeElement?.matches('input, textarea, select, [contenteditable]')) return;
+      const t = e.target, d = D();
+      if ((e.key === 'Enter' || e.key === ' ') && t.matches?.('[role=button][data-act]')) { e.preventDefault(); t.click(); return; }
+      if ((e.key === 'Enter' || e.key === ' ') && t.matches?.('[data-src]')) {
+        e.preventDefault(); const s = JSON.parse(t.dataset.src), f = d.sel && findNode(d.sel, d);
+        if (d.mode === 'applied') { readBack(d); d.mode = 'sketch'; }
+        const op = f && f.node.slot ? { type: 'slot', frame: f.node, index: f.node.children.length } : { type: 'loose', bx: 40 + widthOf(s) / 2, by: Math.min(d.frame.h - 40, 40 + Math.max(0, ...d.top.map((x) => x.y + x.h))) };
+        flip(() => { applyDrop(op, makeFrom(s), d, widthOf(s)); render(); }); return;
+      }
+      if (e.key === 'Enter' && d.mode === 'sketch' && d.cands.length) { e.preventDefault(); flip(() => { d.mode = 'applied'; d.pick = 0; render(); }); return; }
+      if ((e.key === 'Backspace' || e.key === 'Delete') && d.sel && d.mode === 'sketch') { flip(() => { detach(d.sel, d); d.sel = null; render(); }); return; }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') go(e.key === 'ArrowLeft' ? -1 : 1);
+    });
+    document.querySelectorAll('.proto-bar [data-step]').forEach((b) => b.addEventListener('click', () => go(+b.dataset.step)));
+    $('theme').addEventListener('click', () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = state.theme; });
+    addEventListener('resize', () => { if (drag) return; render(); runSim(); });
+
+    /* ---- boot + screenshot presets ---- */
+    seedDocs();
+    if (params.get('mode') === 'applied') D().mode = 'applied';
+    const sim = params.get('sim');
+    function runSim() {
+      if (!sim) return; const d = D();
+      if (sim === 'save') { d.sel = d.top[0].node.id; d.mode = 'sketch'; d.saving = { name: 'Pricing card', slot: 'items' }; render(); }
+      if (sim === 'group') { d.mode = 'sketch'; d.multi = new Set(d.top.filter((t) => t.node.kind === 'stat').map((t) => t.id)); render(); }
+      if (sim === 'grouped') { d.mode = 'sketch'; d.multi = new Set(d.top.filter((t) => t.node.kind === 'stat').map((t) => t.id)); groupAs(d, groupOptions(d)[0]); d.multi = new Set(d.top.filter((t) => t.node.kind === 'button' || t.node.kind === 'link').map((t) => t.id)); groupAs(d, groupOptions(d)[0]); d.mode = 'applied'; render(); }
+      if (sim === 'menu') { d.mode = 'applied'; render(); openMenu(d.cands[0].root.id); }
+      if (sim === 'relock' && !d.locks.length) { d.mode = 'applied'; render(); const root = d.cands[0].root; const alt = root.alts.find((a) => a.dir !== root.dir && a.dir !== 'abs'); if (alt) setLock(d, root, { dir: alt.dir }); }
+    }
+    mount(); render(); runSim();
+    if (params.get('shot')) $('out').textContent = 'RESULTS:{"ok":true}:END';
+  </script>
+</body>
+
+</html>

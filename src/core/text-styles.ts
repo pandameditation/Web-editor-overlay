@@ -152,6 +152,33 @@ export function storedTextEffect(name: string, effect: string, declarations: Rec
 }
 
 /**
+ * Whether an existing class can become a text style as it is: not one already, and every
+ * declaration it makes is typography (custom properties aside), at least one of them. A class that
+ * also lays out or paints a box (a margin, a background) is a component's class, not a text style:
+ * offering it would make picking the style move or paint the text it is applied to.
+ */
+export function isTextStyleCandidate(entry: Pick<DesignClass, 'declarations'> | undefined | null): boolean {
+  if (!entry || isTextStyle(entry)) return false;
+  const properties = Object.entries(entry.declarations)
+    .filter(([property, value]) => !property.startsWith('--') && value.trim())
+    .map(([property]) => property);
+  return properties.length > 0 && properties.every((property) => isTypography(property));
+}
+
+/** The name a class imported as a text style gets: its label, else its class without "text-". */
+export function importedTextStyleName(entry: Pick<DesignClass, 'name' | 'label'>, taken: readonly string[]): string {
+  const fromClass = entry.name.replace(/^text-/, '').replace(/[-_]+/g, ' ').trim() || entry.name;
+  const base = (entry.label?.trim() || fromClass.charAt(0).toUpperCase() + fromClass.slice(1));
+  const used = new Set(taken.map((one) => one.trim().toLowerCase()));
+  if (!used.has(base.toLowerCase())) return base;
+  for (let n = 2; n < 100; n += 1) {
+    const candidate = `${base} ${n}`;
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
+  return `${base} ${Date.now().toString(36)}`;
+}
+
+/**
  * A name proposed for saving: the style it came from with " alt", or "Text style", made unique
  * against the names already taken (case-insensitively, as the dialog matches them).
  */

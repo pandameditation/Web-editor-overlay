@@ -519,7 +519,8 @@ window.runA11yContrast = async ({ passes }) => {
       input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
       await ui();
       await measureInteractive([
-        { name: 'tree.clearFilter', component: C, file: `${F}:283`, cat: 'kill', kind: 'icon', min: 3, label: true, host: button('.btn', 'Clear filter', 'heo-tree-panel') },
+        // The shared search field's own clear button now, inside the field rather than beside it.
+        { name: 'tree.clearFilter', component: 'search-field', file: 'src/ui/controls/search-field.ts:398', cat: 'kill', kind: 'icon', min: 3, label: true, host: button('.mini', 'Clear filter elements', 'heo-tree-panel') },
       ]);
       input.value = '';
       input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));

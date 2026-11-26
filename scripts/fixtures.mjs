@@ -92,6 +92,7 @@ export const FIXTURES = [
   { page: 'test/turn-into.html', budget: 60000, weight: 3500 },
   { page: 'test/form-errors.html', budget: 60000, weight: 2000 },
   { page: 'test/picture-heads.html', budget: 60000, weight: 4000 },
+  { page: 'test/text-style-import.html', budget: 60000, weight: 3000 },
   { page: 'test/settings-draft.html', budget: 60000, weight: 5900 },
   { page: 'test/design-files.html', budget: 45000, weight: 2600, fast: true },
   { page: 'test/shadow-editor.html', budget: 60000, weight: 17100 },

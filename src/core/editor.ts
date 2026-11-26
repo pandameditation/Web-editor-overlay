@@ -87,15 +87,19 @@ import {
   wrapsInline,
 } from './text-effects.js';
 import {
+  importedTextStyleName,
   isTextEffectStyle,
   isTextStyle,
+  isTextStyleCandidate,
   isTypography,
   sortTextStyles,
   storedTextEffect,
   storedTextStyle,
   TEXT_EFFECT_MARKER,
+  TEXT_STYLE_MARKER,
   TEXT_STYLE_ORDER,
   textStyleClass,
+  textStyleMarker,
   textStyleName,
   textStyleOrder,
 } from './text-styles.js';
@@ -2986,6 +2990,27 @@ export class EditorEngine {
     });
     this.#bumpRevision();
     return entry.name;
+  }
+
+  /**
+   * An existing class, made a text style as it is (Tokens' "Import as text style"): its marker,
+   * named after it, and its place last once the list has one, written where the class is declared
+   * like any other declaration. Its typography is left alone, so whatever already wears the class
+   * looks the same. One undo step. Returns the style's name, or null for a class that cannot be one
+   * (see isTextStyleCandidate).
+   */
+  importTextStyle(className: string): string | null {
+    const entry = this.classes.get(className);
+    if (!entry || !isTextStyleCandidate(entry)) return null;
+    const name = importedTextStyleName(entry, this.textStyles().map((one) => one.name));
+    const order = this.#nextTextStyleOrder();
+    const label = `Import .${className} as a text style`;
+    this.#asOneEntry(label, () => {
+      this.setClassDeclaration(className, TEXT_STYLE_MARKER, textStyleMarker(name), undefined, label);
+      if (order !== null) this.setClassDeclaration(className, TEXT_STYLE_ORDER, String(order), undefined, label);
+    });
+    this.#bumpRevision();
+    return name;
   }
 
   /**

@@ -33,7 +33,7 @@ import '../controls/section.js';
 import '../controls/value-field.js';
 import { buildSuggestions, valueKindFor } from '../suggestions.js';
 import { shownTypographyRows } from './styles/typography.js';
-import { isTypography, textStyleDeclarations, textStyleMarker, TEXT_EFFECT_MARKER, TEXT_STYLE_MARKER, TEXT_STYLE_ORDER } from '../../core/text-styles.js';
+import { isTextStyleCandidate, isTypography, textStyleDeclarations, textStyleMarker, TEXT_EFFECT_MARKER, TEXT_STYLE_MARKER, TEXT_STYLE_ORDER } from '../../core/text-styles.js';
 import { CSS_PROPERTIES } from '../../core/css.js';
 import { EDITABLE_STATES, slotForMedia, slotsWith, type SizeSlot } from '../../core/breakpoints.js';
 import { normalizeMedia } from '../../core/rules.js';
@@ -1467,6 +1467,9 @@ export class HeoTokensPanel extends HeoElement {
       .filter(([property]) => !property.startsWith('--') && property !== 'line-height')
       .map(([property, value]) => `${property}:${property === 'font-size' ? `min(20px, ${value})` : value.replace(/[;{}<>]/g, '')}`)
       .join(';');
+    // Classes that can be imported as they are, matching what is typed; the one it names exactly.
+    const importable = this.#importableClasses(this.textStyleDraft);
+    const exact = this.#importTarget(this.textStyleDraft);
     return html`<heo-section
       pictured
       style=${this.#hue('text-styles')}
@@ -1480,13 +1483,20 @@ export class HeoTokensPanel extends HeoElement {
       <heo-value-field
         data-text-style-create
         style="margin-bottom:8px"
-        field-label="Find or create a text style"
+        field-label="Find, create or import a text style"
         leading-icon="search"
         clearable
         chevron-hidden
-        action="Create text style"
-        action-icon="plus"
-        placeholder="find or create a text style"
+        action=${exact ? 'Import as text style' : 'Create text style'}
+        action-icon=${exact ? 'download' : 'plus'}
+        placeholder="find, create, or import a class…"
+        .suggestions=${importable.map((entry) => ({
+          value: `.${entry.name}`,
+          label: `.${entry.name}`,
+          hint: this.#classLook(entry),
+          group: 'Import a class as a text style',
+          icon: 'download',
+        }))}
         .value=${this.textStyleDraft}
         @value-input=${(event: CustomEvent<{ value: string }>) => {
         this.textStyleDraft = event.detail.value;
@@ -1559,12 +1569,34 @@ export class HeoTokensPanel extends HeoElement {
             </div>`)}
           </div>`
         : draft
-          ? this.#renderCreateOffer(
-            this.textStyleDraft,
-            createTextStyleLabel(this.textStyleDraft),
-            CREATE_TEXT_STYLE_TITLE,
-            () => this.#createTextStyle(this.textStyleDraft),
-          )
+          ? exact
+            // It names a class that can be a text style: the offer is to import it, not to make another.
+            ? html`<div class="empty create" data-create-offer>
+                <p>No text style is called <strong>${this.textStyleDraft.trim()}</strong>, but the class <strong>.${exact.name}</strong> can be one.</p>
+                <button class="btn sm" type="button" data-import-text-style=${exact.name}
+                  title="Make this class a text style as it is: what already wears it looks the same"
+                  @click=${() => this.#importTextStyle(exact.name)}>
+                  ${icon('download', 12)} Import as text style
+                </button>
+              </div>`
+            : importable.length
+              ? html`<div class="empty create" data-create-offer>
+                  <p>Nothing matches <strong>${this.textStyleDraft.trim()}</strong>.</p>
+                  ${importable.slice(0, 3).map((entry) => html`<button class="btn sm" type="button" data-import-text-style=${entry.name}
+                    title="Make this class a text style as it is: what already wears it looks the same"
+                    @click=${() => this.#importTextStyle(entry.name)}>
+                    ${icon('download', 12)} Import .${entry.name} as text style
+                  </button>`)}
+                  <button class="btn sm" type="button" title=${CREATE_TEXT_STYLE_TITLE} @click=${() => this.#createTextStyle(this.textStyleDraft)}>
+                    ${icon(CREATE_ICON, 12)} ${createTextStyleLabel(this.textStyleDraft)}
+                  </button>
+                </div>`
+              : this.#renderCreateOffer(
+                this.textStyleDraft,
+                createTextStyleLabel(this.textStyleDraft),
+                CREATE_TEXT_STYLE_TITLE,
+                () => this.#createTextStyle(this.textStyleDraft),
+              )
           : html`<p class="hint" style="margin:0">No text styles yet. Create one above, or style a text in Styles and save it from Typography.</p>`}
       ${picked ? this.#renderTextStyleEditor(picked.entry, picked.name, picked.used) : nothing}
     </heo-section>`;
@@ -1727,10 +1759,59 @@ export class HeoTokensPanel extends HeoElement {
     this.editor.reorderTextStyles(order);
   }
 
-  /** "Find or create": an exact name opens that style; anything else new is created and opened. */
+  /**
+   * The classes that can be imported as text styles (isTextStyleCandidate), matching what is typed
+   * (by class name, a leading dot or not), the closest first.
+   */
+  #importableClasses(typed: string): DesignClass[] {
+    const needle = typed.trim().replace(/^\./, '').toLowerCase();
+    return this.editor.classes.list()
+      .filter((entry) => isTextStyleCandidate(entry))
+      .filter((entry) => !needle || entry.name.toLowerCase().includes(needle))
+      .sort((a, b) => a.name.toLowerCase().indexOf(needle) - b.name.toLowerCase().indexOf(needle) || a.name.localeCompare(b.name));
+  }
+
+  /** The importable class what is typed names exactly (".lead" or "lead"), unless a style has that name. */
+  #importTarget(typed: string): DesignClass | null {
+    const text = typed.trim();
+    const name = text.replace(/^\./, '');
+    if (!name || this.editor.textStyles().some((one) => one.name.toLowerCase() === text.toLowerCase())) return null;
+    const entry = this.editor.classes.get(name);
+    return entry && isTextStyleCandidate(entry) ? entry : null;
+  }
+
+  /** What a class sets, short, for its suggestion: "24px · 700 · Georgia". */
+  #classLook(entry: DesignClass): string {
+    const values = Object.entries(entry.declarations)
+      .filter(([property, value]) => !property.startsWith('--') && value.trim())
+      .map(([, value]) => value.trim().split(',')[0]!.replace(/["']/g, ''));
+    const used = this.editor.classes.usage().get(entry.name) ?? 0;
+    return [values.slice(0, 3).join(' · '), used ? `${used}×` : ''].filter(Boolean).join(' — ');
+  }
+
+  /** Import a class as a text style, then open it in the editor, as a new style is. */
+  #importTextStyle(className: string): void {
+    const name = this.editor.importTextStyle(className);
+    if (!name) return;
+    this.editor.notify(`Imported .${className} as the text style ${name}.`, 'success');
+    this.textStyleDraft = '';
+    this.renderRoot.querySelector<HTMLElement & { reset?: (next?: string) => void }>('[data-text-style-create]')?.reset?.('');
+    this.#pickTextStyle(className);
+    openGroups.add('text-styles');
+  }
+
+  /**
+   * "Find, create or import": a name that is a style opens it; a class that can be one (picked from
+   * the list, or typed with or without its dot) is imported; anything else new is created and opened.
+   */
   #createTextStyle(raw: string): void {
     const name = raw.trim();
     if (!name) return;
+    const importing = this.#importTarget(name);
+    if (importing) {
+      this.#importTextStyle(importing.name);
+      return;
+    }
     const existing = this.editor.textStyles().find((one) => one.name.toLowerCase() === name.toLowerCase());
     const className = existing?.entry.name ?? this.editor.createTextStyle(name);
     if (!className) return;

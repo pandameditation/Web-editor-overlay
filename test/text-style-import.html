@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Import an existing class as a text style</title>
+  <style>
+    body { font: 15px/1.5 system-ui; margin: 0; padding: 32px; }
+    /* Typography only: can be a text style as it is. */
+    .lead { font-size: 21px; line-height: 1.6; font-weight: 300; }
+    /* Lays out a box as well: a component's class, never offered. */
+    .boxed { padding: 8px; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <p id="intro" class="lead">An introduction set in the lead class.</p>
+  <p id="other" class="boxed">A boxed paragraph.</p>
+  <pre id="progress">start</pre>
+  <pre id="out">pending</pre>
+  <script src="settle.js"></script>
+  <script src="../dist/html-editor-overlay.iife.js"></script>
+  <script>
+    (async () => {
+      const progress = document.getElementById('progress');
+      const results = {};
+      const deep = (selector, root = document) => {
+        const direct = root.querySelector?.(selector);
+        if (direct) return direct;
+        for (const el of root.querySelectorAll?.('*') ?? []) {
+          if (!el.shadowRoot) continue;
+          const found = deep(selector, el.shadowRoot);
+          if (found) return found;
+        }
+        return null;
+      };
+      const settle = () => HeoSettle.quiet(150);
+      const api = window.HtmlEditorOverlay.mount({ theme: 'dark', presets: false, detectScriptContent: false });
+      const engine = api.engine;
+      api.setEditing(true);
+      await engine.whenReady();
+      // A class the editor owns, typography only, beside the page's own.
+      engine.classes.upsert({ name: 'caption', declarations: { 'font-size': '12px', 'letter-spacing': '0.02em' }, origin: 'user' });
+      api.select(document.getElementById('intro'));
+      engine.setDockTab('tokens');
+      await settle();
+
+      // Re-queried on every use: the panel re-renders on every change.
+      const troot = () => deep('heo-tokens-panel').shadowRoot;
+      const section = () => troot().querySelector('heo-section[data-tokens-section="text-styles"]');
+      if (section() && !section().open) { section().shadowRoot.querySelector('.head').click(); await settle(); }
+      const field = () => troot().querySelector('[data-text-style-create]');
+      const typeIn = async (text) => {
+        field().dispatchEvent(new CustomEvent('value-input', { detail: { value: text }, bubbles: true, composed: true }));
+        await settle();
+      };
+      const offerButtons = () => Array.from(troot().querySelectorAll('[data-create-offer] button')).map((one) => one.textContent.replace(/\s+/g, ' ').trim());
+      const styleOf = (className) => engine.textStyles().find((one) => one.entry.name === className);
+
+      /* ---- 1. The field offers the classes that can be text styles, and only those ---- */
+      progress.textContent = 'offered';
+      const offered = (field()?.suggestions ?? []).map((one) => one.value);
+      results.offered = {
+        theSectionIsThere: Boolean(section()) && Boolean(field()),
+        noStyleYet: engine.textStyles().length === 0,
+        thePagesOwnClass: offered.includes('.lead'),
+        theEditorsOwnClass: offered.includes('.caption'),
+        notAClassThatLaysOutABox: Boolean(engine.classes.get('boxed')) && !offered.includes('.boxed'),
+        saysWhatItWouldDo: field()?.suggestions?.every((one) => one.group === 'Import a class as a text style'),
+      };
+
+      /* ---- 2. A class named exactly: "Create" becomes "Import as text style" ---- */
+      progress.textContent = 'named';
+      await typeIn('lead');
+      results.named = {
+        theFieldsActionImports: field()?.getAttribute('action') === 'Import as text style',
+        theOfferImports: offerButtons().length === 1 && offerButtons()[0] === 'Import as text style',
+        andDoesNotCreateAnother: !offerButtons().some((one) => /Create/.test(one)),
+      };
+      const before = getComputedStyle(document.getElementById('intro')).fontSize;
+      troot().querySelector('[data-import-text-style="lead"]')?.click();
+      await settle();
+      results.named.itIsATextStyleNow = styleOf('lead')?.name === 'Lead';
+      results.named.itsTypographyIsKept = styleOf('lead')?.entry.declarations['font-size'] === '21px' &&
+        styleOf('lead')?.entry.declarations['font-weight'] === '300';
+      results.named.whatWearsItLooksTheSame = getComputedStyle(document.getElementById('intro')).fontSize === before;
+      results.named.noNewClass = !engine.classes.get('text-lead');
+      results.named.itOpensInTheEditor = Boolean(troot().querySelector('[data-text-style-editor="lead"]'));
+      results.named.theFieldEmpties = (field()?.value ?? '') === '';
+      results.named.noLongerOffered = !(field()?.suggestions ?? []).some((one) => one.value === '.lead');
+
+      // One undo step puts the class back as it was.
+      engine.history.undo();
+      await settle();
+      results.named.undoMakesItAClassAgain = !styleOf('lead') && engine.classes.get('lead')?.declarations['font-size'] === '21px';
+      engine.history.redo();
+      await settle();
+      results.named.andRedoAStyle = Boolean(styleOf('lead'));
+
+      /* ---- 3. Picked from the list (submitted with its dot), and a part of a name ---- */
+      progress.textContent = 'picked';
+      await typeIn('cap');
+      results.picked = {
+        aPartOffersTheImportAndTheCreate: offerButtons().includes('Import .caption as text style') &&
+          offerButtons().some((one) => /Create/.test(one)),
+      };
+      field().dispatchEvent(new CustomEvent('value-submit', { detail: { value: '.caption' }, bubbles: true, composed: true }));
+      await settle();
+      results.picked.thePickIsImported = styleOf('caption')?.name === 'Caption' && !engine.classes.get('text-caption');
+
+      /* ---- 4. A class that is not typography only is made, not imported ---- */
+      progress.textContent = 'boxed';
+      await typeIn('boxed');
+      results.boxed = {
+        onlyTheCreate: offerButtons().length === 1 && /Create/.test(offerButtons()[0]) &&
+          !troot().querySelector('[data-import-text-style]'),
+        theActionCreates: field()?.getAttribute('action') === 'Create text style',
+      };
+      await typeIn('');
+
+      const failed = Object.entries(results)
+        .filter(([, group]) => group && typeof group === 'object')
+        .filter(([, group]) => Object.values(group).some((value) => value === false || value === undefined))
+        .map(([name]) => name);
+      document.getElementById('out').textContent = 'RESULTS:' + JSON.stringify({ ok: failed.length === 0, failed, ...results }, null, 1) + ':END';
+    })().catch((e) => {
+      document.getElementById('out').textContent = 'RESULTS:' + JSON.stringify({ ok: false, failed: ['threw'], error: String(e && e.stack) }) + ':END';
+    });
+  </script>
+</body>
+</html>
