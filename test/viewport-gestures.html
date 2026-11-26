@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>A size picked or previewed is shown, and a move on the page writes at that size</title>
+  <style>
+    body { font: 15px/1.5 system-ui; margin: 0; padding: 32px; }
+    .stage { position: relative; height: 420px; background: #eee; }
+    .badge { position: absolute; left: 20px; top: 30px; width: 160px; height: 80px; background: #c7d2fe; }
+    .pic { position: absolute; left: 240px; top: 40px; width: 120px; height: 90px; }
+    .note { position: absolute; top: 200px; width: 120px; height: 60px; background: #fde68a; }
+    .flow { color: #333; }
+    @media (min-width: 768px) { .flow { color: rgb(200, 0, 0); } }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <div id="badge" class="badge">Badge</div>
+    <img id="pic" class="pic" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='90'%3E%3Crect width='120' height='90' fill='%23f59e0b'/%3E%3C/svg%3E" />
+    <div id="note" class="note" style="left: 60px">Note</div>
+  </div>
+  <p id="flow" class="flow">In the flow.</p>
+  <pre id="progress">start</pre>
+  <pre id="out">pending</pre>
+  <script src="settle.js"></script>
+  <script src="../dist/html-editor-overlay.iife.js"></script>
+  <script>
+    (async () => {
+      const progress = document.getElementById('progress');
+      const results = {};
+      const deep = (selector, root = document) => {
+        const direct = root.querySelector?.(selector);
+        if (direct) return direct;
+        for (const el of root.querySelectorAll?.('*') ?? []) {
+          if (!el.shadowRoot) continue;
+          const found = deep(selector, el.shadowRoot);
+          if (found) return found;
+        }
+        return null;
+      };
+      const settle = () => HeoSettle.quiet(200);
+      const api = window.HtmlEditorOverlay.mount({ theme: 'dark', presets: false, detectScriptContent: false });
+      const engine = api.engine;
+      api.setEditing(true);
+      await engine.whenReady();
+      engine.setDockTab('styles');
+      const sroot = () => deep('heo-styles-panel').shadowRoot;
+      const strip = () => sroot().querySelector('[data-strip="panel"]');
+      const left = (el) => getComputedStyle(el).left;
+      /** A move gesture, as the page's press drives it: from inside the element by (dx, dy) screen px. */
+      const drag = async (el, dx, dy) => {
+        const r = el.getBoundingClientRect();
+        const x = r.left + 10, y = r.top + 10;
+        const started = engine.startTransform(el, 'move', null, x, y);
+        engine.updateTransform(x + dx / 1, y + dy, { shift: false, alt: false });
+        engine.endTransform();
+        await settle();
+        return started;
+      };
+      const rulesFor = (selector) => Array.from(document.styleSheets).flatMap((sheet) => {
+        try { return Array.from(sheet.cssRules); } catch { return []; }
+      }).filter((rule) => rule.media && Array.from(rule.cssRules).some((one) => one.selectorText === selector))
+        .map((rule) => ({ media: engine.viewport ? rule.conditionText : rule.media.mediaText, text: rule.cssText }));
+
+      /* ---- 1. Picking a size the page is not showing previews it where it is in effect ---- */
+      progress.textContent = 'pick';
+      api.select(document.getElementById('flow'));
+      engine.setPreviewWidth(375);
+      await settle();
+      strip()?.querySelector('[data-slot="tablet"]')?.click();
+      await settle();
+      const line = () => sroot().querySelector('.ctxline[data-ctx="size"]')?.textContent.replace(/\s+/g, ' ').trim() ?? '';
+      results.pick = {
+        thePhoneWasPreviewed: true,
+        thePreviewMovesToTheSize: engine.store.value.previewWidth === 768,
+        theSizeStaysPicked: strip()?.querySelector('[data-slot="tablet"]')?.getAttribute('aria-pressed') === 'true',
+        theLineSaysItShows: /in effect at 768px/.test(line()),
+        andThePageShowsIt: getComputedStyle(document.getElementById('flow')).color === 'rgb(200, 0, 0)',
+      };
+      strip()?.querySelector('.base')?.click();
+      await settle();
+      // At Actual too: the window here is narrower than 768px, and picking ≥768px used to stay there.
+      engine.setPreviewWidth(null);
+      await settle();
+      const wasNarrow = (engine.viewport?.renderWidth ?? innerWidth) < 768;
+      strip()?.querySelector('[data-slot="tablet"]')?.click();
+      await settle();
+      // Discriminating only where the window (or the docked room) is narrower: said in the payload.
+      results.pick.atActualTooWhenNarrower = !wasNarrow || engine.store.value.previewWidth === 768;
+      results.pickWindowWasNarrower = wasNarrow;
+      strip()?.querySelector('.base')?.click();
+      await settle();
+
+      /* ---- 2. A move while previewing a size writes at that size, in the element's own class ---- */
+      progress.textContent = 'move';
+      const badge = document.getElementById('badge');
+      api.select(badge);
+      engine.setPreviewWidth(375);
+      await settle();
+      const startedOnPhone = await drag(badge, 15, 10);
+      const onPhone = left(badge);
+      const phoneRules = rulesFor('.badge');
+      engine.setPreviewWidth(1280);
+      await settle();
+      results.move = {
+        theGestureRan: startedOnPhone,
+        movedOnThePhone: onPhone === '35px',
+        noInlineStyle: !badge.hasAttribute('style'),
+        noNewClass: badge.className === 'badge',
+        inItsOwnClassAtThatSize: phoneRules.some((one) => /\.badge \{[^}]*left: 35px/.test(one.text)),
+        theLaptopIsUntouched: left(badge) === '20px',
+      };
+      engine.history.undo();
+      await settle();
+      engine.setPreviewWidth(375);
+      await settle();
+      results.move.oneUndoTakesItBack = left(badge) === '20px';
+
+      /* ---- 3. At Actual, with no size, it is the element's inline style, as before ---- */
+      progress.textContent = 'actual';
+      engine.setPreviewWidth(null);
+      await settle();
+      await drag(badge, 6, 0);
+      results.actual = {
+        // Actual previews no size, whatever the window's width: the element's own inline style.
+        inlineAtActual: /left: 2\d(\.\d+)?px/.test(badge.getAttribute('style') ?? ''),
+      };
+      engine.history.undo();
+      await settle();
+
+      /* ---- 4. A size picked on the strip and on screen is where the move goes ---- */
+      progress.textContent = 'picked';
+      engine.setPreviewWidth(1280);
+      await settle();
+      engine.setEditCondition('tablet');
+      await drag(badge, 10, 0);
+      engine.setEditCondition('base');
+      // Written under the tablet's media: the model reads it back as an entry at that slot.
+      const tablet = engine.elementModel(badge).entries.find((entry) => entry.media && /768/.test(entry.media) &&
+        entry.declarations.some((one) => one.property === 'left'));
+      results.picked = {
+        writtenAtThePickedSize: Boolean(tablet),
+        notInline: !badge.hasAttribute('style'),
+      };
+      engine.history.undo();
+      await settle();
+
+      /* ---- 5. An inline value that would hide it moves to the class at Base, as a typed one does ---- */
+      progress.textContent = 'handoff';
+      const note = document.getElementById('note');
+      api.select(note);
+      engine.setPreviewWidth(375);
+      await settle();
+      await drag(note, 20, 0);
+      const phoneLeft = left(note);
+      engine.setPreviewWidth(1280);
+      await settle();
+      results.handoff = {
+        movedOnThePhone: phoneLeft === '80px',
+        theInlineValueIsGone: !/left/.test(note.getAttribute('style') ?? ''),
+        theLaptopKeepsItsValue: left(note) === '60px',
+      };
+      engine.history.undo();
+      await settle();
+      results.handoff.undoPutsTheInlineBack = /left: 60px/.test(note.getAttribute('style') ?? '');
+      engine.setPreviewWidth(null);
+      await settle();
+
+      /* ---- 6. The grab cursor, and an image that moves rather than being dragged out ---- */
+      progress.textContent = 'grab';
+      api.select(badge);
+      await settle();
+      const flow = document.getElementById('flow');
+      results.grab = {
+        aPositionedElementIsMarked: badge.hasAttribute('data-heo-movable'),
+        itShowsTheGrabCursor: getComputedStyle(badge).cursor === 'grab',
+      };
+      api.select(flow);
+      await settle();
+      results.grab.anElementInTheFlowIsNot = !flow.hasAttribute('data-heo-movable') && !badge.hasAttribute('data-heo-movable');
+      const pic = document.getElementById('pic');
+      api.select(pic);
+      await settle();
+      results.grab.anImageToo = pic.hasAttribute('data-heo-movable') && getComputedStyle(pic).cursor === 'grab';
+      results.grab.itsOwnDragIsOff = getComputedStyle(pic).getPropertyValue('-webkit-user-drag') === 'none';
+      const r = pic.getBoundingClientRect();
+      pic.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, composed: true, clientX: r.left + 10, clientY: r.top + 10, button: 0, buttons: 1, pointerId: 1, isPrimary: true }));
+      const dragStart = new DragEvent('dragstart', { bubbles: true, cancelable: true, composed: true });
+      pic.dispatchEvent(dragStart);
+      document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, composed: true, clientX: r.left + 10, clientY: r.top + 10, pointerId: 1 }));
+      await settle();
+      results.grab.thePressRefusesTheBrowsersDrag = dragStart.defaultPrevented;
+      // Parsed, not searched: this page's own script names the attribute.
+      const exported = new DOMParser().parseFromString(engine.exportHTML(), 'text/html');
+      results.grab.stillMarkedWhileExporting = pic.hasAttribute('data-heo-movable');
+      results.grab.notInTheExport = !exported.querySelector('[data-heo-movable], [data-heo-moving]') &&
+        !exported.documentElement.hasAttribute('data-heo-moving');
+
+      /* ---- 7. The edge handles reach past the insert button on the same edge ---- */
+      progress.textContent = 'handles';
+      api.select(badge);
+      await settle();
+      const layer = deep('.h.n')?.getRootNode();
+      const n = layer?.querySelector('.h.n')?.getBoundingClientRect();
+      const plus = Array.from(layer?.querySelectorAll('.insert') ?? []).map((one) => one.getBoundingClientRect())
+        .find((one) => n && Math.abs(one.top + one.height / 2 - (n.top + n.height / 2)) < 12);
+      results.handles = {
+        drawn: Boolean(n),
+        // The bar clears the 20px "+" on both sides, so the edge can be grabbed.
+        longerThanThePlus: Boolean(n) && n.width >= 40,
+        itsEndsShowBesideThePlus: !plus || (n.left < plus.left - 8 && n.right > plus.right + 8),
+      };
+
+      const failed = Object.entries(results)
+        .filter(([, group]) => group && typeof group === 'object')
+        .filter(([, group]) => Object.values(group).some((value) => value === false))
+        .map(([name]) => name);
+      document.getElementById('out').textContent = 'RESULTS:' + JSON.stringify({ ok: failed.length === 0, failed, ...results }, null, 1) + ':END';
+    })().catch((e) => {
+      document.getElementById('out').textContent = 'RESULTS:' + JSON.stringify({ ok: false, failed: ['threw'], error: String(e && e.stack) }) + ':END';
+    });
+  </script>
+</body>
+</html>

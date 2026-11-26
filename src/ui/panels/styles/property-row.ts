@@ -141,20 +141,8 @@ export function scopeContext(scope: RowScope, model: ElementModel): CascadeConte
   return conditionContext(model, rowCondition(scope));
 }
 
-/**
- * The slot a preview width picks: the slot whose own width it is, else the widest slot whose
- * media applies there, else All sizes. Actual picks All sizes.
- */
-export function previewSlot(model: ElementModel, width: number | null): string {
-  if (width === null) return 'base';
-  const slots = model.slots();
-  const exact = slots.find((one) => one.at === width);
-  if (exact) return exact.key;
-  const applying = slots
-    .filter((one) => mediaApplies(one.media, width))
-    .sort((a, b) => a.at - b.at);
-  return applying.at(-1)?.key ?? 'base';
-}
+// The slot a preview width shows: in core, where a page gesture reads it too.
+export { previewSlot } from '../../../core/cascade-places.js';
 
 
 /**

@@ -104,6 +104,17 @@ export const BLOCK_PART_ATTR = 'data-heo-block-part';
 export const DRAGGING_ATTR = 'data-heo-dragging';
 
 /**
+ * Set on the selected element while it can be picked up and moved from anywhere on it: a
+ * positioned element (absolute, fixed, relative, sticky), not being typed into. The page stylesheet
+ * gives it the grab cursor, and keeps an image or a link in it from starting the browser's own
+ * drag, which took the press away from the move.
+ */
+export const MOVABLE_ATTR = 'data-heo-movable';
+
+/** Set on `<html>` while a move is under way: the grabbing cursor, wherever the pointer is. */
+export const MOVING_ATTR = 'data-heo-moving';
+
+/**
  * Set on the element being typed into, for as long as the caret is in it.
  *
  * Read by the provenance signals as much as by the stylesheet, which is why it earns a name

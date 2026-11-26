@@ -17,6 +17,8 @@ import {
   BLOCK_STYLE_ID,
   CLASS_STYLE_ID,
   DRAGGING_ATTR,
+  MOVABLE_ATTR,
+  MOVING_ATTR,
   DRAG_LEAVE_MARGIN,
   DRAG_TIMING,
   EDITING_ATTR,
@@ -48,12 +50,14 @@ import {
 } from './cascade.js';
 import { escapeRegExp } from './css.js';
 import { contributionLabel, type AddDestination } from './save-plan.js';
+import { conditionMedia, defaultPlace, inlineHandOff, placesFor, previewSlot } from './cascade-places.js';
 import {
   authoredMediaText,
   authoredPrelude,
   bindViewport,
   collectPageMedia,
   DOCK_GUTTER,
+  mediaApplies,
   noteRuleEdited,
   MediaEvaluator,
   pageScale,
@@ -173,6 +177,7 @@ import {
   EDITABLE_STATES,
   MAX_CUSTOM_SIZES,
   MAX_VIEWPORT,
+  mediaLabel,
   MIN_VIEWPORT,
   needsGeneratedContent,
   slotForMedia,
@@ -1680,6 +1685,17 @@ export class EditorEngine {
         });
       }),
       () => cancelAnimationFrame(relayoutFrame),
+    );
+    // The selected element's grab cursor, kept with whatever decides whether it can be moved.
+    let movableTuple = '';
+    this.#listeners.push(
+      this.store.subscribe((state) => {
+        const next = `${state.editing}|${state.selection.length}|${state.revision}|${state.geometry}|${Boolean(state.textEditing)}`;
+        if (next === movableTuple && state.selected === this.#movable) return;
+        movableTuple = next;
+        this.#syncMovable();
+      }),
+      () => this.#markMovable(null),
     );
     if (this.store.value.editing) void this.#sweepOnLoad();
 
@@ -10097,6 +10113,8 @@ export class EditorEngine {
   /* ---------------------------------------------------------------------- */
 
   #transform: TransformSnapshot | null = null;
+  /** The condition the Styles panel's strip has picked, by its key (`base`, `tablet`, `state::hover@tablet`). */
+  #editCondition = 'base';
   #stopTransformScroll: (() => void) | null = null;
   #transformPointer: Point | null = null;
   #transformModifiers = { shift: false, alt: false };
@@ -10239,6 +10257,72 @@ export class EditorEngine {
     return gesture;
   }
 
+  /**
+   * What the Styles panel's strip has picked, so a gesture on the page writes where the panel
+   * would: set by the panel as it draws. Only its size is used (see #gestureSize).
+   */
+  setEditCondition(key: string): void {
+    this.#editCondition = key || 'base';
+  }
+
+  /**
+   * The size a gesture on the page writes at: the size picked on the strip when it is on screen,
+   * else the size the previewed width shows; `base` (the element's inline style, as ever) at
+   * Actual, or a width no size covers. Never a state: a :hover is not what is being looked at while
+   * the element is dragged.
+   */
+  #gestureSize(model: ElementModel): string {
+    const key = this.#editCondition;
+    const media = !key.startsWith('state:') ? key : key.includes('@') ? key.slice(key.indexOf('@') + 1) : 'base';
+    if (media !== 'base') {
+      const query = conditionMedia(model, media);
+      if (query !== null && mediaApplies(query, null)) return media;
+    }
+    return previewSlot(model, this.viewport.width);
+  }
+
+  /**
+   * A gesture's values at a size: each where a value typed in the panel at that size goes (the
+   * element's own class there, else its new class; cascade-places.ts), with an inline value that
+   * would hide it moved to the same class at Base in the same step, as the panel's rows do. One
+   * undo entry, and where it went; null when nothing could be written there, for the caller to fall
+   * back on inline.
+   *
+   * Without this a drag while previewing a phone wrote `left` inline, which is every size at once:
+   * the phone layout was fixed and the desktop one moved with it.
+   */
+  #writeTransformAt(gesture: TransformSnapshot, size: string, label: string): string | null {
+    const el = gesture.el;
+    const model = this.elementModel(el);
+    const cond = { media: size, state: '' };
+    const options = { ownedClass: (name: string) => this.classes.get(name) ?? null };
+    const writes: Array<{ dest: AddDestination; property: string; value: string }> = [];
+    const handedOff: string[] = [];
+    let where = '';
+    for (const [property, value] of Object.entries(gesture.written)) {
+      if (!value) continue;
+      const places = placesFor(model, property, cond, el, options);
+      const picked = places.length ? defaultPlace(model, el, cond, places) : undefined;
+      if (!picked || picked.target?.kind === 'readonly') return null;
+      const handOff = inlineHandOff(model, property, cond, picked, el, options);
+      if (handOff) {
+        writes.push(
+          { dest: handOff.base.dest, property, value: handOff.value },
+          { dest: { kind: 'target', target: { kind: 'inline', element: el } }, property, value: '' },
+        );
+        handedOff.push(property);
+      }
+      writes.push({ dest: picked.dest, property, value });
+      where ||= `${picked.label}${picked.media ? ` ${mediaLabel(picked.media)}` : ''}`;
+    }
+    if (!writes.length) return null;
+    this.writeDeclarationsTo(writes, label, el);
+    if (handedOff.length) {
+      this.notify(`Moved the element's inline ${handedOff.join(', ')} to Base, so the values at this size can apply.`, 'info');
+    }
+    return where;
+  }
+
   /** Land the gesture as one undoable change. */
   endTransform(): void {
     const gesture = this.#releaseTransform();
@@ -10259,9 +10343,12 @@ export class EditorEngine {
       return;
     }
 
-    this.setStyles(gesture.written, TRANSFORM_LABEL[gesture.mode], gesture.el);
+    // Previewing a size (or with one picked on the strip), the gesture is about that size alone.
+    const size = this.#gestureSize(this.elementModel(gesture.el));
+    const at = size === 'base' ? null : this.#writeTransformAt(gesture, size, TRANSFORM_LABEL[gesture.mode]);
+    if (at === null) this.setStyles(gesture.written, TRANSFORM_LABEL[gesture.mode], gesture.el);
     this.#bumpGeometry();
-    this.notify(`${TRANSFORM_LABEL[gesture.mode]} ${labelFor(gesture.el)}.`, 'success', {
+    this.notify(`${TRANSFORM_LABEL[gesture.mode]} ${labelFor(gesture.el)}${at ? ` in ${at}` : ''}.`, 'success', {
       label: 'Undo',
       run: () => this.undo(),
     });
@@ -10319,6 +10406,7 @@ export class EditorEngine {
           stop();
           return;
         }
+        document.documentElement.setAttribute(MOVING_ATTR, '');
       }
       this.updateTransform(moveEvent.clientX, moveEvent.clientY, modifiers(moveEvent));
     };
@@ -10347,7 +10435,16 @@ export class EditorEngine {
       const at = this.#transformPointer;
       if (at) this.updateTransform(at.x, at.y, modifiers(keyEvent));
     };
+    /*
+     * An image (or a link) in a positioned element starts the browser's own drag as the pointer
+     * moves, which cancels the pointer stream and with it the move: the image was dragged and the
+     * element stayed. Refused while the press is armed; -webkit-user-drag in the page stylesheet
+     * does the same where it is supported, and this covers Firefox.
+     */
+    const noNativeDrag = (dragEvent: DragEvent): void => dragEvent.preventDefault();
     const stop = (): void => {
+      document.documentElement.removeAttribute(MOVING_ATTR);
+      unlisten(document, 'dragstart', noNativeDrag as EventListener, true);
       unlisten(document, 'pointermove', move as EventListener, true);
       unlisten(document, 'pointerup', up as EventListener, true);
       unlisten(document, 'pointercancel', cancel as EventListener, true);
@@ -10356,12 +10453,38 @@ export class EditorEngine {
     };
 
     // Through `listen`, so the shield cannot gate the editor's own gesture wiring.
+    listen(document, 'dragstart', noNativeDrag as EventListener, true);
     listen(document, 'pointermove', move as EventListener, true);
     listen(document, 'pointerup', up as EventListener, true);
     listen(document, 'pointercancel', cancel as EventListener, true);
     listen(document, 'keydown', key as EventListener, true);
     listen(document, 'keyup', key as EventListener, true);
     return true;
+  }
+
+  /** The element marked movable (MOVABLE_ATTR), if any. */
+  #movable: HTMLElement | null = null;
+
+  /**
+   * Mark the selected element movable when a press on it would move it (#startMoveGesture's own
+   * test: positioned, alone in the selection, not being typed into), and unmark the one before.
+   */
+  #syncMovable(): void {
+    const state = this.store.value;
+    const el = state.selected;
+    const movable = state.editing && el && el.isConnected && state.selection.length <= 1 &&
+      state.textEditing !== el && el !== document.body && el !== document.documentElement &&
+      getComputedStyle(el).position !== 'static'
+      ? el
+      : null;
+    this.#markMovable(movable);
+  }
+
+  #markMovable(el: HTMLElement | null): void {
+    if (this.#movable === el) return;
+    this.#movable?.removeAttribute(MOVABLE_ATTR);
+    this.#movable = el;
+    el?.setAttribute(MOVABLE_ATTR, '');
   }
 
   /**

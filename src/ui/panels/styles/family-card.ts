@@ -499,11 +499,12 @@ export function renderFamilyCard(
       </div>`;
     });
 
-    const pick = (next: string): void => {
+    // Picked, a size not in effect where the page renders is previewed where it is, as the strip does.
+    const pick = (next: string): void => host.showCondition(slotMedia(model, next), () => {
       const picks = new Map(host.ui.cardPicks);
       picks.set(key, next);
       host.patch({ cardPicks: picks });
-    };
+    });
     /*
      * A state or pseudo-element for this card, under `under`: written as nothing until its first
      * property (§5.7), and the pick, on the bar. The message when it is refused, else null.

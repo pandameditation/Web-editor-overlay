@@ -1127,6 +1127,8 @@ export class HeoStylesPanel extends HeoElement {
     const host = this.#host(el, model);
     this.#syncOwnCards(el, model, host);
     const strip = this.#strip(model, host.previewWidth);
+    // A move or resize on the page writes at the size picked here, as a value typed here would.
+    this.editor.setEditCondition(strip.picked);
     const cards = this.#cardRender(el, model, host, strip.picked);
     const found = host.filtering ? this.#matchCount(cards) : -1;
     const popover = this.ui.popover;
@@ -1286,8 +1288,9 @@ export class HeoStylesPanel extends HeoElement {
       viewports: this.editor.viewports().filter((one) => one.shown),
       mediaForm: this.mediaForm,
       // A button is a toggle: the bar hands back `base` for the one already picked. An open adder
-      // goes with the condition it was opened under: its ladder is that condition's places.
-      onPick: (key) => this.#patch({ cond: key, adder: null }),
+      // goes with the condition it was opened under: its ladder is that condition's places. A size
+      // not in effect where the page renders is previewed where it is, so what is styled is seen.
+      onPick: (key) => this.#showCondition(slotMedia(model, key), () => this.#patch({ cond: key, adder: null })),
       onMenu: (open, refocus) => this.#toggleMenu(menuId, open, refocus),
       onMediaDraft: (text) => this.#patch({ mediaDraft: text === null ? null : { owner: PANEL_STRIP, text } }),
       // A size not in effect at the previewed width moves the preview to one it is (decision 3).

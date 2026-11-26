@@ -672,20 +672,23 @@ function focusWidthField(el?: Element): void {
 }
 
 /**
- * Where a media condition just added can be seen: `here` at the current preview, else the width to
- * preview (one inside its bound), or null for Actual when no previewable width has it in effect.
+ * Where a media condition picked or just added can be seen: `here` when it is in effect at the
+ * width the page renders at now (a preview, or Actual), else the width to preview (its bound), or
+ * null for Actual when no previewable width has it in effect and a width is previewed. At Actual
+ * with nowhere to go (print, say) it is `here`: there is nothing better to show.
  *
- * The bar leaves out what is not in effect at the previewed width, so a `(max-width: 320px)` added
- * while previewing 768px used to land and vanish in the same moment.
+ * Asked at Actual too. It used to answer `here` at Actual whatever the width, so picking ≥768px in
+ * a window (or a docked room) narrower than that styled a size the page was not showing: every
+ * value typed there changed nothing on screen, and the line under the strip said "not at 416px".
  */
 export function previewToShow(media: string, previewWidth: number | null): number | null | 'here' {
-  if (previewWidth === null || mediaApplies(media, previewWidth)) return 'here';
+  if (mediaApplies(media, previewWidth)) return 'here';
   const bound = widthBound(media);
   if (bound) {
     const at = bound.side === 'max' ? Math.floor(bound.px) : Math.ceil(bound.px);
     if (at >= MIN_VIEWPORT && at <= MAX_VIEWPORT && mediaApplies(media, at)) return at;
   }
-  return null;
+  return previewWidth === null ? 'here' : null;
 }
 
 /** The issues the strip's media field is checked against. */

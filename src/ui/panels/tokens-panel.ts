@@ -95,7 +95,14 @@ function looksLikeValue(text: string): boolean {
 
 const DIMENSIONAL_GROUPS = new Set<TokenGroup>(['space', 'size', 'radius']);
 
-const openGroups = new Set<string>(['component', 'color', 'space', 'classes', 'rules']);
+/**
+ * The sections open, remembered across selections for the session. Only the selected element's
+ * own section to start with ("On p.card", drawn only while something is selected): it is what a
+ * visit is most often about, and the whole design system open at once was a long scroll of every
+ * token before the one asked for. The rest open when asked, and while a search is on, so a match
+ * is shown rather than counted on a closed head.
+ */
+const openGroups = new Set<string>(['component']);
 
 /** Where the new-token form is: under the search (what was typed), or at the foot of a group. */
 type DraftAt = 'search' | TokenGroup;
@@ -1203,7 +1210,7 @@ export class HeoTokensPanel extends HeoElement {
       heading=${label}
       badge=${String(tokens.length)}
       here=${used ? `${used} here` : ''}
-      ?open=${openGroups.has(group) || drafting}
+      ?open=${openGroups.has(group) || drafting || Boolean(this.query.trim())}
       @section-toggle=${(event: CustomEvent<{ open: boolean }>) => {
         if (!event.detail.open && drafting) this.#closeDraft();
         this.#remember(group, event.detail.open);
@@ -2108,7 +2115,7 @@ export class HeoTokensPanel extends HeoElement {
       data-tokens-section="classes"
       heading="Reusable classes"
       badge=${String(classes.length)}
-      ?open=${openGroups.has('classes')}
+      ?open=${openGroups.has('classes') || Boolean(this.query.trim())}
       @section-toggle=${(event: CustomEvent<{ open: boolean }>) =>
         this.#remember('classes', event.detail.open)}
     >
@@ -2248,7 +2255,7 @@ export class HeoTokensPanel extends HeoElement {
       data-tokens-section="rules"
       heading="CSS rules"
       badge=${String(rules.length)}
-      ?open=${openGroups.has('rules')}
+      ?open=${openGroups.has('rules') || Boolean(this.query.trim())}
       @section-toggle=${(event: CustomEvent<{ open: boolean }>) =>
         this.#remember('rules', event.detail.open)}
     >

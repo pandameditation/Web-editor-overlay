@@ -1119,6 +1119,8 @@
         const otherProps = Array.from(sizeGroup()?.querySelectorAll('[data-declarations="spacing"] .row') ?? []).map((row) => row.dataset.property);
         const otherPadding = sizeGroup()?.querySelector('[data-declarations="spacing"] .row[data-property="padding"] heo-value-field')?.value;
         const otherNote = sizeNote();
+        // A size the page was not showing is previewed where it is in effect, so what is styled is seen.
+        const otherWidth = engine.store.value.previewWidth;
         sizeGroup()?.querySelector('[data-declarations="spacing"] .row[data-property="padding"] .dots')?.click();
         await settle();
         const sizeCaption = pop()?.querySelector('.cap')?.textContent.replace(/\s+/g, ' ') ?? '';
@@ -1145,6 +1147,7 @@
         await settle();
         await pickSize(nowSlot);
         const nowNote = sizeNote();
+        const nowWidth = engine.store.value.previewWidth ?? innerWidth;
         await pickSize(nowSlot); // the pressed size again: back to Always
         results.sizeGroup = {
           // The value at that size, read at that size's width, even though the page is not there.
@@ -1152,7 +1155,8 @@
             otherProps.includes('padding') &&
             otherPadding === (below768 ? '20px 28px' : '10px 12px') &&
             sizeCaption.includes(`at ${below768 ? 768 : 320}px`),
-          saysInEffectOrNot: otherNote === `not at ${innerWidth}px` && nowNote === `in effect at ${innerWidth}px`,
+          theOtherSizeIsPreviewed: otherWidth !== null && otherNote === `in effect at ${otherWidth}px`,
+          saysInEffect: nowNote === `in effect at ${nowWidth}px`,
           hasItsOwnAddProperty:
             Boolean(sizeAdderButton) && namesFirst,
           // Its value step is the ladder at that size: no inline rung (a size cannot be inline), the

@@ -155,6 +155,14 @@
         };
       });
 
+      // Sections start closed but the selected element's own: the composer is in CSS rules, opened here.
+      {
+        const rulesSection = Array.from(deepQuery('heo-tokens-panel')?.shadowRoot?.querySelectorAll('heo-section') ?? [])
+          .find((section) => section.getAttribute('heading') === 'CSS rules');
+        if (rulesSection && !rulesSection.open) rulesSection.shadowRoot.querySelector('.head')?.click();
+        await frames();
+      }
+
       check('andItOffersASelectorField', () => Boolean(deepQuery('heo-selector-field')));
 
       /*

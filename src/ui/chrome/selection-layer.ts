@@ -353,19 +353,46 @@ export class HeoSelectionLayer extends HeoElement {
         transform: scale(1.25);
         background: var(--heo-accent);
       }
-      /* The edge handles read as bars rather than dots, so which axis they move is visible
-         before the cursor has to say it. */
+      /*
+       * The edge handles read as bars rather than dots, so which axis they move is visible
+       * before the cursor has to say it.
+       *
+       * Long bars, longer than the insert button that sits on the same edge's middle: at 15px the
+       * bar was wholly under that 20px "+" and the edge could not be grabbed at all. Up to 56px
+       * long, its ends clear of the "+" by 13px each side; never longer than the edge leaves between
+       * its two corners, so a small element keeps its corner handles.
+       */
+      .h.n,
+      .h.s {
+        width: clamp(18px, calc(100% - 22px), 56px);
+        margin: -9px 0 0;
+        translate: -50% 0;
+      }
+      .h.e,
+      .h.w {
+        height: clamp(18px, calc(100% - 22px), 56px);
+        margin: 0 0 0 -9px;
+        translate: 0 -50%;
+      }
       .h.n::after,
       .h.s::after {
-        width: 15px;
-        margin-left: 1.5px;
+        width: auto;
+        margin: 4.5px 5px;
         border-radius: 3px;
       }
       .h.e::after,
       .h.w::after {
-        height: 15px;
-        margin-top: 1.5px;
+        height: calc(100% - 10px);
+        margin: 5px 4.5px;
         border-radius: 3px;
+      }
+      .h.n:hover::after,
+      .h.s:hover::after {
+        transform: scaleY(1.25);
+      }
+      .h.e:hover::after,
+      .h.w:hover::after {
+        transform: scaleX(1.25);
       }
 
       .h.nw { left: 0; top: 0; }

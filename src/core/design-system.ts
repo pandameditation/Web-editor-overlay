@@ -8,6 +8,8 @@ import {
   INSERTED_ATTR,
   MIRROR_ATTR,
   MODAL_ATTR,
+  MOVABLE_ATTR,
+  MOVING_ATTR,
   RENDERED_ATTR,
   SEED_SCRIPT_SELECTOR,
   SEED_SCRIPT_TYPE,
@@ -1005,8 +1007,9 @@ export function exportHTML(
     el.removeAttribute('contenteditable');
   }
 
-  for (const el of Array.from(clone.querySelectorAll(`[${EDITING_ATTR}]`))) {
+  for (const el of Array.from(clone.querySelectorAll(`[${EDITING_ATTR}], [${MOVABLE_ATTR}]`))) {
     el.removeAttribute(EDITING_ATTR);
+    el.removeAttribute(MOVABLE_ATTR);
   }
 
   /*
@@ -1060,6 +1063,7 @@ export function exportHTML(
    * taking the accent out left it empty.
    */
   clone.removeAttribute(MODAL_ATTR);
+  clone.removeAttribute(MOVING_ATTR);
   clone.removeAttribute('data-heo-edit');
   clone.style.removeProperty('--heo-drag-accent');
   if (!clone.getAttribute('style')?.trim()) clone.removeAttribute('style');

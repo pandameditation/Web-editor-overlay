@@ -527,7 +527,8 @@
         const began = engine.startTransform(moved, 'move', null, mb.left + 10, mb.top + 10);
         engine.updateTransform(mb.left + 60, mb.top + 10, { shift: false, alt: false });
         engine.endTransform();
-        const movedLeft = moved.style.left;
+        // Read as rendered: previewing 1440px the move is written at that size, not inline.
+        const movedLeft = getComputedStyle(moved).left;
         engine.undo();
         scrollTo(0, 0);
         await frames();
@@ -1106,15 +1107,21 @@
         // At Actual, every condition the card declares under is on its bar, and nothing empty is;
         // the ≥768px :hover rule is a condition of its own.
         const atActual = slotsOf(card('.card'));
+        const actualMeta = metaOf('.card');
+        // Picked, ≥768px :hover is previewed where it is in effect when the window is narrower.
         await pickIn(card('.card'), 'state::hover@tablet');
         const tabletHover = Boolean(card('.card')?.querySelector('.block[data-block=":hover"] .decl .p[title="box-shadow"]'));
+        const previewedAt = engine.store.value.previewWidth;
         card('.card')?.querySelector('.slots .base')?.click();
         await settle();
+        engine.setPreviewWidth(null);
+        await settle(300);
         results.filter = {
           actualShowsEveryCondition:
             atActual.join(',') === 'phone,tablet,other:print,state::hover,state::hover@tablet' &&
-            metaOf('.card') === `${cardCount(null)} rules • 4×` &&
+            actualMeta === `${cardCount(null)} rules • 4×` &&
             tabletHover,
+          thePickIsShown: innerWidth >= 768 ? previewedAt === null : previewedAt === 768,
         };
         engine.setPreviewWidth(320);
         await settle(300);

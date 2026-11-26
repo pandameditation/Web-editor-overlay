@@ -873,8 +873,10 @@
             card('.card')?.querySelector('.slots [data-slot="tablet"]')?.click();
             await settle(150);
             const hint = textOf(body('.card')?.querySelector('.slot-hint'));
+            // Picked, a size not on screen is previewed where it is in effect (768px in a narrower window).
+            const shownAt = engine.store.value.previewWidth ?? engine.viewport.renderWidth ?? innerWidth;
             results.cardBody.slotHintSaysReach =
-              new RegExp(`^Only at ≥768px — ${innerWidth >= 768 ? 'in effect' : 'not'} at ${innerWidth}px\\. Adds to or overrides Base there, for all 4 elements\\.$`).test(hint) &&
+              new RegExp(`^Only at ≥768px — in effect at ${shownAt}px\\. Adds to or overrides Base there, for all 4 elements\\.$`).test(hint) &&
               blocks('.card').map((one) => one.dataset.block).join(',') === 'base';
             // The ≥768px :hover rule is a condition of its own: its block alone, read as a hover.
             card('.card')?.querySelector('.slots [data-cond="state::hover@tablet"]')?.click();

@@ -114,6 +114,8 @@
         noSmallGlyph: sections().every((one) => !one.getAttribute('glyph')),
         everyHeadIsATile: sections().every((one) => one.shadowRoot.querySelector('.head .ptile slot[name="art"]')),
         noNewTokenSection: !sections().some((one) => one.heading === 'New token'),
+        // First visit: every section closed but the selected element's own.
+        onlyTheElementsSectionIsOpen: sections().filter((one) => one.open).map((one) => one.dataset.tokensSection).join() === 'component',
         theElementLeads: sections()[0]?.dataset.tokensSection === 'component' && /^On p\.card$/.test(sections()[0]?.heading ?? ''),
         noCountBar: !troot().querySelector('.bar'),
         reReadEndsTheChips: troot().querySelector('.find .chips > :last-child')?.classList.contains('rescan') === true,
@@ -170,6 +172,13 @@
       troot().querySelector('[data-chip="here"]')?.click();
       await settle();
       results.tokens.andBack = sections().some((one) => one.heading === 'Reusable classes');
+
+      // While searching, a section with a match is open, so the match is seen.
+      troot().querySelector('.find heo-search-field').dispatchEvent(new CustomEvent('search-input', { detail: { value: 'ink' }, bubbles: true, composed: true }));
+      await settle();
+      results.tokens.aSearchOpensWhatMatches = sectionOf('color')?.open === true;
+      troot().querySelector('.find heo-search-field').dispatchEvent(new CustomEvent('search-input', { detail: { value: '' }, bubbles: true, composed: true }));
+      await settle();
 
       // A pictured head marks itself hot while hovered, which is when its picture moves.
       const color = sectionOf('color');

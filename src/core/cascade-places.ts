@@ -83,6 +83,22 @@ export function placeConditionKey(cond: PlaceCondition): string {
   return cond.media === 'base' ? `state:${cond.state}` : `state:${cond.state}@${cond.media}`;
 }
 
+/**
+ * The size a previewed width shows: the slot declared at exactly that width, else the widest slot
+ * in effect there; `base` at Actual or when none is. The strip marks it, and a gesture on the page
+ * (a move, a resize) writes there.
+ */
+export function previewSlot(model: ElementModel, width: number | null): string {
+  if (width === null) return 'base';
+  const slots = model.slots();
+  const exact = slots.find((one) => one.at === width);
+  if (exact) return exact.key;
+  const applying = slots
+    .filter((one) => mediaApplies(one.media, width))
+    .sort((a, b) => a.at - b.at);
+  return applying.at(-1)?.key ?? 'base';
+}
+
 /** The media query a media key stands for; null for `base`. */
 export function conditionMedia(model: ElementModel, media: string): string | null {
   if (media === 'base') return null;

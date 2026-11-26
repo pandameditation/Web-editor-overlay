@@ -1,4 +1,4 @@
-import { DRAGGING_ATTR, HOST_TAG, IGNORE_ATTR, VERSION, Z_BASE } from './core/constants.js';
+import { DRAGGING_ATTR, HOST_TAG, IGNORE_ATTR, MOVABLE_ATTR, MOVING_ATTR, VERSION, Z_BASE } from './core/constants.js';
 import { EditorEngine, type ProjectInfo } from './core/editor.js';
 import type { FileHost } from './core/file-host.js';
 import type { BundleOptions, BundlePlan } from './core/bundle.js';
@@ -111,6 +111,19 @@ html[data-heo-edit] ${HOST_TAG} {
   /* Declared after the reset above, which would otherwise set it back to auto.
      See the note where this is also applied inline, at mount. */
   z-index: ${Z_BASE} !important;
+}
+
+/* A positioned element, selected, moves from anywhere on it, so it says so with the grab cursor;
+   not while its words are being typed into. Its images and links stay put rather than starting the
+   browser's own drag, which took the press away from the move (Firefox: see startMoveGesture). */
+html[data-heo-edit] [${MOVABLE_ATTR}]:not([data-heo-editing]),
+html[data-heo-edit] [${MOVABLE_ATTR}]:not([data-heo-editing]) * {
+  cursor: grab !important;
+  -webkit-user-drag: none !important;
+}
+html[data-heo-edit][${MOVING_ATTR}],
+html[data-heo-edit][${MOVING_ATTR}] * {
+  cursor: grabbing !important;
 }
 
 /* The element being reordered. It really sits in the candidate slot — its
