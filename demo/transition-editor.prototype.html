@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PROTOTYPE — Transition editor: the transition property in the shadow editor's popover</title>
+  <!--
+  PROTOTYPE — throwaway, not part of the overlay build. Open the file directly in a browser.
+
+  Question: what does a value-field editor for `transition` look like, built in the filter editor's
+  shape (items added, one picked, its controls under it), with controls that suit a transition?
+
+  Shared by every variant:
+    - the popover is the filter editor's: same head (grip, title "Transition", the property, ✕);
+    - the items set are chips in the order written, with their values ("opacity 150ms ease-out").
+      A chip is picked by clicking it and removed by its ✕. Order only matters for `all`: a later
+      item for the same property wins over it, so `all` is always put first when added;
+    - the properties not transitioned yet are dashed chips. Those the element's own states change
+      come first, marked • (as the Motion tab's Add does). "+ other…" takes any property by name.
+      A new item comes in at the default duration (the middle motion token, else 200ms) and `ease`;
+      display / visibility / overlay come in with allow-discrete, without which they do not animate;
+    - a part this cannot model (`var(--t)` for a whole item) is kept as written, edited in the field;
+    - Try it (or hovering the card) plays the transition on the element.
+  What differs is the picked item's editor:
+    A — Stacked: Duration (presets + slider), Delay (slider), Easing (the easing editor's curve,
+        its handles dragged, beside the preset chips), Behavior. Everything visible at once.
+    B — Clock: Duration and Delay are one bar on a shared 0–1s clock, every item a ghost bar
+        behind the picked one; drag the bar to delay it, its end to lengthen it. Easing below.
+    C — Tabs: Timing | Easing. Timing is two slider lines; Easing is a grid of curve swatches,
+        one click each, with "Custom curve" opening the draggable graph. Shortest popover.
+  Variants: ?variant=A (default) | B | C, the bottom bar, or ← →. Scenarios at the top.
+  The field's autocomplete (click the value text) shows the proposed Common values.
+-->
+  <style>
+    :root {
+      --bg: #ffffff; --sunken: #f3f4f7; --raised: #ffffff; --hover: #eef0f5;
+      --text: #1f2330; --dim: #4b5263; --faint: #6b7385; --line: #e3e6ec; --line2: #d3d7e0;
+      --accent: #6366f1; --accent-soft: color-mix(in oklab, var(--accent) 12%, transparent);
+      --accent-line: color-mix(in oklab, var(--accent) 45%, transparent);
+      --danger: #e11d48; --r-sm: 7px; --r-md: 9px;
+      --font: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+      --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+      /* The page's motion tokens, so the tokens scenario previews for real. */
+      --motion-fast: 150ms; --motion-base: 250ms; --motion-slow: 400ms;
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body { display: grid; grid-template-columns: minmax(0, 1fr) 360px; font-family: var(--font); background: #e9ecf2; color: var(--text); }
+    button, input, select { font: inherit; }
+    .stage { padding: 24px 32px 90px; overflow: auto; }
+    .stage h1 { font: 600 11px/1 var(--font); letter-spacing: .08em; text-transform: uppercase; color: #64748b; margin: 0 0 12px; }
+    .scenario { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: #dfe3ea; margin-bottom: 14px; }
+    .scenario button { all: unset; padding: 5px 10px; border-radius: 6px; font-size: 12px; color: #475569; cursor: pointer; }
+    .scenario button[aria-pressed=true] { background: #fff; color: #111827; font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 10%); }
+    .site { display: grid; place-items: center; height: 300px; border-radius: 14px; background: #f8fafc; border: 1px solid #dfe3ea; position: relative; }
+    .try { position: absolute; right: 12px; top: 12px; all: unset; padding: 6px 12px; border-radius: 999px; background: #111827; color: #fff; font: 600 12px var(--font); cursor: pointer; }
+    .try { position: absolute; right: 12px; top: 12px; }
+    .card { width: 240px; border-radius: 14px; overflow: hidden; background: #fff; color: #1f2937; border: 1px solid #e5e7eb;
+      box-shadow: 0 1px 2px rgb(0 0 0 / 6%); opacity: .8; font: 14px/1.5 system-ui; }
+    .card .img { height: 110px; background: linear-gradient(135deg, #f97316, #ec4899 50%, #6366f1); }
+    .card .body { padding: 12px 14px; }
+    .card b { display: block; font-size: 16px; }
+    .card:hover, .card.on { opacity: 1; transform: translateY(-8px) scale(1.03); box-shadow: 0 22px 40px -14px rgb(30 27 75 / 45%);
+      background-color: #eef2ff; color: #3730a3; border-color: #a5b4fc; filter: saturate(1.3); }
+    .out { margin-top: 16px; background: #111827; color: #e5e7eb; border-radius: 10px; padding: 12px 14px; font: 11.5px/1.6 var(--mono); white-space: pre-wrap; word-break: break-word; }
+    .out b { color: #a5b4fc; font-weight: 500; }
+    .out .c { color: #8b93a5; }
+    .question { margin-top: 12px; color: #475569; font-size: 13px; line-height: 1.5; max-width: 680px; }
+    /* panel */
+    .panel { background: var(--bg); border-left: 1px solid var(--line); padding: 14px; font-size: 12px; overflow: auto; }
+    .prow { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: center; gap: 8px; margin-bottom: 5px; }
+    .prow .name { color: var(--dim); font: 11px var(--mono); }
+    .prow.on .name { color: var(--accent); font-weight: 600; }
+    .f { position: relative; display: flex; align-items: center; height: 28px; min-width: 0; border: 1px solid var(--line2); border-radius: var(--r-sm); background: var(--raised); padding: 0 7px; gap: 6px; }
+    .prow.on .f { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent); }
+    .f .val { flex: 1; min-width: 0; font: 11.5px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: text; }
+    .opener { all: unset; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; background: #e4e7ed; cursor: pointer; }
+    .opener svg { width: 12px; height: 12px; }
+    /* the field's autocomplete */
+    .menu { margin: 2px 0 10px 112px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg); box-shadow: 0 12px 30px -10px rgb(15 23 42 / 30%); padding: 4px; }
+    .menu .mg { padding: 6px 8px 3px; color: var(--faint); font-size: 9.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+    .menu button { all: unset; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; width: 100%; box-sizing: border-box; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+    .menu button:hover { background: var(--hover); }
+    .menu .mv { font: 11px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .menu .ml { color: var(--faint); font-size: 10.5px; }
+    /* popover */
+    .pop { grid-template-columns: minmax(0, 1fr); margin: 4px 0 10px; border: 1px solid var(--line2); border-radius: 12px; background: var(--bg); box-shadow: 0 18px 40px -12px rgb(15 23 42 / 35%); padding: 10px; display: grid; gap: 10px; }
+    .head { display: flex; align-items: center; gap: 7px; cursor: grab; }
+    .head .t { font-weight: 600; } .head .m { color: var(--faint); font: 10px var(--mono); } .head .sp { flex: 1; }
+    .icon { all: unset; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; color: var(--faint); cursor: pointer; }
+    .icon:hover { background: var(--hover); color: var(--text); }
+    .group { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; color: var(--faint); font-size: 9.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+    .group::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+    .chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+    /* A set item: as the filter editor's .fchip. */
+    .fchip { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; height: 22px; border: 1px solid var(--line2); border-radius: 999px; background: var(--sunken); }
+    .fchip[data-picked=true] { border-color: var(--accent-line); background: var(--accent-soft); }
+    .fchip .pick { all: unset; display: inline-flex; align-items: center; min-width: 0; height: 100%; padding: 0 2px 0 8px; font: 10.5px var(--mono); cursor: pointer; }
+    .fchip[data-picked=true] .pick { font-weight: 600; }
+    .fchip .pick .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .fchip.opaque .pick { color: var(--dim); font-style: italic; }
+    .fchip .x { all: unset; display: grid; place-items: center; width: 18px; height: 18px; margin-right: 2px; border-radius: 50%; color: var(--dim); cursor: pointer; font-size: 10px; }
+    .fchip .x:hover { background: var(--hover); color: var(--danger); }
+    .add { all: unset; display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 8px; border: 1px dashed var(--line2); border-radius: 999px; color: var(--faint); font: 10.5px var(--mono); cursor: pointer; }
+    .add:hover { border-color: var(--accent-line); color: var(--text); }
+    .add .dot { color: var(--accent); font-weight: 700; }
+    .add-input { height: 22px; width: 130px; padding: 0 8px; border: 1px solid var(--accent-line); border-radius: 999px; font: 10.5px var(--mono); outline: none; }
+    /* the picked item's editor */
+    .ed { display: grid; gap: 9px; min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--sunken); }
+    .ed > code { font: 600 11px var(--mono); }
+    .lab { display: flex; align-items: baseline; gap: 6px; color: var(--dim); font-size: 10.5px; font-weight: 600; }
+    .lab .hint { color: var(--faint); font-weight: 400; }
+    .line { display: grid; grid-template-columns: minmax(0, 1fr) 84px; align-items: center; gap: 8px; }
+    input[type=range] { width: 100%; margin: 0; accent-color: var(--accent); }
+    .num { display: flex; align-items: center; height: 28px; padding: 0 7px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--raised); }
+    .num:focus-within { border-color: var(--accent-line); }
+    .num input { all: unset; flex: 1; width: 100%; min-width: 0; font: 11.5px var(--mono); }
+    .num span { color: var(--faint); font: 10.5px var(--mono); }
+    .num.token input { color: var(--accent); }
+    .scale { display: flex; justify-content: space-between; margin-top: -5px; color: var(--faint); font: 9.5px var(--mono); }
+    .presets { display: flex; flex-wrap: wrap; gap: 4px; }
+    .preset { all: unset; height: 20px; padding: 0 7px; border: 1px solid var(--line2); border-radius: 999px; background: var(--raised); font: 10px var(--mono); color: var(--dim); cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+    .preset:hover { border-color: var(--accent-line); color: var(--text); }
+    .preset[aria-pressed=true] { border-color: var(--accent-line); background: var(--accent-soft); color: var(--text); font-weight: 600; }
+    .preset .ms { color: var(--faint); font-weight: 400; }
+    .ease-grid { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 8px; align-items: start; }
+    .ease-grid .presets { align-content: start; }
+    svg.graph { width: 132px; height: 104px; border-radius: var(--r-sm); background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); overflow: visible; touch-action: none; }
+    svg .frame { fill: none; stroke: var(--line2); stroke-dasharray: 2 3; }
+    svg .curve { fill: none; stroke: var(--accent); stroke-width: 2; }
+    svg .arm { stroke: var(--faint); stroke-width: 1; }
+    svg .h { fill: var(--raised); stroke: var(--accent); stroke-width: 2; cursor: grab; }
+    .swatches { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+    .sw { all: unset; display: grid; justify-items: center; gap: 2px; padding: 5px 2px 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); cursor: pointer; font-size: 9.5px; color: var(--dim); text-align: center; }
+    .sw:hover { border-color: var(--accent-line); }
+    .sw[aria-pressed=true] { border-color: var(--accent-line); background: var(--accent-soft); color: var(--text); font-weight: 600; }
+    .sw svg { width: 44px; height: 30px; overflow: visible; }
+    .sw svg .curve { stroke-width: 1.5; }
+    .check { display: flex; align-items: flex-start; gap: 7px; font-size: 11px; color: var(--dim); }
+    .check input { margin: 1px 0 0; accent-color: var(--accent); }
+    .check code { font: 10.5px var(--mono); }
+    .note { margin: 0; color: var(--faint); font-size: 10.5px; line-height: 1.45; }
+    .seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 7px; background: #e4e7ed; justify-self: start; }
+    .seg button { all: unset; padding: 3px 10px; border-radius: 5px; font-size: 11px; color: var(--dim); cursor: pointer; }
+    .seg button[aria-pressed=true] { background: var(--raised); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 10%); }
+    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .two > div { display: grid; gap: 4px; }
+    /* B: the clock */
+    .clock { position: relative; display: grid; gap: 3px; padding: 6px 0 2px; }
+    .lane { position: relative; height: 14px; }
+    .lane .bar { position: absolute; top: 2px; height: 10px; border-radius: 3px; background: color-mix(in oklab, var(--faint) 30%, transparent); }
+    .lane .lbl { position: absolute; top: 0; font: 9px/14px var(--mono); color: var(--faint); white-space: nowrap; padding-left: 4px; }
+    .lane.picked { height: 22px; }
+    .lane.picked .bar { top: 2px; height: 18px; background: var(--accent); cursor: grab; box-shadow: 0 1px 3px rgb(79 70 229 / 35%); }
+    .lane.picked .bar .end { position: absolute; right: -3px; top: 0; bottom: 0; width: 8px; cursor: ew-resize; }
+    .lane.picked .bar .end::after { content: ''; position: absolute; left: 3px; top: 4px; bottom: 4px; width: 2px; border-radius: 1px; background: #fff; }
+    .lane.picked .lbl { color: var(--accent); font-weight: 600; line-height: 22px; pointer-events: none; }
+    .lane.picked .delay { position: absolute; top: 10px; left: 0; border-top: 1px dashed var(--accent-line); }
+    .ticks { position: relative; height: 12px; border-top: 1px solid var(--line2); }
+    .ticks span { position: absolute; top: 2px; transform: translateX(-50%); font: 9px var(--mono); color: var(--faint); }
+    .ticks span:first-child { transform: none; }
+    .ticks span:last-child { transform: translateX(-100%); }
+    .tracks { display: grid; gap: 3px; }
+    [hidden] { display: none !important; }
+    .proto-bar { position: fixed; left: calc(50% - 180px); bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 999px; background: #111; color: #fff; font: 600 12px var(--font); z-index: 50; }
+    .proto-bar button { border: 0; background: #333; color: #fff; border-radius: 999px; width: 28px; height: 28px; cursor: pointer; }
+    .proto-bar span { padding: 0 10px; min-width: 200px; text-align: center; }
+  </style>
+</head>
+<body>
+  <main class="stage">
+    <h1>Transition editor — prototype</h1>
+    <div class="scenario" role="group" aria-label="Scenario">
+      <button type="button" data-scenario="card" aria-pressed="true">card · three items</button>
+      <button type="button" data-scenario="tokens" aria-pressed="false">tokens · motion vars</button>
+      <button type="button" data-scenario="none" aria-pressed="false">none · nothing yet</button>
+    </div>
+    <div class="site">
+      <button class="try" type="button" data-try>Try it</button>
+      <div class="card" id="card"><div class="img"></div><div class="body"><b>Clay workshop</b>Saturdays, 10–12. Hover me, or press Try it.</div></div>
+    </div>
+    <div class="out" id="out"></div>
+    <p class="question" id="question"></p>
+  </main>
+
+  <aside class="panel">
+    <div class="group" style="margin-bottom:10px">Motion</div>
+    <div class="prow" id="row-transition"><span class="name">transition</span><div class="f">
+      <button class="opener" type="button" data-open aria-label="Open the transition editor"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 10 C4 10 5 2 11 2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
+      <span class="val" id="v-transition" data-menu title="Click for common values"></span></div></div>
+    <div id="slot-menu"></div>
+    <div id="slot-pop"></div>
+    <div class="prow"><span class="name">will-change</span><div class="f"><span class="val" style="color:var(--faint)">auto</span></div></div>
+    <div class="prow"><span class="name">animation</span><div class="f"><span class="val" style="color:var(--faint)">none</span></div></div>
+  </aside>
+
+  <div class="proto-bar" role="toolbar" aria-label="Prototype variant switcher">
+    <button type="button" data-step="-1" aria-label="Previous variant">←</button>
+    <span id="proto-label"></span>
+    <button type="button" data-step="1" aria-label="Next variant">→</button>
+  </div>
+
+  <script>
+    const NAMES = { A: 'Stacked', B: 'Clock', C: 'Tabs' };
+    const KEYS = Object.keys(NAMES);
+
+    // ------------------------------------------------------------------ catalogue
+    /** The properties offered to add, the common ones first. */
+    const ADDABLE = ['all', 'opacity', 'transform', 'translate', 'scale', 'rotate', 'color', 'background-color', 'border-color', 'box-shadow', 'filter', 'display', 'visibility', 'overlay'];
+    /** Discrete properties: they only animate with allow-discrete. */
+    const DISCRETE = new Set(['display', 'visibility', 'overlay', 'content-visibility']);
+    /** What the card's :hover changes, as the panel's States read it: offered first, marked •. */
+    const CHANGED = ['opacity', 'transform', 'box-shadow', 'background-color', 'color', 'border-color', 'filter'];
+    const EASINGS = [
+      { label: 'Ease', v: 'ease' },
+      { label: 'Ease out', v: 'ease-out' },
+      { label: 'Ease in-out', v: 'ease-in-out' },
+      { label: 'Smooth out', v: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+      { label: 'Snappy', v: 'cubic-bezier(0.2, 0.9, 0.1, 1)' },
+      { label: 'Back out', v: 'cubic-bezier(0.34, 1.56, 0.64, 1)' },
+      { label: 'Linear', v: 'linear' },
+      { label: 'Steps', v: 'steps(4, end)' },
+    ];
+    const BEZ = { ease: [0.25, 0.1, 0.25, 1], 'ease-in': [0.42, 0, 1, 1], 'ease-out': [0, 0, 0.58, 1], 'ease-in-out': [0.42, 0, 0.58, 1], linear: [0, 0, 1, 1] };
+    /** The proposed Common values of the field's autocomplete, each with what it is for. */
+    const COMMON = [
+      { v: 'none', l: 'no transition' },
+      { v: 'all 150ms ease', l: 'quick, everything' },
+      { v: 'opacity 200ms ease-out', l: 'fade' },
+      { v: 'transform 250ms cubic-bezier(0.22, 1, 0.36, 1)', l: 'move / lift' },
+      { v: 'opacity 200ms ease, transform 200ms ease', l: 'fade and move' },
+      { v: 'color 150ms ease, background-color 150ms ease, border-color 150ms ease', l: 'hover colours' },
+      { v: 'box-shadow 200ms ease', l: 'elevation' },
+      { v: 'transform 300ms cubic-bezier(0.34, 1.56, 0.64, 1)', l: 'pop, overshoots' },
+      { v: 'opacity 200ms, display 200ms allow-discrete, overlay 200ms allow-discrete', l: 'show / hide (popover, dialog)' },
+    ];
+
+    const SCEN = {
+      card: { value: 'opacity 150ms ease-out, transform 250ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 250ms ease 50ms', tokens: false,
+        q: 'Three items, each on its own clock. Pick a chip to edit its timing and curve; the dashed chips add what :hover changes (•) and the common ones.' },
+      tokens: { value: 'background-color var(--motion-fast) ease, color var(--motion-fast) ease, transform var(--motion-base) var(--ease-out), var(--t-lift)', tokens: true,
+        q: 'Durations and a curve written as tokens: the presets are the tokens, and one survives an edit that did not touch it. var(--t-lift) stands for a whole item: kept as written.' },
+      none: { value: 'none', tokens: false,
+        q: 'Nothing transitions yet. The Add chips start one; the field\'s autocomplete (click its value) offers the common values instead.' },
+    };
+    const DUR_TOKENS = [{ n: '--motion-fast', ms: 150 }, { n: '--motion-base', ms: 250 }, { n: '--motion-slow', ms: 400 }];
+    const EASE_TOKENS = [{ n: '--ease-out', v: 'cubic-bezier(0.22, 1, 0.36, 1)' }, { n: '--ease-in-out', v: 'cubic-bezier(0.65, 0, 0.35, 1)' }];
+
+    // ------------------------------------------------------------------ read and write
+    function splitTop(text, comma) {
+      const out = []; let depth = 0; let cur = '';
+      for (const ch of text) {
+        if (ch === '(') depth++;
+        if (ch === ')') depth--;
+        if (depth === 0 && (comma ? ch === ',' : /\s/.test(ch))) { if (cur.trim()) out.push(cur.trim()); cur = ''; continue; }
+        cur += ch;
+      }
+      if (cur.trim()) out.push(cur.trim());
+      return out;
+    }
+    const isTime = (t) => /^-?(\d+\.?\d*|\.\d+)(ms|s)$/i.test(t) || /^var\(--(motion|duration|delay)/i.test(t);
+    const isEase = (t) => /^(ease|ease-in|ease-out|ease-in-out|linear|step-start|step-end)$/i.test(t) || /^(cubic-bezier|steps|linear)\(/i.test(t) || /^var\(--[\w-]*(ease|easing|curve|spring)/i.test(t);
+    function parse(value) {
+      const v = value.trim();
+      if (!v || v === 'none') return [];
+      return splitTop(v, true).map((text) => {
+        const it = { property: 'all', duration: '0s', delay: '', easing: '', behavior: '', raw: null };
+        let times = 0;
+        for (const t of splitTop(text, false)) {
+          if (isTime(t)) { if (times++ === 0) it.duration = t; else it.delay = t; }
+          else if (isEase(t)) it.easing = t;
+          else if (t === 'allow-discrete' || t === 'normal') it.behavior = t === 'allow-discrete' ? t : '';
+          else if (/^-{0,2}[a-z][\w-]*$/i.test(t)) it.property = t;
+          else it.raw = text;
+        }
+        return it;
+      });
+    }
+    const itemText = (it) => it.raw ?? [it.property, it.duration, it.easing, it.delay && ms(it.delay) ? it.delay : '', it.behavior].filter(Boolean).join(' ');
+    const value = () => state.items.map(itemText).join(', ') || 'none';
+    /** A time as milliseconds; a token through the page's tokens. */
+    function ms(t) {
+      if (!t) return 0;
+      const v = /^var\((--[\w-]+)\)$/.exec(t);
+      if (v) return DUR_TOKENS.find((one) => one.n === v[1])?.ms ?? null;
+      const m = /^(-?[\d.]+)(ms|s)$/i.exec(t);
+      return m ? Number(m[1]) * (m[2].toLowerCase() === 's' ? 1000 : 1) : null;
+    }
+    /** An easing as its four numbers, a token resolved; null for steps() and what cannot be read. */
+    function bezierOf(e) {
+      e = (e || 'ease').trim();
+      const v = /^var\((--[\w-]+)\)$/.exec(e);
+      if (v) e = EASE_TOKENS.find((one) => one.n === v[1])?.v ?? '';
+      if (BEZ[e]) return BEZ[e];
+      const m = /^cubic-bezier\(([^)]*)\)$/.exec(e);
+      return m ? m[1].split(',').map(Number) : null;
+    }
+    const round2 = (n) => Math.round(n * 100) / 100;
+
+    // ------------------------------------------------------------------ state
+    let variant = new URLSearchParams(location.search).get('variant');
+    if (!KEYS.includes(variant)) variant = 'A';
+    let state;
+    function reset(key) {
+      state = { scenario: key, items: parse(SCEN[key].value), picked: 0, open: true, menu: false, adding: false, tab: new URLSearchParams(location.search).get('tab') === 'easing' ? 'easing' : 'timing', custom: false };
+      if (!state.items.length) state.picked = -1;
+    }
+    reset(SCEN[new URLSearchParams(location.search).get('scenario')] ? new URLSearchParams(location.search).get('scenario') : 'card');
+
+    function add(property) {
+      if (!property) return;
+      const tokens = SCEN[state.scenario].tokens;
+      const it = { property, duration: tokens ? 'var(--motion-base)' : '200ms', delay: '', easing: 'ease', behavior: DISCRETE.has(property) ? 'allow-discrete' : '', raw: null };
+      // `all` first: a later item for the same property wins over it.
+      if (property === 'all') { state.items.unshift(it); state.picked = 0; }
+      else { state.items.push(it); state.picked = state.items.length - 1; }
+    }
+
+    // ------------------------------------------------------------------ shared pieces
+    /** The curve, drawn in a w×h box with room above and below for overshoot. */
+    function curveSvg(easing, w, h, handles) {
+      const top = 1.45; const bottom = -0.45; const pad = w > 60 ? 8 : 3;
+      const px = (x) => pad + x * (w - 2 * pad);
+      const py = (y) => ((top - y) / (top - bottom)) * h;
+      const steps = /^steps\((\d+)/.exec(easing || '');
+      let d;
+      if (steps) {
+        const n = Number(steps[1]);
+        d = `M${px(0)},${py(0)}` + Array.from({ length: n }, (_, i) => ` H${px((i + 1) / n)} V${py((i + 1) / n)}`).join('');
+      } else {
+        const b = bezierOf(easing) ?? [0.25, 0.1, 0.25, 1];
+        const at = (t, a, c) => 3 * (1 - t) ** 2 * t * a + 3 * (1 - t) * t ** 2 * c + t ** 3;
+        d = Array.from({ length: 33 }, (_, i) => { const t = i / 32; return `${i ? 'L' : 'M'}${px(at(t, b[0], b[2])).toFixed(1)},${py(at(t, b[1], b[3])).toFixed(1)}`; }).join(' ');
+        if (handles) {
+          const [x1, y1, x2, y2] = b;
+          return `<svg class="graph" data-graph viewBox="0 0 ${w} ${h}" aria-label="Easing curve: drag the two handles">
+            <rect class="frame" x="${px(0)}" y="${py(1)}" width="${px(1) - px(0)}" height="${py(0) - py(1)}"/>
+            <line class="arm" x1="${px(0)}" y1="${py(0)}" x2="${px(x1)}" y2="${py(y1)}"/><line class="arm" x1="${px(1)}" y1="${py(1)}" x2="${px(x2)}" y2="${py(y2)}"/>
+            <path class="curve" d="${d}"/>
+            <circle class="h" data-h="1" cx="${px(x1)}" cy="${py(y1)}" r="5"/><circle class="h" data-h="2" cx="${px(x2)}" cy="${py(y2)}" r="5"/></svg>`;
+        }
+      }
+      return `<svg ${handles ? 'class="graph"' : ''} viewBox="0 0 ${w} ${h}" aria-hidden="true"><rect class="frame" x="${px(0)}" y="${py(1)}" width="${px(1) - px(0)}" height="${py(0) - py(1)}"/><path class="curve" d="${d}"/></svg>`;
+    }
+    const easeLabel = (e) => EASINGS.find((one) => one.v === e)?.label ?? EASE_TOKENS.find((one) => `var(${one.n})` === e)?.n ?? 'Custom';
+    function durationPresets(it, field) {
+      const tokens = SCEN[state.scenario].tokens;
+      const list = tokens ? DUR_TOKENS.map((one) => ({ v: `var(${one.n})`, t: one.n, ms: one.ms })) : [150, 250, 400].map((n) => ({ v: `${n}ms`, t: `${n}ms` }));
+      return `<div class="presets">${list.map((one) => `<button class="preset" type="button" data-set="${field}" data-v="${one.v}" aria-pressed="${it[field] === one.v}">${one.t}${one.ms ? `<span class="ms">${one.ms}</span>` : ''}</button>`).join('')}</div>`;
+    }
+    /** A slider and its number, as the filter editor's amount line; a token shows as written. */
+    function timeLine(it, field, max, label) {
+      const n = ms(it[field]) ?? 0;
+      const token = /^var\(/.test(it[field]);
+      return `<div class="line"><input type="range" min="0" max="${max}" step="10" value="${Math.min(max, n)}" data-range="${field}" aria-label="${label}">
+        <span class="num${token ? ' token' : ''}" title="${token ? `${it[field]} = ${n}ms. Moving the slider writes a plain time.` : ''}"><input value="${token ? it[field].slice(6, -1) : n}" data-num="${field}" aria-label="${label}, milliseconds">${token ? '' : '<span>ms</span>'}</span></div>`;
+    }
+    function behaviorCheck(it) {
+      const discrete = DISCRETE.has(it.property) || it.property === 'all';
+      if (!discrete && !it.behavior) return '';
+      return `<label class="check"><input type="checkbox" data-behavior ${it.behavior ? 'checked' : ''}><span>Animate discrete changes <code>allow-discrete</code><br><span class="note">${DISCRETE.has(it.property) ? `Without it, ${it.property} flips at once and the rest of the transition cannot be seen.` : 'Lets all carry display and visibility too.'}</span></span></label>`;
+    }
+    function easingPresets(it) {
+      const list = [...(SCEN[state.scenario].tokens ? EASE_TOKENS.map((one) => ({ label: one.n, v: `var(${one.n})` })) : []), ...EASINGS];
+      return `<div class="presets">${list.map((one) => `<button class="preset" type="button" data-set="easing" data-v="${one.v}" aria-pressed="${(it.easing || 'ease') === one.v}">${one.label}</button>`).join('')}</div>`;
+    }
+    function opaqueEditor(it) {
+      return `<div class="ed"><code>${it.raw}</code><p class="note">Not an item this editor can read (a var() for the whole of it), so it is kept exactly as written. Edit it in the field.</p></div>`;
+    }
+
+    // ------------------------------------------------------------------ the chips, as the filter editor's
+    function chipsAndAdd(editor) {
+      const present = new Set(state.items.map((one) => one.property));
+      const unset = ADDABLE.filter((p) => !present.has(p));
+      const ordered = [...unset.filter((p) => CHANGED.includes(p)), ...unset.filter((p) => !CHANGED.includes(p))];
+      const chips = state.items.length ? `<div><div class="group">Transitioned</div><div class="chips" role="list">
+        ${state.items.map((it, i) => `<div class="fchip${it.raw ? ' opaque' : ''}" role="listitem" data-picked="${i === state.picked}">
+          <button class="pick" type="button" data-pick="${i}" aria-pressed="${i === state.picked}"><span class="t" data-chip="${i}">${itemText(it)}</span></button>
+          <button class="x" type="button" data-remove="${i}" aria-label="Remove ${itemText(it)}">✕</button></div>`).join('')}
+        </div></div>` : '';
+      const adds = `<div><div class="group">Add</div><div class="chips">
+        ${ordered.map((p) => `<button class="add" type="button" data-add="${p}" title="${CHANGED.includes(p) ? 'Changed by :hover, not transitioned yet' : `Add ${p}`}">+ ${p}${CHANGED.includes(p) ? '<span class="dot">•</span>' : ''}</button>`).join('')}
+        ${state.adding ? '<input class="add-input" data-add-input placeholder="property name" aria-label="Property to transition">' : '<button class="add" type="button" data-other>+ other…</button>'}
+        </div></div>`;
+      return `${chips}${editor}${adds}`;
+    }
+
+    // ------------------------------------------------------------------ variants
+    function variantA(it) {
+      if (it.raw) return opaqueEditor(it);
+      return `<div class="ed"><code>${it.property}</code>
+        <div class="lab">Duration</div>${durationPresets(it, 'duration')}${timeLine(it, 'duration', 1000, 'Duration')}
+        <div class="scale"><span>0</span><span>1s</span></div>
+        <div class="lab">Delay <span class="hint">0 = starts at once</span></div>${timeLine(it, 'delay', 1000, 'Delay')}
+        <div class="lab">Easing <span class="hint">${easeLabel(it.easing || 'ease')}</span></div>
+        <div class="ease-grid">${curveSvg(it.easing, 132, 104, true)}${easingPresets(it)}</div>
+        ${behaviorCheck(it)}</div>`;
+    }
+    function variantB(it) {
+      if (it.raw) return opaqueEditor(it);
+      const total = Math.max(1000, ...state.items.map((one) => (ms(one.delay) ?? 0) + (ms(one.duration) ?? 0)));
+      const pct = (n) => `${(n / total) * 100}%`;
+      const lanes = state.items.map((one, i) => {
+        if (one.raw) return `<div class="lane"><span class="lbl" style="left:0">${one.raw} · kept as written</span></div>`;
+        const d = ms(one.delay) ?? 0; const len = ms(one.duration) ?? 0;
+        if (i !== state.picked) return `<div class="lane" data-pick="${i}" style="cursor:pointer"><span class="bar" style="left:${pct(d)};width:${pct(len)}"></span><span class="lbl" style="left:${pct(d)}">${one.property}</span></div>`;
+        return `<div class="lane picked"><span class="delay" style="width:${pct(d)}"></span><span class="bar" data-bar style="left:${pct(d)};width:max(10px, ${pct(len)})"><span class="end" data-end></span></span><span class="lbl" style="left:calc(${pct(d + len)} + 4px)">${one.property} ${len}ms</span></div>`;
+      }).join('');
+      const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => `<span style="left:${f * 100}%">${Math.round(f * total)}</span>`).join('');
+      return `<div class="ed"><code>${it.property}</code>
+        <div class="clock" data-clock data-total="${total}"><div class="tracks">${lanes}</div><div class="ticks">${ticks}</div></div>
+        <p class="note">Drag the bar to delay it, its end to lengthen it. The grey bars are the other items, on the same clock.</p>
+        <div class="two"><div><div class="lab">Duration</div><span class="num${/^var/.test(it.duration) ? ' token' : ''}"><input value="${/^var/.test(it.duration) ? it.duration.slice(6, -1) : ms(it.duration)}" data-num="duration" aria-label="Duration, milliseconds">${/^var/.test(it.duration) ? '' : '<span>ms</span>'}</span></div>
+          <div><div class="lab">Delay</div><span class="num"><input value="${ms(it.delay) ?? 0}" data-num="delay" aria-label="Delay, milliseconds"><span>ms</span></span></div></div>
+        ${durationPresets(it, 'duration')}
+        <div class="lab">Easing <span class="hint">${easeLabel(it.easing || 'ease')}</span></div>
+        <div class="ease-grid">${curveSvg(it.easing, 132, 104, true)}${easingPresets(it)}</div>
+        ${behaviorCheck(it)}</div>`;
+    }
+    function variantC(it) {
+      if (it.raw) return opaqueEditor(it);
+      const tabs = `<div class="seg" role="tablist"><button type="button" data-tab="timing" aria-pressed="${state.tab === 'timing'}">Timing</button><button type="button" data-tab="easing" aria-pressed="${state.tab === 'easing'}">Easing · ${easeLabel(it.easing || 'ease')}</button></div>`;
+      let body;
+      if (state.tab === 'timing') {
+        body = `<div class="lab">Duration</div>${timeLine(it, 'duration', 1000, 'Duration')}${durationPresets(it, 'duration')}
+          <div class="lab">Delay <span class="hint">0 = starts at once</span></div>${timeLine(it, 'delay', 1000, 'Delay')}${behaviorCheck(it)}`;
+      } else {
+        const list = [...(SCEN[state.scenario].tokens ? EASE_TOKENS.map((one) => ({ label: one.n, v: `var(${one.n})` })) : []), ...EASINGS];
+        const known = list.some((one) => one.v === (it.easing || 'ease'));
+        body = `<div class="swatches">${list.map((one) => `<button class="sw" type="button" data-set="easing" data-v="${one.v}" aria-pressed="${(it.easing || 'ease') === one.v}">${curveSvg(one.v, 44, 30, false)}<span>${one.label}</span></button>`).join('')}</div>
+          <button class="preset" type="button" data-custom aria-pressed="${state.custom || !known}" style="justify-self:start">Custom curve…</button>
+          ${state.custom || !known ? `<div class="ease-grid">${curveSvg(it.easing, 132, 104, true)}<p class="note">Drag the handles. Up past the box overshoots.<br><code style="font:10px var(--mono)">${it.easing || 'ease'}</code></p></div>` : ''}`;
+      }
+      return `<div class="ed"><code>${it.property}</code>${tabs}${body}</div>`;
+    }
+
+    // ------------------------------------------------------------------ render
+    function paint() {
+      const card = document.getElementById('card');
+      card.style.transition = value();
+      document.getElementById('v-transition').textContent = value();
+      document.getElementById('out').innerHTML = `.card {\n  <b>transition</b>: ${value()};\n}\n<span class="c">/* items: ${JSON.stringify(state.items.map((one) => one.raw ? { raw: one.raw } : { property: one.property, duration: one.duration, delay: one.delay || '0s', easing: one.easing || 'ease', ...(one.behavior ? { behavior: one.behavior } : {}) }), null, 0)} */</span>`;
+      document.getElementById('question').textContent = SCEN[state.scenario].q;
+      state.items.forEach((one, i) => { const chip = document.querySelector(`[data-chip="${i}"]`); if (chip) chip.textContent = itemText(one); });
+    }
+    function render() {
+      document.querySelectorAll('[data-scenario]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.scenario === state.scenario)));
+      document.getElementById('proto-label').textContent = `${variant} — ${NAMES[variant]}`;
+      document.getElementById('row-transition').classList.toggle('on', state.open || state.menu);
+      document.getElementById('slot-menu').innerHTML = state.menu ? `<div class="menu" role="listbox" aria-label="Suggestions">
+        <div class="mg">Tokens</div><button type="button" data-common="var(--transition-base)"><span class="mv">var(--transition-base)</span><span class="ml">if the design system has one</span></button>
+        <div class="mg">Common values</div>${COMMON.map((one) => `<button type="button" data-common="${one.v}"><span class="mv">${one.v}</span><span class="ml">${one.l}</span></button>`).join('')}</div>` : '';
+      const it = state.items[state.picked];
+      const editor = it ? (variant === 'A' ? variantA(it) : variant === 'B' ? variantB(it) : variantC(it)) : '';
+      document.getElementById('slot-pop').innerHTML = state.open ? `<div class="pop" role="dialog" aria-label="Transition">
+        <div class="head"><span style="color:var(--faint)">⋮⋮</span><span class="t">Transition</span><span class="m">transition</span><span class="sp"></span><button class="icon" type="button" data-close aria-label="Close">✕</button></div>
+        ${chipsAndAdd(editor)}</div>` : '';
+      paint();
+      const url = new URL(location.href);
+      url.searchParams.set('variant', variant);
+      url.searchParams.set('scenario', state.scenario);
+      history.replaceState(null, '', url);
+      if (state.adding) document.querySelector('[data-add-input]')?.focus();
+    }
+
+    // ------------------------------------------------------------------ events
+    document.addEventListener('click', (e) => {
+      const t = e.target.closest('button, [data-pick], [data-menu]');
+      if (!t) { if (state.menu && !e.target.closest('.menu')) { state.menu = false; render(); } return; }
+      const it = state.items[state.picked];
+      if (t.dataset.scenario) { reset(t.dataset.scenario); render(); return; }
+      if (t.hasAttribute('data-try')) { document.getElementById('card').classList.toggle('on'); return; }
+      if (t.dataset.step) { variant = KEYS[(KEYS.indexOf(variant) + Number(t.dataset.step) + KEYS.length) % KEYS.length]; render(); return; }
+      if (t.hasAttribute('data-open')) { state.open = !state.open; state.menu = false; render(); return; }
+      if (t.hasAttribute('data-menu')) { state.menu = !state.menu; render(); return; }
+      if (t.dataset.common) { state.items = parse(t.dataset.common === 'var(--transition-base)' ? 'var(--t-lift)' : t.dataset.common); state.picked = state.items.length ? 0 : -1; state.menu = false; render(); return; }
+      if (t.hasAttribute('data-close')) { state.open = false; render(); return; }
+      if (t.dataset.remove) { const i = Number(t.dataset.remove); state.items.splice(i, 1); if (state.picked >= state.items.length) state.picked = state.items.length - 1; else if (state.picked > i) state.picked--; render(); return; }
+      if (t.dataset.add) { add(t.dataset.add); render(); return; }
+      if (t.hasAttribute('data-other')) { state.adding = true; render(); return; }
+      if (t.dataset.pick) { state.picked = Number(t.dataset.pick); state.custom = false; render(); return; }
+      if (t.dataset.tab) { state.tab = t.dataset.tab; render(); return; }
+      if (t.hasAttribute('data-custom')) { state.custom = !state.custom; render(); return; }
+      if (t.dataset.set && it) { it[t.dataset.set] = t.dataset.v; if (t.dataset.set === 'easing') state.custom = false; render(); }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.target.matches('[data-add-input]')) {
+        if (e.key === 'Enter') { add(e.target.value.trim()); state.adding = false; render(); }
+        if (e.key === 'Escape') { state.adding = false; render(); }
+        return;
+      }
+      if (e.target.closest('input, select')) return;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { variant = KEYS[(KEYS.indexOf(variant) + (e.key === 'ArrowRight' ? 1 : -1) + KEYS.length) % KEYS.length]; render(); }
+    });
+    document.addEventListener('input', (e) => {
+      const it = state.items[state.picked];
+      if (!it) return;
+      const field = e.target.dataset.range ?? e.target.dataset.num;
+      if (!field) return;
+      const n = Number(e.target.value);
+      if (!Number.isFinite(n) || n < 0) return;
+      it[field] = field === 'delay' && n === 0 ? '' : `${n}ms`;
+      // The range moves its number with it, and back; the chip's text follows.
+      document.querySelectorAll(`[data-num="${field}"], [data-range="${field}"]`).forEach((el) => { if (el !== e.target) el.value = n; });
+      paint();
+    });
+    document.addEventListener('change', (e) => {
+      const it = state.items[state.picked];
+      if (!it) return;
+      if (e.target.matches('[data-behavior]')) it.behavior = e.target.checked ? 'allow-discrete' : '';
+      render();
+    });
+    document.addEventListener('focusout', (e) => { if (e.target.matches('[data-add-input]')) { state.adding = false; setTimeout(render); } });
+
+    // Drag: the curve's handles (all variants), and the clock's bar and its end (B).
+    document.addEventListener('pointerdown', (e) => {
+      const it = state.items[state.picked];
+      if (!it) return;
+      const handle = e.target.closest('[data-h]');
+      const bar = e.target.closest('[data-bar]');
+      if (!handle && !bar) return;
+      e.preventDefault();
+      let move;
+      if (handle) {
+        const which = handle.dataset.h;
+        move = (ev) => {
+          const g = document.querySelector('[data-graph]').getBoundingClientRect();
+          const x = Math.min(1, Math.max(0, (ev.clientX - g.left - 8) / (g.width - 16)));
+          const y = Math.min(1.45, Math.max(-0.45, 1.45 - ((ev.clientY - g.top) / g.height) * 1.9));
+          const b = [...(bezierOf(it.easing) ?? [0.25, 0.1, 0.25, 1])];
+          if (which === '1') { b[0] = x; b[1] = y; } else { b[2] = x; b[3] = y; }
+          it.easing = `cubic-bezier(${b.map(round2).join(', ')})`;
+          render();
+        };
+      } else {
+        const lengthen = !!e.target.closest('[data-end]');
+        const clock = document.querySelector('[data-clock]');
+        const total = Number(clock.dataset.total);
+        const width = clock.getBoundingClientRect().width;
+        const startX = e.clientX;
+        const d0 = ms(it.delay) ?? 0; const l0 = ms(it.duration) ?? 0;
+        move = (ev) => {
+          const by = Math.round((((ev.clientX - startX) / width) * total) / 10) * 10;
+          if (lengthen) it.duration = `${Math.max(0, l0 + by)}ms`;
+          else { const d = Math.max(0, d0 + by); it.delay = d ? `${d}ms` : ''; }
+          render();
+        };
+      }
+      const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); };
+      addEventListener('pointermove', move);
+      addEventListener('pointerup', up);
+    });
+    render();
+  </script>
+</body>
+</html>

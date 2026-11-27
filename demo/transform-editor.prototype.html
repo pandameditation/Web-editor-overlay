@@ -1,0 +1,708 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PROTOTYPE — Transform editor: the filter editor's chips, for transform functions</title>
+  <!--
+  PROTOTYPE — throwaway, not part of the overlay build. Open the file directly in a browser.
+
+  Question: what does a transform editor look like, built like the filter editor (functions as
+  chips, the picked one's control under them, a button at the head of the field opening it), but
+  with controls that fit transform functions?
+
+  Shared by every variant (taken from the filter editor):
+    - same popover head (grip, "Transform", the property, ✕), live preview, chips "Applied, in order"
+      (pick, drag or Alt+arrow to reorder, ✕ to remove), then dashed "+ name" chips to add;
+    - a function is added at its neutral value (translate 0, rotate 0deg, scale 1, skew 0deg), so
+      nothing moves until its control does;
+    - a function it cannot model (matrix(), rotate3d(), a var()) is kept as written, "Edit in the field".
+  What is transform-specific, in every variant:
+    - an axis switch in the editor's head: it decides the function written — translateX / translateY /
+      translate / translate3d, rotate / rotateX / rotateY, scaleX / scaleY / scale, skewX / skewY / skew;
+    - units: translate takes px, % (of the element's own size) or rem; angles deg or turn;
+    - scale's two axes can be linked (written as scale(s)), and flipped (−1 mirrors);
+    - functions can repeat (translate, rotate, translate is an orbit), so "Add" never runs out;
+    - "Around": a 9-point transform-origin picker under rotate, scale and skew, the functions it moves;
+    - 3D advice: rotateX/Y or translate3d with no perspective() before it offers "+ perspective() first";
+      a perspective() not first says it only affects what follows;
+    - the stage draws the element's untransformed box dashed, and the origin as a dot.
+  What differs is the picked function's control:
+    A — Sliders: the filter editor's own: a slider, its number and unit per axis; the hue dial for rotate.
+    B — Pads: spatial controls: an XY pad for translate, a large dial with snaps for rotate, a box
+        with a corner handle for scale, a parallelogram to drag for skew.
+    C — On canvas: A's editor, plus handles on the element itself: drag the element to move,
+        rotate, scale or skew it by the picked function.
+  Also shown: the field's autocomplete, "Common values" (focus the transform field).
+  Variants: ?variant=A (default) | B | C, the bottom bar, or ← →. Scenario buttons at the top.
+-->
+  <style>
+    :root {
+      --bg: #ffffff; --sunken: #f3f4f7; --raised: #ffffff; --hover: #eef0f5;
+      --text: #1f2330; --dim: #4b5263; --faint: #6b7385; --line: #e3e6ec; --line2: #d3d7e0;
+      --accent: #6366f1; --accent-soft: color-mix(in oklab, var(--accent) 12%, transparent);
+      --danger: #e11d48; --warn: #b45309; --r-sm: 7px; --r-md: 9px;
+      --font: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+      --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body { display: grid; grid-template-columns: minmax(0, 1fr) 360px; font-family: var(--font); background: #e9ecf2; color: var(--text); }
+    button, input, select { font: inherit; }
+    .stage { padding: 24px 32px 90px; overflow: auto; }
+    .stage h1 { font: 600 11px/1 var(--font); letter-spacing: .08em; text-transform: uppercase; color: #64748b; margin: 0 0 12px; }
+    .scenario { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: 8px; background: #dfe3ea; margin-bottom: 14px; }
+    .scenario button { all: unset; padding: 5px 10px; border-radius: 6px; font-size: 12px; color: #475569; cursor: pointer; }
+    .scenario button[aria-pressed=true] { background: #fff; color: #111827; font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 10%); }
+    .site { position: relative; height: 340px; border-radius: 14px; overflow: hidden; perspective: none;
+      background: #f8fafc radial-gradient(circle, #cbd5e1 1px, transparent 1.4px) 0 0 / 16px 16px; }
+    .ghost, .box { position: absolute; left: calc(50% - 110px); top: calc(50% - 60px); width: 220px; height: 120px; border-radius: 14px; }
+    .ghost { border: 1.5px dashed #94a3b8; }
+    .box { padding: 16px 18px; color: #fff; font: 14px/1.4 system-ui; background: linear-gradient(135deg, #6366f1, #ec4899);
+      box-shadow: 0 10px 30px -10px rgb(79 70 229 / 60%); user-select: none; }
+    .box b { display: block; font-size: 17px; }
+    .box .od { position: absolute; width: 10px; height: 10px; margin: -5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px #0f172a; }
+    .box.handles { cursor: move; outline: 1.5px solid #0f172a; outline-offset: 3px; }
+    .box .h { position: absolute; display: none; }
+    .box.handles .h { display: block; }
+    .box .h.corner { width: 9px; height: 9px; background: #fff; border: 1.5px solid #0f172a; }
+    .box .h.knob { left: 50%; top: -34px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: #fff; border: 1.5px solid #0f172a; }
+    .box .h.knob::after { content: ''; position: absolute; left: 50%; top: 10px; width: 1.5px; height: 20px; margin-left: -.75px; background: #0f172a; }
+    .box .h.side { width: 4px; top: 30%; bottom: 30%; background: #0f172a; border-radius: 2px; }
+    .box .h.cross { left: 50%; top: 50%; width: 28px; height: 28px; margin: -14px; border-radius: 50%; background: rgb(15 23 42 / 55%); color: #fff; display: none; place-items: center; font-size: 15px; }
+    .box.handles .h.cross { display: grid; }
+    .canvas-tip { position: absolute; left: 12px; bottom: 10px; padding: 4px 8px; border-radius: 6px; background: #0f172a; color: #fff; font-size: 11.5px; }
+    .out { margin-top: 16px; background: #111827; color: #e5e7eb; border-radius: 10px; padding: 12px 14px; font: 11.5px/1.6 var(--mono); white-space: pre-wrap; word-break: break-word; }
+    .out b { color: #a5b4fc; font-weight: 500; }
+    .out .c { color: #8b93a5; }
+    .question { margin-top: 12px; color: #475569; font-size: 13px; line-height: 1.5; max-width: 680px; }
+    /* panel */
+    .panel { background: var(--bg); border-left: 1px solid var(--line); padding: 14px; font-size: 12px; overflow: auto; }
+    .prow { position: relative; display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: center; gap: 8px; margin-bottom: 5px; }
+    .prow .name { color: var(--dim); font: 11px var(--mono); }
+    .prow.on .name { color: var(--accent); font-weight: 600; }
+    .f { display: flex; align-items: center; height: 28px; min-width: 0; border: 1px solid var(--line2); border-radius: var(--r-sm); background: var(--raised); padding: 0 7px; gap: 6px; }
+    .prow.on .f, .f:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent); }
+    .f .val { flex: 1; min-width: 0; font: 11.5px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .f input.val { border: 0; outline: none; background: transparent; color: var(--text); padding: 0; }
+    .opener { all: unset; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; background: #e4e7ed; cursor: pointer; font-size: 11px; }
+    .opener:focus-visible { outline: 2px solid var(--accent); }
+    /* autocomplete */
+    .ac { position: absolute; z-index: 5; left: 112px; right: 0; top: 32px; max-height: 300px; overflow: auto; padding: 4px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg); box-shadow: 0 14px 30px -10px rgb(15 23 42 / 30%); }
+    .ac .g { padding: 6px 6px 3px; color: var(--faint); font-size: 9.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+    .ac button { all: unset; display: flex; gap: 8px; width: 100%; box-sizing: border-box; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+    .ac button:hover, .ac button[aria-selected=true] { background: var(--accent-soft); }
+    .ac code { font: 11px var(--mono); flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ac small { color: var(--faint); font-size: 10.5px; white-space: nowrap; }
+    /* popover */
+    .pop { margin: 4px 0 10px; border: 1px solid var(--line2); border-radius: 12px; background: var(--bg); box-shadow: 0 18px 40px -12px rgb(15 23 42 / 35%); padding: 10px; display: grid; gap: 10px; }
+    .head { display: flex; align-items: center; gap: 7px; cursor: grab; }
+    .head .t { font-weight: 600; } .head .m { color: var(--faint); font: 10px var(--mono); } .head .sp { flex: 1; }
+    .icon { all: unset; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; color: var(--faint); cursor: pointer; }
+    .icon:hover { background: var(--hover); color: var(--text); }
+    .group { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; color: var(--faint); font-size: 9.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+    .group::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+    .group em { font-style: normal; font-weight: 500; letter-spacing: 0; text-transform: none; }
+    .chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+    .fchip { display: inline-flex; align-items: center; max-width: 100%; height: 22px; border: 1px solid var(--line2); border-radius: 999px; background: var(--sunken); }
+    .fchip[data-picked=true] { border-color: color-mix(in oklab, var(--accent) 45%, transparent); background: var(--accent-soft); }
+    .fchip.over { box-shadow: -2px 0 0 var(--accent); }
+    .fchip .pick { all: unset; display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 100%; padding: 0 2px 0 6px; font: 10.5px var(--mono); cursor: pointer; }
+    .fchip[data-picked=true] .pick { font-weight: 600; }
+    .fchip .pick .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .fchip .g { color: var(--faint); cursor: grab; }
+    .fchip .x { all: unset; display: grid; place-items: center; width: 18px; height: 18px; margin-right: 2px; border-radius: 50%; color: var(--dim); cursor: pointer; font-size: 10px; }
+    .fchip .x:hover { background: var(--hover); color: var(--danger); }
+    .fchip.opaque .pick { color: var(--dim); font-style: italic; }
+    .add { all: unset; display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border: 1px dashed var(--line2); border-radius: 999px; color: var(--faint); font: 10.5px var(--mono); cursor: pointer; }
+    .add:hover { border-color: var(--accent); color: var(--text); }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    /* the picked function's editor */
+    .ed { display: grid; gap: 8px; padding: 8px; border-radius: var(--r-sm); background: var(--sunken); border: 1px solid var(--line); }
+    .eh { display: flex; align-items: center; gap: 6px; }
+    .eh code { font: 600 11px var(--mono); }
+    .eh .sp { flex: 1; }
+    .seg { display: inline-flex; padding: 2px; gap: 1px; border-radius: 6px; background: #e4e7ed; }
+    .seg button { all: unset; padding: 2px 7px; border-radius: 4px; font-size: 10.5px; color: var(--dim); cursor: pointer; }
+    .seg button[aria-pressed=true] { background: var(--raised); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 12%); }
+    .line { display: grid; grid-template-columns: 14px minmax(0, 1fr) 96px; gap: 8px; align-items: center; }
+    .line .ax { color: var(--faint); font: 600 10px var(--mono); }
+    .line input[type=range] { width: 100%; margin: 0; accent-color: var(--accent); }
+    .line.dial-line { grid-template-columns: 36px minmax(0, 1fr) 96px; }
+    .num { display: flex; align-items: center; height: 26px; padding: 0 2px 0 6px; border: 1px solid var(--line2); border-radius: var(--r-sm); background: var(--raised); }
+    .num:focus-within { border-color: var(--accent); }
+    .num input { all: unset; flex: 1; min-width: 0; font: 11.5px var(--mono); }
+    .num span { color: var(--faint); font: 10.5px var(--mono); padding-right: 4px; }
+    .num select { border: 0; background: transparent; color: var(--faint); font: 10.5px var(--mono); padding: 0; cursor: pointer; }
+    .scale { display: flex; justify-content: space-between; margin: -4px 0 0 22px; color: var(--faint); font: 9.5px var(--mono); }
+    .dial { position: relative; flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line2); cursor: grab; touch-action: none; }
+    .dial i { position: absolute; left: 50%; top: 50%; width: 2px; height: 13px; margin-left: -1px; border-radius: 2px; background: var(--accent); transform-origin: 50% 0; }
+    .dial b { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: var(--accent); }
+    .dial.big { width: 76px; height: 76px; background: var(--raised) repeating-conic-gradient(from -1deg, var(--line2) 0 2deg, transparent 2deg 45deg); }
+    .dial.big::before { content: ''; position: absolute; inset: 7px; border-radius: 50%; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
+    .dial.big i { height: 30px; }
+    .tip { margin: 0; color: var(--faint); font-size: 10.5px; line-height: 1.45; }
+    .warn { display: flex; align-items: center; gap: 8px; margin: 0; padding: 6px 8px; border-radius: 6px; background: #fffbeb; color: var(--warn); font-size: 10.5px; line-height: 1.4; }
+    .btn { all: unset; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--line2); background: var(--raised); color: var(--text); font-size: 10.5px; white-space: nowrap; cursor: pointer; }
+    .btn:hover { border-color: var(--accent); }
+    .btn[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); }
+    .row-btns { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+    /* around: transform-origin */
+    .origin { display: grid; grid-template-columns: auto 42px minmax(0, 1fr); gap: 8px; align-items: center; padding-top: 8px; border-top: 1px solid var(--line); }
+    .origin .lbl { color: var(--dim); font-size: 10.5px; }
+    .o9 { display: grid; grid-template-columns: repeat(3, 12px); gap: 3px; padding: 3px; border-radius: 5px; border: 1px solid var(--line2); background: var(--raised); }
+    .o9 button { all: unset; width: 12px; height: 12px; display: grid; place-items: center; cursor: pointer; }
+    .o9 button::after { content: ''; width: 4px; height: 4px; border-radius: 50%; background: var(--line2); }
+    .o9 button:hover::after { background: var(--dim); }
+    .o9 button[aria-pressed=true]::after { width: 7px; height: 7px; background: var(--accent); }
+    .origin code { font: 10.5px var(--mono); color: var(--dim); }
+    /* B — pads */
+    .padrow { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: center; }
+    .padrow .nums { display: grid; gap: 5px; }
+    .padrow .nums label { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 6px; align-items: center; color: var(--faint); font: 600 10px var(--mono); }
+    .pad { position: relative; width: 120px; height: 84px; border-radius: 6px; border: 1px solid var(--line2); background: var(--raised); cursor: crosshair; touch-action: none; overflow: hidden; }
+    .pad::before, .pad::after { content: ''; position: absolute; background: var(--line); }
+    .pad::before { left: 50%; top: 0; bottom: 0; width: 1px; }
+    .pad::after { top: 50%; left: 0; right: 0; height: 1px; }
+    .pad.only-x::before, .pad.only-y::after { display: none; }
+    .pad .dot { position: absolute; z-index: 1; width: 12px; height: 12px; margin: -6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .pad .unit, .pad .shape { position: absolute; left: 50%; top: 50%; }
+    .pad .unit { width: 32px; height: 32px; margin: -16px; border: 1px dashed var(--faint); border-radius: 3px; }
+    .pad .shape { z-index: 1; border-radius: 3px; background: color-mix(in oklab, var(--accent) 22%, transparent); border: 1.5px solid var(--accent); }
+    .pad .handle { position: absolute; z-index: 2; width: 10px; height: 10px; margin: -5px; background: #fff; border: 1.5px solid var(--accent); }
+    .pad.sq { width: 96px; height: 96px; }
+    [hidden] { display: none !important; }
+    .proto-bar { position: fixed; left: calc(50% - 180px); bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 999px; background: #111; color: #fff; font: 600 12px var(--font); z-index: 50; }
+    .proto-bar button { border: 0; background: #333; color: #fff; border-radius: 999px; width: 28px; height: 28px; cursor: pointer; }
+    .proto-bar span { padding: 0 10px; min-width: 200px; text-align: center; }
+  </style>
+</head>
+<body>
+  <main class="stage">
+    <h1>Transform editor — prototype</h1>
+    <div class="scenario" role="group" aria-label="Scenario"></div>
+    <div class="site" id="site">
+      <div class="ghost" id="ghost" aria-hidden="true"></div>
+      <div class="box" id="box"><b>Clay workshop</b>Saturdays, 10–12.<span class="od" id="od"></span>
+        <span class="h cross">✥</span><span class="h knob"></span>
+        <span class="h corner" style="left:-5px;top:-5px"></span><span class="h corner" style="right:-5px;top:-5px"></span>
+        <span class="h corner" style="left:-5px;bottom:-5px"></span><span class="h corner" style="right:-5px;bottom:-5px"></span>
+        <span class="h side" style="left:-8px"></span><span class="h side" style="right:-8px"></span>
+      </div>
+      <span class="canvas-tip" id="canvas-tip" hidden></span>
+    </div>
+    <div class="out" id="out"></div>
+    <p class="question" id="question"></p>
+  </main>
+
+  <aside class="panel">
+    <div class="group" style="margin-bottom:10px">Effects</div>
+    <div class="prow"><span class="name">opacity</span><div class="f"><span class="val">1</span></div></div>
+    <div class="prow"><span class="name">filter</span><div class="f"><button class="opener" type="button" tabindex="-1" aria-label="Filter editor">◐</button><span class="val" style="color:var(--faint)">none</span></div></div>
+    <div class="prow" id="row-transform"><span class="name">transform</span>
+      <div class="f"><button class="opener" type="button" data-open aria-label="Open the transform editor" title="Transform editor">↻</button>
+        <input class="val" id="field" aria-label="transform" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="ac" /></div>
+      <div class="ac" id="ac" role="listbox" aria-label="Suggestions" hidden></div>
+    </div>
+    <div id="slot"></div>
+    <div class="prow"><span class="name">transform-origin</span><div class="f"><span class="val" id="v-origin"></span></div></div>
+    <div class="prow"><span class="name">mix-blend-mode</span><div class="f"><span class="val" style="color:var(--faint)">normal</span></div></div>
+  </aside>
+
+  <div class="proto-bar" role="toolbar" aria-label="Prototype variant switcher">
+    <button type="button" data-step="-1" aria-label="Previous variant">←</button>
+    <span id="proto-label"></span>
+    <button type="button" data-step="1" aria-label="Next variant">→</button>
+  </div>
+
+  <script>
+    const NAMES = { A: 'Sliders', B: 'Pads', C: 'On canvas' };
+    const KEYS = Object.keys(NAMES);
+
+    /* ----------------------------------------------------------------- the catalogue */
+    const ADDABLE = ['translate', 'rotate', 'scale', 'skew', 'perspective'];
+    // The axis switch: what it writes.
+    const AXES = {
+      translate: [['x', 'X'], ['y', 'Y'], ['xy', 'X Y'], ['3d', '3D']],
+      rotate: [['z', '2D'], ['x', 'X'], ['y', 'Y']],
+      scale: [['xy', 'Both'], ['x', 'X'], ['y', 'Y']],
+      skew: [['x', 'X'], ['y', 'Y'], ['xy', 'Both']],
+    };
+    const RANGE = { px: 200, '%': 100, rem: 12, em: 12, deg: 180, turn: 0.5, rad: 3.14 };
+    const STEP = { px: 1, '%': 1, rem: 0.25, em: 0.25, deg: 1, turn: 0.01, rad: 0.01 };
+    const L = (v, u = 'px') => ({ v, u });
+    const A = (v, u = 'deg') => ({ v, u });
+    const NEW = {
+      translate: () => ({ fn: 'translate', axis: 'xy', x: L(0), y: L(0), z: L(0) }),
+      rotate: () => ({ fn: 'rotate', axis: 'z', a: A(0) }),
+      scale: () => ({ fn: 'scale', axis: 'xy', linked: true, x: 1, y: 1 }),
+      skew: () => ({ fn: 'skew', axis: 'x', x: A(0), y: A(0) }),
+      perspective: () => ({ fn: 'perspective', d: L(800) }),
+    };
+    // The field's "Common values": the list proposed for src/core/css.ts, with what each is for.
+    const COMMON = [
+      ['none', ''], ['translateY(-2px)', 'hover lift'], ['translateY(-4px)', 'card lift'],
+      ['translate(-50%, -50%)', 'centre on top/left 50%'], ['translateX(-100%)', 'drawer, out of view'],
+      ['scale(1.05)', 'hover grow'], ['scale(0.98)', 'pressed'], ['scale(0)', 'hidden, to animate in'],
+      ['scaleX(-1)', 'mirror'], ['rotate(45deg)', ''], ['rotate(90deg)', ''], ['rotate(180deg)', 'flip a chevron'],
+      ['rotate(-3deg)', 'tilt'], ['skewX(-10deg)', 'slant'], ['translateY(-2px) scale(1.02)', 'lift and grow'],
+      ['perspective(800px) rotateY(15deg)', '3D tilt'],
+    ];
+    const SCEN = {
+      lift: { label: '.card:hover · lift', sel: '.card:hover', value: 'translateY(-4px) scale(1.02)', origin: 'center' },
+      badge: { label: '.badge · centred, tilted', sel: '.badge', value: 'translate(-50%, -50%) rotate(-8deg)', origin: 'center' },
+      tilt: { label: '.hero-card · 3D tilt', sel: '.hero-card', value: 'perspective(800px) rotateY(18deg)', origin: 'left center' },
+      opaque: { label: 'with matrix()', sel: '.sticker', value: 'matrix(1, 0.2, 0, 1, 0, 0) translateX(12px)', origin: 'center' },
+      none: { label: 'none yet', sel: '.card', value: 'none', origin: 'center' },
+    };
+
+    /* ----------------------------------------------------------------- read and write */
+    const num = (s) => { const m = /^(-?\d*\.?\d+)([a-z%]*)$/i.exec(String(s).trim()); return m ? { v: Number(m[1]), u: m[2] } : null; };
+    const len = (s) => { const n = num(s); return n ? L(n.v, n.u || 'px') : null; };
+    const ang = (s) => { const n = num(s); return n ? A(n.v, n.u || 'deg') : null; };
+    const fac = (s) => { const n = num(s); return n ? (n.u === '%' ? n.v / 100 : n.u ? null : n.v) : null; };
+    function parse(text) {
+      const out = [];
+      const t = text.trim();
+      if (!t || t === 'none') return out;
+      const re = /([a-zA-Z0-9]+)\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g;
+      let m;
+      while ((m = re.exec(t))) {
+        const name = m[1];
+        const args = m[2].split(/\s*,\s*/).map((s) => s.trim()).filter(Boolean);
+        const keep = () => out.push({ fn: null, text: m[0] });
+        const mk = (base, extra) => { const p = { ...NEW[base](), ...extra }; return Object.values(p).includes(null) ? null : p; };
+        let p = null;
+        if (name === 'translateX') p = mk('translate', { axis: 'x', x: len(args[0]) });
+        else if (name === 'translateY') p = mk('translate', { axis: 'y', y: len(args[0]) });
+        else if (name === 'translate') p = mk('translate', { axis: 'xy', x: len(args[0]), y: args[1] ? len(args[1]) : L(0) });
+        else if (name === 'translate3d') p = mk('translate', { axis: '3d', x: len(args[0]), y: len(args[1] ?? '0'), z: len(args[2] ?? '0') });
+        else if (name === 'translateZ') p = mk('translate', { axis: '3d', z: len(args[0]) });
+        else if (name === 'rotate' || name === 'rotateZ') p = mk('rotate', { axis: 'z', a: ang(args[0]) });
+        else if (name === 'rotateX') p = mk('rotate', { axis: 'x', a: ang(args[0]) });
+        else if (name === 'rotateY') p = mk('rotate', { axis: 'y', a: ang(args[0]) });
+        else if (name === 'scale') p = mk('scale', { axis: 'xy', linked: args.length < 2, x: fac(args[0]), y: fac(args[1] ?? args[0]) });
+        else if (name === 'scaleX') p = mk('scale', { axis: 'x', linked: false, x: fac(args[0]) });
+        else if (name === 'scaleY') p = mk('scale', { axis: 'y', linked: false, y: fac(args[0]) });
+        else if (name === 'skew') p = mk('skew', { axis: 'xy', x: ang(args[0]), y: args[1] ? ang(args[1]) : A(0) });
+        else if (name === 'skewX') p = mk('skew', { axis: 'x', x: ang(args[0]) });
+        else if (name === 'skewY') p = mk('skew', { axis: 'y', y: ang(args[0]) });
+        else if (name === 'perspective') p = mk('perspective', { d: len(args[0]) });
+        p ? out.push(p) : keep();
+      }
+      return out;
+    }
+    const r = (v) => +Number(v).toFixed(3);
+    const fl = (l) => (l.v === 0 ? '0' : `${r(l.v)}${l.u}`);
+    const fa = (a) => `${r(a.v)}${a.u}`;
+    const NAME = {
+      translate: { x: 'translateX', y: 'translateY', xy: 'translate', '3d': 'translate3d' },
+      rotate: { z: 'rotate', x: 'rotateX', y: 'rotateY' },
+      scale: { x: 'scaleX', y: 'scaleY', xy: 'scale' },
+      skew: { x: 'skewX', y: 'skewY', xy: 'skew' },
+    };
+    const fnName = (p) => (p.fn ? (NAME[p.fn]?.[p.axis] ?? p.fn) : '');
+    function text(p) {
+      const n = fnName(p);
+      switch (p.fn) {
+        case 'translate': return p.axis === 'x' ? `${n}(${fl(p.x)})` : p.axis === 'y' ? `${n}(${fl(p.y)})`
+          : p.axis === 'xy' ? `${n}(${fl(p.x)}, ${fl(p.y)})` : `${n}(${fl(p.x)}, ${fl(p.y)}, ${fl(p.z)})`;
+        case 'rotate': return `${n}(${fa(p.a)})`;
+        case 'scale': return p.axis === 'x' ? `${n}(${r(p.x)})` : p.axis === 'y' ? `${n}(${r(p.y)})`
+          : p.linked ? `${n}(${r(p.x)})` : `${n}(${r(p.x)}, ${r(p.y)})`;
+        case 'skew': return p.axis === 'x' ? `${n}(${fa(p.x)})` : p.axis === 'y' ? `${n}(${fa(p.y)})` : `${n}(${fa(p.x)}, ${fa(p.y)})`;
+        case 'perspective': return `${n}(${fl(p.d)})`;
+        default: return p.text;
+      }
+    }
+    const value = () => state.parts.map(text).join(' ') || 'none';
+    const is3d = (p) => (p.fn === 'rotate' && p.axis !== 'z') || (p.fn === 'translate' && p.axis === '3d' && p.z.v !== 0);
+    const toDeg = (a) => a.v * (a.u === 'turn' ? 360 : a.u === 'rad' ? 180 / Math.PI : 1);
+    const fromDeg = (deg, u) => (u === 'turn' ? deg / 360 : u === 'rad' ? (deg * Math.PI) / 180 : deg);
+
+    /* ----------------------------------------------------------------- state */
+    let variant = new URLSearchParams(location.search).get('variant');
+    if (!KEYS.includes(variant)) variant = 'A';
+    let state;
+    const reset = (key) => {
+      const s = SCEN[key];
+      state = { scenario: key, parts: parse(s.value), picked: 0, open: true, origin: s.origin, ac: false };
+      if (!state.parts.length) state.picked = -1;
+    };
+    reset(SCEN[new URLSearchParams(location.search).get('scenario')] ? new URLSearchParams(location.search).get('scenario') : 'lift');
+    const picked = () => state.parts[state.picked];
+
+    /* ----------------------------------------------------------------- controls shared by the variants */
+    const seg = (p, i) => AXES[p.fn] ? `<span class="seg" role="group" aria-label="Axis">${AXES[p.fn].map(([k, l]) =>
+      `<button type="button" data-axis="${k}" data-i="${i}" aria-pressed="${p.axis === k}" title="Writes ${NAME[p.fn][k]}()">${l}</button>`).join('')}</span>` : '';
+    const head = (p, i) => `<div class="eh"><code data-head="${i}">${fnName(p)}()</code><span class="sp"></span>${seg(p, i)}</div>`;
+    const unitSel = (i, k, u, list) => `<select data-unit="${k}" data-i="${i}" aria-label="Unit">${list.map((one) => `<option ${one === u ? 'selected' : ''}>${one}</option>`).join('')}</select>`;
+    // A number box: a length or an angle with its unit picker, or a plain factor.
+    function numBox(p, i, k, kind) {
+      const val = kind === 'fac' ? p[k] : p[k].v;
+      const unit = kind === 'len' ? unitSel(i, k, p[k].u, p.fn === 'perspective' ? ['px', 'rem'] : ['px', '%', 'rem']) : kind === 'ang' ? unitSel(i, k, p[k].u, ['deg', 'turn']) : '<span>×</span>';
+      return `<span class="num"><input inputmode="decimal" value="${r(val)}" data-num="${k}" data-i="${i}" aria-label="${fnName(p)} ${k}">${unit}</span>`;
+    }
+    function slider(p, i, k, kind, min, max, step) {
+      const val = kind === 'fac' ? p[k] : p[k].v;
+      return `<input type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-range="${k}" data-i="${i}" aria-label="${fnName(p)} ${k}">`;
+    }
+    function lenLine(p, i, k) {
+      const R = RANGE[p[k].u] ?? 200;
+      return `<div class="line"><span class="ax">${k.toUpperCase()}</span>${slider(p, i, k, 'len', -R, R, STEP[p[k].u] ?? 1)}${numBox(p, i, k, 'len')}</div>`;
+    }
+    const dial = (p, i, big) => `<span class="dial${big ? ' big' : ''}" data-dial="${i}" role="slider" tabindex="0" aria-label="Angle" aria-valuenow="${r(toDeg(p.a))}"
+      title="Drag to turn; Shift snaps to 15°"><i style="transform:rotate(${toDeg(p.a) + 180}deg)"></i><b></b></span>`;
+    const ORIGINS = ['left top', 'center top', 'right top', 'left center', 'center', 'right center', 'left bottom', 'center bottom', 'right bottom'];
+    const around = () => `<div class="origin"><span class="lbl">Around</span><span class="o9" role="group" aria-label="transform-origin">${ORIGINS.map((o) =>
+      `<button type="button" data-origin="${o}" aria-pressed="${state.origin === o}" aria-label="${o}" title="${o}"></button>`).join('')}</span>
+      <code>transform-origin: ${state.origin}</code></div>`;
+    // 3D advice, from where the picked function sits in the list.
+    function advice(p, i) {
+      const pi = state.parts.findIndex((one) => one.fn === 'perspective');
+      if (p.fn === 'perspective' && i > 0) return `<p class="warn">perspective() only deepens the functions after it.<button class="btn" type="button" data-first="${i}">Move to first</button></p>`;
+      if (is3d(p) && (pi < 0 || pi > i)) return `<p class="warn">Looks flat with no perspective() before it.<button class="btn" type="button" data-persp>+ perspective() first</button></p>`;
+      return '';
+    }
+
+    /* ----------------------------------------------------------------- A — sliders */
+    function editorA(p, i) {
+      if (!p.fn) return opaque(p);
+      let body = '';
+      if (p.fn === 'translate') {
+        const ks = { x: ['x'], y: ['y'], xy: ['x', 'y'], '3d': ['x', 'y', 'z'] }[p.axis];
+        body = ks.map((k) => lenLine(p, i, k)).join('') + `<p class="tip">0 = unchanged. % is of the element's own ${ks.length === 1 && ks[0] === 'y' ? 'height' : 'size'}, not its parent's.</p>`;
+      } else if (p.fn === 'rotate') {
+        body = `<div class="line dial-line">${dial(p, i)}${slider(p, i, 'a', 'ang', -RANGE[p.a.u], RANGE[p.a.u], STEP[p.a.u])}${numBox(p, i, 'a', 'ang')}</div>
+          <div class="scale"><span>−180°</span><span>0 = unchanged</span><span>180°</span></div>`;
+      } else if (p.fn === 'scale') {
+        const ks = p.axis === 'xy' ? (p.linked ? ['x'] : ['x', 'y']) : [p.axis];
+        body = ks.map((k) => `<div class="line"><span class="ax">${p.axis === 'xy' && p.linked ? '' : k.toUpperCase()}</span>${slider(p, i, k, 'fac', 0, 3, 0.01)}${numBox(p, i, k, 'fac')}</div>`).join('')
+          + `<div class="scale"><span>0</span><span>1 = unchanged</span><span>3</span></div>`
+          + `<div class="row-btns">${p.axis === 'xy' ? `<button class="btn" type="button" data-link="${i}" aria-pressed="${p.linked}" title="Same on both axes, written scale(s)">🔗 Linked</button>` : ''}
+             <button class="btn" type="button" data-flip="${i}" title="−1 mirrors it">⇋ Mirror</button></div>`;
+      } else if (p.fn === 'skew') {
+        const ks = p.axis === 'xy' ? ['x', 'y'] : [p.axis];
+        body = ks.map((k) => `<div class="line"><span class="ax">${k.toUpperCase()}</span>${slider(p, i, k, 'ang', -60, 60, 1)}${numBox(p, i, k, 'ang')}</div>`).join('')
+          + `<div class="scale"><span>−60°</span><span>0 = unchanged</span><span>60°</span></div>`;
+      } else if (p.fn === 'perspective') {
+        body = `<div class="line"><span class="ax">d</span>${slider({ ...p, d: p.d }, i, 'd', 'len', 100, 2000, 10)}${numBox(p, i, 'd', 'len')}</div>
+          <div class="scale"><span>100px · strong</span><span>subtle · 2000px</span></div>
+          <p class="tip">How far the viewer is: nearer is a stronger 3D effect. Changes nothing on 2D functions.</p>`;
+      }
+      return `<div class="ed">${head(p, i)}${body}${advice(p, i)}${['rotate', 'scale', 'skew'].includes(p.fn) ? around() : ''}</div>`;
+    }
+    const opaque = (p) => `<div class="ed"><code style="font:600 11px var(--mono)">${p.text}</code>
+      <p class="tip">Not a function this editor can model (matrix(), rotate3d(), a var()), so it is kept exactly as written. It still moves and is removed like the others.</p>
+      <button class="btn" type="button" data-infield style="justify-self:start">Edit in the field</button></div>`;
+
+    /* ----------------------------------------------------------------- B — pads */
+    function editorB(p, i) {
+      if (!p.fn || p.fn === 'perspective') return editorA(p, i);
+      let body = '';
+      if (p.fn === 'translate') {
+        const R = (k) => RANGE[p[k].u] ?? 200;
+        const x = p.axis === 'y' ? 0 : p.x.v / R('x'), y = p.axis === 'x' ? 0 : p.y.v / R('y');
+        const ks = { x: ['x'], y: ['y'], xy: ['x', 'y'], '3d': ['x', 'y', 'z'] }[p.axis];
+        body = `<div class="padrow"><span class="pad${p.axis === 'x' ? ' only-x' : p.axis === 'y' ? ' only-y' : ''}" data-pad="translate" data-i="${i}" title="Drag the dot">
+            <span class="dot" style="left:${50 + Math.max(-1, Math.min(1, x)) * 50}%;top:${50 + Math.max(-1, Math.min(1, y)) * 50}%"></span></span>
+          <span class="nums">${ks.map((k) => `<label>${k.toUpperCase()}${numBox(p, i, k, 'len')}</label>`).join('')}</span></div>
+          <p class="tip">Drag in the pad; Shift keeps to one axis. ${p.axis === '3d' ? 'Z is typed: it has no direction on a flat pad.' : ''}</p>`;
+      } else if (p.fn === 'rotate') {
+        body = `<div class="padrow">${dial(p, i, true)}<span class="nums"><label>∠${numBox(p, i, 'a', 'ang')}</label>
+          <span class="row-btns">${[-90, -45, 0, 45, 90, 180].map((d) => `<button class="btn" type="button" data-snap="${d}" data-i="${i}" aria-pressed="${toDeg(p.a) === d}">${d}°</button>`).join('')}</span></span></div>`;
+      } else if (p.fn === 'scale') {
+        const sx = p.axis === 'y' ? 1 : p.x, sy = p.axis === 'x' ? 1 : p.y;
+        const w = Math.min(92, 32 * Math.abs(sx)), h = Math.min(92, 32 * Math.abs(sy));
+        const ks = p.axis === 'xy' ? (p.linked ? ['x'] : ['x', 'y']) : [p.axis];
+        body = `<div class="padrow"><span class="pad sq" data-pad="scale" data-i="${i}" title="Drag the corner">
+            <span class="unit"></span><span class="shape" style="width:${w}px;height:${h}px;margin:${-h / 2}px 0 0 ${-w / 2}px"></span>
+            <span class="handle" style="left:${48 + w / 2}px;top:${48 + h / 2}px"></span></span>
+          <span class="nums">${ks.map((k) => `<label>${p.axis === 'xy' && p.linked ? '' : k.toUpperCase()}${numBox(p, i, k, 'fac')}</label>`).join('')}
+            <span class="row-btns">${p.axis === 'xy' ? `<button class="btn" type="button" data-link="${i}" aria-pressed="${p.linked}">🔗 Linked</button>` : ''}<button class="btn" type="button" data-flip="${i}">⇋ Mirror</button></span>
+            <span class="tip">Dashed: its size now (1×).</span></span></div>`;
+      } else if (p.fn === 'skew') {
+        const sx = p.axis === 'y' ? 0 : p.x.v, sy = p.axis === 'x' ? 0 : p.y.v;
+        const ks = p.axis === 'xy' ? ['x', 'y'] : [p.axis];
+        body = `<div class="padrow"><span class="pad sq" data-pad="skew" data-i="${i}" title="Drag sideways for X, up and down for Y">
+            <span class="unit"></span><span class="shape" style="width:40px;height:40px;margin:-20px;transform:skew(${sx}deg, ${sy}deg)"></span></span>
+          <span class="nums">${ks.map((k) => `<label>${k.toUpperCase()}${numBox(p, i, k, 'ang')}</label>`).join('')}<span class="tip">Drag sideways for X, up and down for Y.</span></span></div>`;
+      }
+      return `<div class="ed">${head(p, i)}${body}${advice(p, i)}${['rotate', 'scale', 'skew'].includes(p.fn) ? around() : ''}</div>`;
+    }
+
+    /* ----------------------------------------------------------------- the popover */
+    function chips() {
+      return `${state.parts.length ? `<div><div class="group">Applied, in order</div><div class="chips" role="list" aria-label="Transform functions, in the order they apply">
+        ${state.parts.map((p, i) => `<div class="fchip${p.fn ? '' : ' opaque'}" role="listitem" draggable="true" data-chip="${i}" data-picked="${i === state.picked}">
+          <button class="pick" type="button" data-pick="${i}" aria-pressed="${i === state.picked}" title="Edit. Drag to reorder; Alt and an arrow move it."><span class="g">⋮⋮</span><span class="t">${text(p)}</span></button>
+          <button class="x" type="button" data-remove="${i}" aria-label="Remove ${text(p)}">✕</button></div>`).join('')}
+        </div></div>` : ''}`;
+    }
+    function popover() {
+      const p = picked();
+      const ed = p ? (variant === 'B' ? editorB(p, state.picked) : editorA(p, state.picked)) : '';
+      return `<div class="pop" role="dialog" aria-label="Transform">
+        <div class="head"><span style="color:var(--faint)">⋮⋮</span><span class="t">Transform</span><span class="m">transform</span><span class="sp"></span><button class="icon" type="button" data-close aria-label="Close">✕</button></div>
+        ${chips()}${ed}
+        <div><div class="group">Add <em>· a function can repeat</em></div><div class="chips" role="group" aria-label="Add a function">
+          ${ADDABLE.map((fn) => `<button class="add" type="button" data-add="${fn}" title="Add ${fn}() at its neutral value">+ ${fn}</button>`).join('')}</div></div>
+        ${state.parts.length > 1 ? '<p class="tip">Order matters: functions apply right to left on the element, so translate then rotate is not rotate then translate.</p>' : ''}
+      </div>`;
+    }
+
+    /* ----------------------------------------------------------------- painting */
+    const ORIGIN_XY = (o) => { const [a, b = 'center'] = o.split(' '); const m = { left: 0, top: 0, center: 50, right: 100, bottom: 100 }; return [m[a], m[b]]; };
+    function paint() {
+      const s = SCEN[state.scenario];
+      const box = document.getElementById('box');
+      box.style.transform = value() === 'none' ? '' : value();
+      box.style.transformOrigin = state.origin;
+      const [ox, oy] = ORIGIN_XY(state.origin);
+      Object.assign(document.getElementById('od').style, { left: `${ox}%`, top: `${oy}%` });
+      const field = document.getElementById('field');
+      if (document.activeElement !== field) field.value = value();
+      document.getElementById('v-origin').textContent = state.origin;
+      document.getElementById('out').innerHTML = `${s.sel} {\n  <b>transform</b>: ${value()};` +
+        (state.origin !== 'center' ? `\n  <b>transform-origin</b>: ${state.origin};` : '') + '\n}' +
+        (state.origin !== SCEN[state.scenario].origin ? '' : '');
+      state.parts.forEach((p, i) => {
+        const t = document.querySelector(`[data-chip="${i}"] .t`);
+        if (t) t.textContent = text(p);
+        const h = document.querySelector(`[data-head="${i}"]`);
+        if (h) h.textContent = `${fnName(p)}()`;
+      });
+      const p = picked();
+      const c = variant === 'C' && state.open && p && p.fn;
+      box.classList.toggle('handles', !!c);
+      box.querySelectorAll('.h').forEach((h) => {
+        const kind = h.classList.contains('cross') ? 'translate' : h.classList.contains('knob') ? 'rotate' : h.classList.contains('corner') ? 'scale' : 'skew';
+        h.style.visibility = c && kind === p.fn ? 'visible' : 'hidden';
+      });
+      const tip = document.getElementById('canvas-tip');
+      tip.hidden = !c;
+      if (c) tip.textContent = { translate: 'Drag the element to move it', rotate: 'Drag round the element to turn it', scale: 'Drag away from its middle to grow it', skew: 'Drag sideways or up and down to slant it', perspective: 'Drag up and down: the viewer nearer or further' }[p.fn] + ` · ${fnName(p)}()`;
+    }
+    function render() {
+      const keys = Object.keys(SCEN);
+      document.querySelector('.scenario').innerHTML = keys.map((k) => `<button type="button" data-scenario="${k}" aria-pressed="${k === state.scenario}">${SCEN[k].label}</button>`).join('');
+      document.getElementById('proto-label').textContent = `${variant} — ${NAMES[variant]}`;
+      document.getElementById('row-transform').classList.toggle('on', state.open);
+      document.getElementById('slot').innerHTML = state.open ? popover() : '';
+      document.getElementById('question').textContent = {
+        A: 'A — Sliders: the filter editor as it is, a slider and a number per axis, the hue dial for rotate. The axis switch picks the function written.',
+        B: 'B — Pads: each function gets a spatial control: drag a dot to translate, turn a big dial with snaps, pull a corner to scale, slant a square to skew.',
+        C: 'C — On canvas: the editor of A, and the element itself becomes the control for the picked function. Pick a chip, then drag the card.',
+      }[variant];
+      paint();
+      const url = new URL(location.href);
+      url.searchParams.set('variant', variant);
+      url.searchParams.set('scenario', state.scenario);
+      history.replaceState(null, '', url);
+    }
+
+    /* ----------------------------------------------------------------- editing */
+    const clampAll = (p) => { if (p.fn === 'scale' && p.linked && p.axis === 'xy') p.y = p.x; };
+    function add(fn, at = state.parts.length) {
+      state.parts.splice(at, 0, NEW[fn]());
+      state.picked = at;
+    }
+    function setNum(i, k, v) {
+      const p = state.parts[i];
+      if (!p || !Number.isFinite(v)) return;
+      if (typeof p[k] === 'number') p[k] = v; else p[k].v = v;
+      clampAll(p);
+    }
+    function move(from, to) {
+      if (from === to || !state.parts[from] || !state.parts[to]) return;
+      const pickedPart = picked();
+      const [m] = state.parts.splice(from, 1);
+      state.parts.splice(to, 0, m);
+      state.picked = state.parts.indexOf(pickedPart);
+    }
+
+    document.addEventListener('click', (e) => {
+      const t = e.target.closest('button');
+      if (!t) return;
+      const d = t.dataset;
+      const i = Number(d.i);
+      if (d.scenario) { reset(d.scenario); render(); return; }
+      if (d.step) { variant = KEYS[(KEYS.indexOf(variant) + Number(d.step) + KEYS.length) % KEYS.length]; render(); return; }
+      if ('open' in d) { state.open = !state.open; render(); return; }
+      if ('close' in d) { state.open = false; render(); return; }
+      if (d.pick) { state.picked = Number(d.pick); render(); return; }
+      if (d.remove) { const at = Number(d.remove); state.parts.splice(at, 1); if (state.picked >= state.parts.length) state.picked = state.parts.length - 1; else if (state.picked > at) state.picked--; render(); return; }
+      if (d.add) { add(d.add); render(); return; }
+      if (d.axis) {
+        const p = state.parts[i];
+        p.axis = d.axis;
+        if (p.fn === 'scale' && d.axis === 'xy') { p.linked = p.x === p.y; }
+        render(); return;
+      }
+      if (d.link) { const p = state.parts[Number(d.link)]; p.linked = !p.linked; clampAll(p); render(); return; }
+      if (d.flip) { const p = state.parts[Number(d.flip)]; if (p.axis === 'y') p.y = -p.y; else { p.x = -p.x; if (p.linked) p.y = p.x; } render(); return; }
+      if (d.snap !== undefined) { const p = state.parts[i]; p.a.v = fromDeg(Number(d.snap), p.a.u); render(); return; }
+      if (d.origin) { state.origin = d.origin; render(); return; }
+      if (d.first) { move(Number(d.first), 0); render(); return; }
+      if ('persp' in d) { const pk = picked(); add('perspective', 0); state.picked = state.parts.indexOf(pk); render(); return; }
+      if ('infield' in d) { const f = document.getElementById('field'); f.focus(); const s = f.value.indexOf(picked().text); if (s >= 0) f.setSelectionRange(s, s + picked().text.length); return; }
+      if (d.ac !== undefined) { state.parts = parse(d.ac); state.picked = state.parts.length ? 0 : -1; closeAc(); document.getElementById('field').blur(); render(); }
+    });
+    document.addEventListener('input', (e) => {
+      const d = e.target.dataset;
+      if (d.range || d.num) {
+        const k = d.range ?? d.num, i = Number(d.i);
+        const v = Number(e.target.value);
+        if (d.num && !/^-?\d*\.?\d+$/.test(e.target.value.trim())) return;
+        setNum(i, k, v);
+        document.querySelectorAll(`[data-i="${i}"][data-num="${k}"], [data-i="${i}"][data-range="${k}"]`).forEach((el) => { if (el !== e.target) el.value = v; });
+        if (d.range && variant === 'A' && state.parts[i].fn === 'rotate') { const dl = document.querySelector('[data-dial] i'); if (dl) dl.style.transform = `rotate(${toDeg(state.parts[i].a) + 180}deg)`; }
+        paint();
+      }
+    });
+    document.addEventListener('change', (e) => {
+      const d = e.target.dataset;
+      if (d.unit) { const p = state.parts[Number(d.i)]; const old = p[d.unit]; if (old.u === 'deg' || old.u === 'turn') old.v = r(fromDeg(toDeg(old), e.target.value)); old.u = e.target.value; render(); }
+      else if (d.num) render();
+    });
+    // Alt and an arrow move the focused chip, as in the filter editor.
+    document.addEventListener('keydown', (e) => {
+      const pick = e.target.closest?.('[data-pick]');
+      if (pick && e.altKey && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+        e.preventDefault();
+        const i = Number(pick.dataset.pick), to = Math.max(0, Math.min(state.parts.length - 1, i + (e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1)));
+        move(i, to); render(); document.querySelector(`[data-pick="${to}"]`)?.focus(); return;
+      }
+      const dl = e.target.closest?.('[data-dial]');
+      if (dl && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+        e.preventDefault();
+        const p = state.parts[Number(dl.dataset.dial)];
+        const by = (e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 15 : 1);
+        p.a.v = r(fromDeg(toDeg(p.a) + by, p.a.u)); render(); document.querySelector('[data-dial]')?.focus(); return;
+      }
+      if (e.target.closest('input, select, [contenteditable]')) return;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { variant = KEYS[(KEYS.indexOf(variant) + (e.key === 'ArrowRight' ? 1 : -1) + KEYS.length) % KEYS.length]; render(); }
+    });
+
+    /* ----------------------------------------------------------------- drags: chips, dial, pads, canvas */
+    let from = null;
+    document.addEventListener('dragstart', (e) => { if (e.target.closest?.('.x')) { e.preventDefault(); return; } from = e.target.closest?.('[data-chip]')?.dataset.chip ?? null; });
+    document.addEventListener('dragover', (e) => { const c = e.target.closest?.('[data-chip]'); if (from !== null && c) { e.preventDefault(); c.classList.add('over'); } });
+    document.addEventListener('dragleave', (e) => e.target.closest?.('[data-chip]')?.classList.remove('over'));
+    document.addEventListener('drop', (e) => {
+      const to = e.target.closest?.('[data-chip]')?.dataset.chip;
+      if (from === null || to === undefined) return;
+      e.preventDefault();
+      move(Number(from), Number(to));
+      from = null;
+      render();
+    });
+    function drag(e, onMove) {
+      e.preventDefault();
+      onMove(e);
+      const mv = (ev) => onMove(ev);
+      const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); };
+      addEventListener('pointermove', mv);
+      addEventListener('pointerup', up);
+    }
+    const rel = (sel, ev) => { const el = document.querySelector(sel); const b = el.getBoundingClientRect(); return { x: (ev.clientX - b.left) / b.width * 2 - 1, y: (ev.clientY - b.top) / b.height * 2 - 1, b }; };
+    document.addEventListener('pointerdown', (e) => {
+      const dl = e.target.closest('[data-dial]');
+      if (dl) {
+        const i = Number(dl.dataset.dial);
+        drag(e, (ev) => {
+          const b = document.querySelector('[data-dial]').getBoundingClientRect();
+          let deg = (Math.atan2(ev.clientY - (b.top + b.height / 2), ev.clientX - (b.left + b.width / 2)) * 180) / Math.PI + 90;
+          deg = ((deg + 540) % 360) - 180;
+          if (ev.shiftKey) deg = Math.round(deg / 15) * 15;
+          const p = state.parts[i];
+          p.a.v = r(fromDeg(Math.round(deg), p.a.u));
+          render();
+        });
+        return;
+      }
+      const pad = e.target.closest('[data-pad]');
+      if (pad) {
+        const i = Number(pad.dataset.i), kind = pad.dataset.pad, sel = `[data-pad="${kind}"]`;
+        drag(e, (ev) => {
+          const p = state.parts[i];
+          const { x, y } = rel(sel, ev);
+          if (kind === 'translate') {
+            const cx = Math.max(-1, Math.min(1, x)), cy = Math.max(-1, Math.min(1, y));
+            const lockY = p.axis === 'x' || (ev.shiftKey && Math.abs(cx) > Math.abs(cy));
+            const lockX = p.axis === 'y' || (ev.shiftKey && !lockY);
+            if (!lockX) p.x.v = Math.round(cx * (RANGE[p.x.u] ?? 200) / (STEP[p.x.u] ?? 1)) * (STEP[p.x.u] ?? 1);
+            if (!lockY) p.y.v = Math.round(cy * (RANGE[p.y.u] ?? 200) / (STEP[p.y.u] ?? 1)) * (STEP[p.y.u] ?? 1);
+          } else if (kind === 'scale') {
+            // The pad is 96px, 1× is 32px: half a side per 16px from the middle.
+            const sx = r(Math.max(0, Math.abs(x) * 48 / 16)), sy = r(Math.max(0, Math.abs(y) * 48 / 16));
+            if (p.axis === 'x') p.x = Math.round(sx * 100) / 100;
+            else if (p.axis === 'y') p.y = Math.round(sy * 100) / 100;
+            else if (p.linked) p.x = p.y = Math.round(Math.max(sx, sy) * 100) / 100;
+            else { p.x = Math.round(sx * 100) / 100; p.y = Math.round(sy * 100) / 100; }
+          } else if (kind === 'skew') {
+            if (p.axis !== 'y') p.x.v = Math.round(Math.max(-1, Math.min(1, x)) * 60);
+            if (p.axis !== 'x') p.y.v = Math.round(Math.max(-1, Math.min(1, y)) * 60);
+          }
+          render();
+        });
+        return;
+      }
+      // C: the element itself, for the picked function.
+      if (variant === 'C' && e.target.closest('#box.handles')) {
+        const p = picked();
+        const start = JSON.parse(JSON.stringify(p));
+        const g = document.getElementById('ghost').getBoundingClientRect();
+        const cx = g.left + g.width / 2, cy = g.top + g.height / 2;
+        const a0 = Math.atan2(e.clientY - cy, e.clientX - cx), d0 = Math.hypot(e.clientX - cx, e.clientY - cy) || 1;
+        const x0 = e.clientX, y0 = e.clientY;
+        drag(e, (ev) => {
+          const dx = ev.clientX - x0, dy = ev.clientY - y0;
+          const per = (u, d, size) => (u === '%' ? (d / size) * 100 : u === 'rem' || u === 'em' ? d / 16 : d);
+          if (p.fn === 'translate') {
+            if (p.axis !== 'y') p.x.v = Math.round(start.x.v + per(p.x.u, dx, g.width));
+            if (p.axis !== 'x') p.y.v = Math.round(start.y.v + per(p.y.u, dy, g.height));
+          } else if (p.fn === 'rotate') {
+            let deg = toDeg(start.a) + ((Math.atan2(ev.clientY - cy, ev.clientX - cx) - a0) * 180) / Math.PI;
+            if (ev.shiftKey) deg = Math.round(deg / 15) * 15;
+            p.a.v = r(fromDeg(Math.round(deg), p.a.u));
+          } else if (p.fn === 'scale') {
+            const k = Math.hypot(ev.clientX - cx, ev.clientY - cy) / d0;
+            if (p.axis !== 'y') p.x = Math.round(start.x * k * 100) / 100;
+            if (p.axis !== 'x') p.y = Math.round(start.y * k * 100) / 100;
+            clampAll(p);
+          } else if (p.fn === 'skew') {
+            if (p.axis !== 'y') p.x.v = Math.max(-60, Math.min(60, Math.round(start.x.v + dx / 4)));
+            if (p.axis !== 'x') p.y.v = Math.max(-60, Math.min(60, Math.round(start.y.v + dy / 4)));
+          } else if (p.fn === 'perspective') {
+            p.d.v = Math.max(100, Math.min(3000, Math.round(start.d.v + dy * 4)));
+          }
+          render();
+        });
+      }
+    });
+
+    /* ----------------------------------------------------------------- the field and its autocomplete */
+    const field = document.getElementById('field');
+    const ac = document.getElementById('ac');
+    function openAc() {
+      const q = field.value.trim().toLowerCase();
+      const all = q && q !== value().toLowerCase() ? COMMON.filter(([v]) => v.toLowerCase().includes(q)) : COMMON;
+      ac.innerHTML = `<div class="g">Common values</div>${all.map(([v, h]) => `<button type="button" role="option" data-ac="${v}"><code>${v}</code><small>${h}</small></button>`).join('') || '<div class="g" style="text-transform:none">No match: Enter writes it as typed</div>'}`;
+      ac.hidden = false;
+      field.setAttribute('aria-expanded', 'true');
+    }
+    function closeAc() { ac.hidden = true; field.setAttribute('aria-expanded', 'false'); }
+    field.addEventListener('focus', openAc);
+    field.addEventListener('input', openAc);
+    field.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { closeAc(); field.value = value(); field.blur(); }
+      if (e.key === 'Enter') { state.parts = parse(field.value); state.picked = state.parts.length ? 0 : -1; closeAc(); field.blur(); render(); }
+    });
+    field.addEventListener('blur', () => setTimeout(() => { if (!ac.matches(':hover')) { closeAc(); paint(); } }, 120));
+    ac.addEventListener('mousedown', (e) => e.preventDefault());
+
+    render();
+  </script>
+</body>
+</html>

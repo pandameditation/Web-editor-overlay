@@ -17,12 +17,14 @@ import type { ColorSwatch } from './color-picker.js';
 import './color-picker.js';
 import { parseShadows, type ShadowSwatch } from '../../core/shadow.js';
 import { filterPreview } from '../../core/filter.js';
+import { transformPreview } from '../../core/transform-functions.js';
 import { miniShadow } from './shadow-editor.js';
 import { pushEscapeLayer } from '../../core/keymap.js';
 import { tieLayer } from '../../core/focus.js';
 import { firstFocusable, inTopModal } from '../../core/modal.js';
 import './shadow-editor.js';
 import './filter-editor.js';
+import './transform-editor.js';
 import './font-picker.js';
 import { icon } from '../icons.js';
 import { baseStyles, swatchStyle } from '../theme.js';
@@ -61,7 +63,7 @@ export interface ValueSuggestion {
  * `shadow` is box-shadow and text-shadow, `filter` is filter: both are text to type, with the shadow
  * editor at the head of the field where a colour has its swatch.
  */
-export type ValueKind = 'text' | 'length' | 'number' | 'color' | 'keyword' | 'shadow' | 'filter' | 'font';
+export type ValueKind = 'text' | 'length' | 'number' | 'color' | 'keyword' | 'shadow' | 'filter' | 'transform' | 'font';
 
 /**
  * The overlay's primary value control.
@@ -382,6 +384,16 @@ export class HeoValueField extends LitElement {
         height: 11px;
         border-radius: 3px;
         background: linear-gradient(135deg, #f97316, #ec4899 45%, #6366f1 75%, #22d3ee);
+      }
+      /* A transform's opener: a card turned, slanted and squashed as the transform does (never moved). */
+      .shadow-btn .transform-mini {
+        perspective: 40px;
+      }
+      .shadow-btn .transform-mini i {
+        width: 9px;
+        height: 9px;
+        border-radius: 2px;
+        background: var(--heo-accent);
       }
       .shadow-btn[aria-expanded='true'] {
         background: var(--heo-accent-soft);
@@ -873,6 +885,12 @@ export class HeoValueField extends LitElement {
   @state() private popupShift = { x: 0, y: 0 };
   /** The design system's shadow tokens, for the shadow editor's swatches. */
   @property({ attribute: false }) shadowTokens: readonly ShadowSwatch[] = [];
+  /**
+   * For a transform: which of the nine points its transform-origin is (`center`, `left top`), `''`
+   * for another, or null where the host does not write it. The transform editor's "Around" picker
+   * shows it, and asks for a change with `transform-origin-change`, which reaches the host as is.
+   */
+  @property({ attribute: false }) transformOrigin: string | null = null;
   /** What the picker measures contrast against, read when it opens. */
   @state() private pickerContrast: ContrastTarget | null = null;
 
@@ -999,7 +1017,7 @@ export class HeoValueField extends LitElement {
      * editor in its place. The dialog closes with the kind instead.
      */
     if (changed.has('kind') && this.open) {
-      const dialogKinds: readonly ValueKind[] = ['shadow', 'filter', 'font'];
+      const dialogKinds: readonly ValueKind[] = ['shadow', 'filter', 'transform', 'font'];
       if ((this.shadowing && !dialogKinds.includes(this.kind)) || (this.picking && this.kind !== 'color')) this.closePopup();
     }
     // Adopt an external value change unless the user is mid-edit. `:focus-within`
@@ -1221,13 +1239,13 @@ export class HeoValueField extends LitElement {
 
   /** Open the shadow editor, as its button does: for a host or a test opening it from outside. */
   openShadowEditor(): void {
-    if (this.kind !== 'shadow' && this.kind !== 'filter' && this.kind !== 'font') return;
+    if (this.kind !== 'shadow' && this.kind !== 'filter' && this.kind !== 'transform' && this.kind !== 'font') return;
     this.composer = null;
     this.picking = false;
     this.shadowing = true;
     if (!this.open) this.#openPopup();
     void this.updateComplete
-      .then(() => this.renderRoot.querySelector<LitElement>('heo-shadow-editor, heo-filter-editor, heo-font-picker')?.updateComplete)
+      .then(() => this.renderRoot.querySelector<LitElement>('heo-shadow-editor, heo-filter-editor, heo-transform-editor, heo-font-picker')?.updateComplete)
       .then(() => {
         if (!this.open || !this.shadowing) return;
         this.#dialogBox = null;
@@ -1249,8 +1267,9 @@ export class HeoValueField extends LitElement {
     const text = this.property === 'text-shadow';
     const source = this.draft.trim() || this.computed.trim();
     const filter = this.kind === 'filter';
-    const list = filter ? [] : (parseShadows(source, text ? 'text' : 'box') ?? parseShadows(this.computed, text ? 'text' : 'box') ?? []);
-    const label = filter ? `Open the ${this.#filterTitle.toLowerCase()} editor` : 'Open the shadow editor';
+    const transform = this.kind === 'transform';
+    const list = filter || transform ? [] : (parseShadows(source, text ? 'text' : 'box') ?? parseShadows(this.computed, text ? 'text' : 'box') ?? []);
+    const label = transform ? 'Open the transform editor' : filter ? `Open the ${this.#filterTitle.toLowerCase()} editor` : 'Open the shadow editor';
     return html`<button
       class="color-btn shadow-btn"
       type="button"
@@ -1261,7 +1280,9 @@ export class HeoValueField extends LitElement {
       @pointerdown=${(event: Event) => event.preventDefault()}
       @click=${() => (this.open && this.shadowing ? this.closePopup() : this.openShadowEditor())}
     >
-      ${filter
+      ${transform
+        ? html`<span class="mini transform-mini"><i style=${`transform:${transformPreview(this.draft.trim())}`}></i></span>`
+        : filter
         ? html`<span class="mini filter-mini"><i style=${`filter:${filterPreview(source, 4)}`}></i></span>`
         : html`<span class="mini">${text
           ? html`<b style=${`text-shadow:${miniShadow(list, 4, 'text')}`}>A</b>`
@@ -1377,8 +1398,43 @@ export class HeoValueField extends LitElement {
     </div>`;
   }
 
+  /** The transform editor, in the shadow editor's dialog, for transform. */
+  #renderTransformEditor(): TemplateResult {
+    return html`<div
+      class="popup picker shadowing dialog"
+      popover="manual"
+      tabindex="-1"
+      style=${this.#dialogStyle()}
+      @pointerdown=${keepFocusOnBlank}
+      @keydown=${this.#onDialogKey}
+      role="dialog"
+      aria-label="transform: transform editor"
+    >
+      ${this.#renderDialogHead('Transform', this.property || 'transform')}
+      <heo-transform-editor
+        .value=${this.draft}
+        .origin=${this.transformOrigin}
+        @transform-input=${(event: CustomEvent<{ value: string }>) => {
+        event.stopPropagation();
+        this.draft = event.detail.value;
+        this.#emit('value-input');
+      }}
+        @transform-change=${(event: CustomEvent<{ value: string }>) => {
+        event.stopPropagation();
+        this.draft = event.detail.value;
+        this.#commit();
+      }}
+        @transform-select=${(event: CustomEvent<{ fn: string }>) => {
+        event.stopPropagation();
+        this.#selectText(event.detail.fn);
+      }}
+      ></heo-transform-editor>
+    </div>`;
+  }
+
   #renderShadowEditor(): TemplateResult {
     if (this.kind === 'filter') return this.#renderFilterEditor();
+    if (this.kind === 'transform') return this.#renderTransformEditor();
     const mode = this.property === 'text-shadow' ? 'text' : 'box';
     const title = mode === 'text' ? 'Text shadow' : 'Box shadow';
     const sub = mode === 'text' ? 'text-shadow' : 'box-shadow';
@@ -1453,7 +1509,7 @@ export class HeoValueField extends LitElement {
     if (opening) {
       const opener = this.renderRoot.querySelector<HTMLElement>('.color-btn');
       tieLayer(popup, opener);
-      const body = popup.querySelector<HTMLElement>('heo-color-picker, heo-shadow-editor, heo-filter-editor, heo-font-picker');
+      const body = popup.querySelector<HTMLElement>('heo-color-picker, heo-shadow-editor, heo-filter-editor, heo-transform-editor, heo-font-picker');
       const first = body ? firstFocusable(body.shadowRoot ?? body) : null;
       (first ?? popup).focus({ preventScroll: true });
     }
@@ -2019,7 +2075,7 @@ export class HeoValueField extends LitElement {
    */
   #renderLead(): TemplateResult | typeof nothing {
     if (this.kind === 'color') return this.#renderColorButton();
-    if (this.kind === 'shadow' || this.kind === 'filter') return this.#renderShadowButton();
+    if (this.kind === 'shadow' || this.kind === 'filter' || this.kind === 'transform') return this.#renderShadowButton();
     if (this.kind === 'font') return this.#renderFontButton();
     if (!this.isNumeric) return nothing;
     return this.#renderGauge();

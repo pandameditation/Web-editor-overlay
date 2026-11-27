@@ -324,7 +324,32 @@ export const CSS_PROPERTIES: PropertyMeta[] = [
       'invert(1)',
     ],
   },
-  { name: 'transform', group: 'effects', control: 'text', hint: 'translateY(-2px)' },
+  {
+    name: 'transform',
+    group: 'effects',
+    control: 'text',
+    hint: 'translateY(-2px)',
+    // What a transform is reached for, most common first: a lift or a press on hover, centring with
+    // top/left 50%, sliding a drawer out of view, flipping a chevron, a 3D tilt.
+    literals: [
+      'none',
+      'translateY(-2px)',
+      'translateY(-4px)',
+      'translate(-50%, -50%)',
+      'translateX(-100%)',
+      'scale(1.05)',
+      'scale(0.98)',
+      'scale(0)',
+      'scaleX(-1)',
+      'rotate(45deg)',
+      'rotate(90deg)',
+      'rotate(180deg)',
+      'rotate(-3deg)',
+      'skewX(-10deg)',
+      'translateY(-2px) scale(1.02)',
+      'perspective(800px) rotateY(15deg)',
+    ],
+  },
   { name: 'transform-origin', group: 'effects', control: 'text', hint: 'center' },
   { name: 'mix-blend-mode', group: 'effects', control: 'keyword', keywords: ['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'difference'] },
 

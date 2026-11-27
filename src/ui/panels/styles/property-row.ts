@@ -16,6 +16,7 @@ import { mediaApplies } from '../../../core/viewport.js';
 import { conditionContext, defaultPlace, inlineHandOff, placeOutcome, placesFor, type Place, type PlaceCondition } from '../../../core/cascade-places.js';
 import { icon } from '../../icons.js';
 import { buildSuggestions, shadowSwatches, valueKindFor } from '../../suggestions.js';
+import { originPoint } from '../../../core/transform-functions.js';
 import { renderUses } from '../class-editor.js';
 import { conditionParts } from './size-strip.js';
 import type { RowScope, StylesHost } from './types.js';
@@ -644,6 +645,21 @@ export function renderPropertyRow(spec: RowSpec, host: StylesHost): TemplateResu
   };
 
   const segments = spec.segments ?? SEGMENTED[property];
+  /*
+   * The transform editor's "Around": which of the nine points the element's transform-origin is,
+   * and a write of it where the transform-origin row of this scope would write it. Not on a
+   * pseudo-element, whose box is not the element's to measure.
+   */
+  const originSpec: RowSpec | null = property === 'transform' && !pseudo
+    ? { ...spec, property: 'transform-origin', label: undefined, segments: undefined, note: undefined }
+    : null;
+  const origin = originSpec
+    ? originPoint(getComputedStyle(element).transformOrigin, element.offsetWidth, element.offsetHeight) ?? ''
+    : null;
+  const writeOrigin = (text: string): void => {
+    if (!originSpec) return;
+    writeChosen(host, originSpec, rowPlace(originSpec, host), readRow(originSpec).shown, text);
+  };
   const control = segments
     ? html`<heo-segmented
         .options=${segments}
@@ -666,6 +682,8 @@ export function renderPropertyRow(spec: RowSpec, host: StylesHost): TemplateResu
         .computed=${computed}
         .suggestions=${buildSuggestions(engine, property, element)}
         .shadowTokens=${valueKindFor(property) === 'shadow' || valueKindFor(property) === 'filter' ? shadowSwatches(engine) : []}
+        .transformOrigin=${origin}
+        @transform-origin-change=${(event: CustomEvent<{ value: string }>) => writeOrigin(event.detail.value)}
         placeholder=${spec.placeholder ?? shorten(computed)}
         @value-input=${(event: CustomEvent<{ value: string }>) => previewChosen(host, spec, picked, event.detail.value)}
         @value-revert=${() => engine.cancelPreview()}

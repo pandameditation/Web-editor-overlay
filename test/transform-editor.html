@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>Transform editor</title>
+  <!--
+    The transform editor opens from the control at the head of the transform field, in the shadow
+    editor's dialog, titled "Transform". Built as the filter editor is: the functions set are chips
+    in the order they apply, the picked one's editor under them, then Add (every function, always: a
+    function can repeat). The editor's head names the function written and holds the axis switch
+    that decides it; its control is spatial: a pad for translate, a dial with snaps for rotate, a box
+    with a corner for scale (linked, mirrored), a square to slant for skew, a slider for perspective.
+    Under rotate, scale and skew, "Around" writes transform-origin. 3D functions with no
+    perspective() before them offer to add one.
+  -->
+</head>
+
+<body>
+  <div id="card" style="width:120px;height:60px;margin:20px;background:#6366f1;transform:translateY(-4px) scale(1.02)">Card</div>
+  <div id="tilt" style="width:120px;height:60px;margin:20px;background:#ec4899;transform:rotateY(18deg)">Tilt</div>
+  <div id="mx" style="width:120px;height:60px;margin:20px;background:#22d3ee;transform:matrix(1, 0.2, 0, 1, 0, 0) translateX(12px)">Matrix</div>
+  <div id="bare" style="width:120px;height:60px;margin:20px;background:#f97316">Bare</div>
+  <pre id="progress">start</pre>
+  <pre id="out">pending</pre>
+  <script src="settle.js"></script>
+  <script src="../dist/html-editor-overlay.iife.js"></script>
+  <script>
+    (async () => {
+      const results = {};
+      const errors = [];
+      addEventListener('error', (event) => errors.push('error: ' + event.message));
+      addEventListener('unhandledrejection', (event) => errors.push('rejection: ' + event.reason));
+      const progress = document.getElementById('progress');
+      const settle = (ms = 300) => HeoSettle.quiet(ms);
+      const check = async (name, fn) => {
+        progress.textContent = name;
+        try { results[name] = await fn(); } catch (err) { results[name] = 'THREW: ' + String(err && err.stack); }
+      };
+      const deep = (selector, root = document) => {
+        const direct = root.querySelector?.(selector);
+        if (direct) return direct;
+        for (const el of root.querySelectorAll?.('*') ?? []) {
+          if (!el.shadowRoot) continue;
+          const found = deep(selector, el.shadowRoot);
+          if (found) return found;
+        }
+        return null;
+      };
+      const flat = (node) => (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
+      const api = window.HtmlEditorOverlay.mount({ theme: 'dark', presets: false, detectScriptContent: false });
+      const engine = api.engine;
+      api.setEditing(true);
+      await engine.whenReady();
+      engine.setDockTab('styles');
+      const sroot = () => deep('heo-styles-panel').shadowRoot;
+      const field = () => sroot()?.querySelector('heo-value-field[data-property="transform"]');
+      const opener = () => field()?.shadowRoot?.querySelector('.shadow-btn');
+      const editor = () => field()?.shadowRoot?.querySelector('heo-transform-editor');
+      const ed = () => editor()?.shadowRoot;
+      const panel = () => ed()?.querySelector('.ed');
+      const head = () => field()?.shadowRoot?.querySelector('.popup.dialog .dialog-head');
+      const chips = () => Array.from(ed()?.querySelectorAll('.fchip') ?? []);
+      const chipTexts = () => chips().map((one) => flat(one.querySelector('.pick')));
+      const chip = (text) => chips().find((one) => flat(one.querySelector('.pick')) === text);
+      const pick = async (text) => { chip(text).querySelector('.pick').click(); await settle(250); };
+      const adder = (name) => ed()?.querySelector(`.add[data-add="${name}"]`);
+      const button = (text) => Array.from(panel()?.querySelectorAll('button') ?? []).find((one) => flat(one) === text);
+      const axis = (label) => Array.from(panel()?.querySelector('heo-segmented')?.shadowRoot?.querySelectorAll('button') ?? []).find((one) => flat(one) === label);
+      const pressedAxis = () => flat(Array.from(panel()?.querySelector('heo-segmented')?.shadowRoot?.querySelectorAll('button') ?? []).find((one) => one.getAttribute('aria-pressed') === 'true'));
+      const inline = (el, property) => el.style.getPropertyValue(property).replace(/\s+/g, ' ').trim();
+      const as = (property, value) => {
+        const probe = document.createElement('i');
+        probe.style.setProperty(property, value);
+        return probe.style.getPropertyValue(property).replace(/\s+/g, ' ').trim();
+      };
+      const is = (el, value) => inline(el, 'transform') === as('transform', value);
+      const key = async (target, name, extra = {}) => {
+        target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, composed: true, ...extra }));
+        await settle(350);
+      };
+      const select = async (id) => {
+        const el = document.getElementById(id);
+        api.select(el);
+        await settle(500);
+        const section = sroot().querySelector('heo-section[data-card="effects"]');
+        if (section && !section.open) section.shadowRoot?.querySelector('button')?.click();
+        await settle(300);
+        return el;
+      };
+      const open = async () => {
+        if (!editor()) opener().click();
+        await settle(400);
+      };
+      const deepActive = (root) => { let a = root?.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return a; };
+      let keySeq = 0;
+      const keyWaiters = new Map();
+      window.__heoKeysDone = (id) => { keyWaiters.get(id)?.(); keyWaiters.delete(id); };
+      const keys = (...names) => new Promise((resolve) => {
+        const id = ++keySeq;
+        keyWaiters.set(id, resolve);
+        window.__heoPressKeys(JSON.stringify({ id, keys: names }));
+      }).then(() => settle(300));
+
+      const card = await select('card');
+
+      await check('opener', async () => {
+        const lead = opener();
+        await open();
+        return {
+          theTransformFieldHasTheOpener: lead?.getAttribute('aria-label') === 'Open the transform editor',
+          // A card turned and squashed as the transform does; the move is left out of the picture.
+          drawsTheTransformWithoutItsMove: /scale\(1\.02\)/.test(lead?.querySelector('.transform-mini i')?.getAttribute('style') ?? '') &&
+            !/translate/.test(lead?.querySelector('.transform-mini i')?.getAttribute('style') ?? ''),
+          opensTheTransformEditor: Boolean(editor()),
+          titledTransform: flat(head()?.querySelector('.title')) === 'Transform' && flat(head()?.querySelector('.sub')) === 'transform',
+          inTheSharedDialog: Boolean(field().shadowRoot.querySelector('.popup.dialog heo-transform-editor')),
+        };
+      });
+
+      await check('chips', async () => {
+        const root = ed();
+        const adds = Array.from(root.querySelectorAll('.add')).map((one) => one.dataset.add);
+        const active = deepActive(field().shadowRoot);
+        const set = root.querySelector('.chips[role="list"]');
+        const editing = root.querySelector('.ed');
+        const add = root.querySelector('.chips[role="group"]');
+        const after = (a, b) => Boolean(a && b && a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+        return {
+          setFunctionsInOrderAsWritten: chipTexts().join(' | ') === 'translateY(-4px) | scale(1.02)',
+          eachHasACrossAndCanBeDragged: chips().every((one) => one.draggable && one.querySelector('button.x[aria-label^="Remove"]')),
+          // Every function, set or not: a transform can repeat one.
+          everyFunctionIsOfferedEvenOnesSet: adds.join(',') === 'translate,rotate,scale,skew,perspective',
+          theFirstIsPicked: chips()[0]?.dataset.picked === 'true',
+          focusIsOnTheFirstChip: Boolean(active?.matches?.('.pick')) && active.closest('.fchip')?.dataset.part === '0',
+          theEditorSitsBetweenTheChipsAndAdd: after(set, editing) && after(editing, add),
+        };
+      });
+
+      await check('translate', async () => {
+        const pad = panel().querySelector('.pad');
+        const headName = flat(panel().querySelector('.eh code'));
+        const onlyY = pad?.classList.contains('only-y');
+        const numbers = panel().querySelectorAll('.nums .num input').length;
+        await key(pad, 'ArrowUp');
+        const nudged = is(card, 'translateY(-5px) scale(1.02)');
+        // A drag on the pad: a quarter of its reach up is a quarter of 200px.
+        const recordsBefore = engine.history.records.length;
+        const box = pad.getBoundingClientRect();
+        const at = { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 - box.height * 0.45 * 0.25, bubbles: true, composed: true, pointerId: 7 };
+        pad.dispatchEvent(new PointerEvent('pointerdown', at));
+        await HeoSettle.fixed(150); // the pointer is still held: previewed, nothing written yet
+        const previewed = getComputedStyle(card).transform !== 'none' && engine.history.records.length === recordsBefore;
+        pad.dispatchEvent(new PointerEvent('pointerup', at));
+        await settle(400);
+        return {
+          theHeadNamesTheFunctionWritten: headName === 'translateY()',
+          theAxisSwitchShowsY: pressedAxis() === 'Y',
+          aYOnlyPadIsATrack: Boolean(onlyY),
+          oneNumberForOneAxis: numbers === 1,
+          theArrowKeysNudgeIt: nudged,
+          previewsWhileDragging: previewed,
+          theDragWrites: is(card, 'translateY(-50px) scale(1.02)'),
+          theChipShowsIt: chipTexts()[0] === 'translateY(-50px)',
+        };
+      });
+
+      await check('axis', async () => {
+        axis('X Y').click();
+        await settle(400);
+        const both = is(card, 'translate(0, -50px) scale(1.02)');
+        const numbers = panel().querySelectorAll('.nums .num input').length;
+        const x = panel().querySelector('.nums .num input');
+        x.value = '12';
+        x.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+        await settle(400);
+        const unit = panel().querySelector('.nums .num select');
+        unit.value = '%';
+        unit.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+        await settle(400);
+        return {
+          bothAxesWriteTranslate: both,
+          andShowTwoNumbers: numbers === 2,
+          theNumberWrites: is(card, 'translate(12%, -50px) scale(1.02)') || is(card, 'translate(12px, -50px) scale(1.02)'),
+          theUnitChanges: is(card, 'translate(12%, -50px) scale(1.02)'),
+        };
+      });
+
+      await check('scale', async () => {
+        await pick('scale(1.02)');
+        const pad = panel().querySelector('.pad.square');
+        const linked = button('Linked');
+        const wasLinked = linked?.getAttribute('aria-pressed') === 'true';
+        await key(pad, 'ArrowRight');
+        const grown = is(card, 'translate(12%, -50px) scale(1.07)');
+        button('Linked').click();
+        await settle(400);
+        const unlinked = is(card, 'translate(12%, -50px) scale(1.07, 1.07)');
+        button('Mirror').click();
+        await settle(400);
+        return {
+          aScalePadToPull: Boolean(pad?.querySelector('.handle')) && Boolean(pad?.querySelector('.unit')),
+          linkedWhenWrittenAsOne: wasLinked,
+          theArrowsGrowIt: grown,
+          unlinkingWritesBothAxes: unlinked,
+          mirrorFlipsIt: is(card, 'translate(12%, -50px) scale(-1.07, 1.07)'),
+        };
+      });
+
+      await check('around', async () => {
+        const points = Array.from(panel().querySelectorAll('.points button'));
+        const centred = points.find((one) => one.getAttribute('aria-pressed') === 'true')?.getAttribute('aria-label');
+        points.find((one) => one.getAttribute('aria-label') === 'left top').click();
+        await settle(500);
+        const after = Array.from(panel()?.querySelectorAll('.points button') ?? []).find((one) => one.getAttribute('aria-pressed') === 'true')?.getAttribute('aria-label');
+        return {
+          nineOrigins: points.length === 9,
+          readsTheOriginNow: centred === 'center',
+          writesTransformOrigin: getComputedStyle(card).transformOrigin.startsWith('0px 0px'),
+          andShowsIt: after === 'left top',
+          leavesTheTransformAlone: is(card, 'translate(12%, -50px) scale(-1.07, 1.07)'),
+          staysOpen: Boolean(editor()),
+        };
+      });
+
+      await check('rotate', async () => {
+        adder('rotate').click();
+        await settle(500);
+        const added = is(card, 'translate(12%, -50px) scale(-1.07, 1.07) rotate(0deg)');
+        const dial = panel().querySelector('.dial');
+        const focused = ed().activeElement === dial;
+        await key(dial, 'ArrowRight', { shiftKey: true });
+        const turned = is(card, 'translate(12%, -50px) scale(-1.07, 1.07) rotate(15deg)');
+        button('90°').click();
+        await settle(400);
+        const snapped = is(card, 'translate(12%, -50px) scale(-1.07, 1.07) rotate(90deg)');
+        const unit = panel().querySelector('.nums .num select');
+        unit.value = 'turn';
+        unit.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+        await settle(400);
+        return {
+          addedAtTheEndAtZero: added,
+          focusGoesToTheDial: focused,
+          theDialTurnsBy15WithShift: turned,
+          aSnapSetsIt: snapped,
+          anAngleConvertsToTurns: is(card, 'translate(12%, -50px) scale(-1.07, 1.07) rotate(0.25turn)'),
+          stillOfferedToAddAgain: Boolean(adder('rotate')),
+          aroundIsOfferedForRotate: panel().querySelectorAll('.points button').length === 9,
+        };
+      });
+
+      await check('skew', async () => {
+        adder('skew').click();
+        await settle(500);
+        const pad = panel().querySelector('.pad.square');
+        await key(pad, 'ArrowRight');
+        const slanted = is(card, 'translate(12%, -50px) scale(-1.07, 1.07) rotate(0.25turn) skewX(1deg)');
+        chip('skewX(1deg)').querySelector('.x').click();
+        await settle(400);
+        return {
+          aSkewPadSlantsIt: slanted,
+          theCrossRemovesIt: is(card, 'translate(12%, -50px) scale(-1.07, 1.07) rotate(0.25turn)'),
+          focusStaysInTheChips: Boolean(ed().activeElement?.matches('.pick')),
+        };
+      });
+
+      await check('order', async () => {
+        const last = chip('rotate(0.25turn)').querySelector('.pick');
+        last.focus();
+        await key(last, 'ArrowLeft', { altKey: true });
+        const moved = is(card, 'translate(12%, -50px) rotate(0.25turn) scale(-1.07, 1.07)');
+        const data = new DataTransfer();
+        chips()[2].dispatchEvent(new DragEvent('dragstart', { dataTransfer: data, bubbles: true, composed: true }));
+        chips()[0].dispatchEvent(new DragEvent('dragover', { dataTransfer: data, bubbles: true, composed: true, cancelable: true }));
+        chips()[0].dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, composed: true, cancelable: true }));
+        await settle(400);
+        return {
+          altArrowMovesAChip: moved,
+          draggingMovesOne: is(card, 'scale(-1.07, 1.07) translate(12%, -50px) rotate(0.25turn)'),
+        };
+      });
+
+      await check('escape', async () => {
+        chips()[0].querySelector('.pick').focus();
+        await keys('Escape');
+        const active = field().shadowRoot.activeElement;
+        return {
+          escapeClosesIt: !editor(),
+          andKeepsTheElementSelected: Boolean(engine.store.value.selected),
+          focusReturnsToItsButton: Boolean(active?.classList.contains('shadow-btn')),
+        };
+      });
+
+      const tilt = await select('tilt');
+      await check('depth', async () => {
+        await open();
+        const advice = flat(panel()?.querySelector('.advice'));
+        const rotateAxis = pressedAxis();
+        button('+ perspective() first')?.click();
+        await settle(500);
+        return {
+          aRotateYReadsAsTheYAxis: rotateAxis === 'Y',
+          saysItLooksFlat: /looks flat/i.test(advice),
+          oneClickAddsPerspectiveFirst: is(tilt, 'perspective(800px) rotateY(18deg)'),
+          theRotateStaysPicked: flat(panel()?.querySelector('.eh code')) === 'rotateY()',
+          andTheAdviceGoes: !panel()?.querySelector('.advice'),
+        };
+      });
+
+      await select('mx');
+      await check('opaque', async () => {
+        await open();
+        const texts = chipTexts();
+        // Read before "Edit in the field", which takes focus to the field and closes the dialog.
+        const opaque = chips().map((one) => one.classList.contains('opaque'));
+        const note = flat(panel());
+        Array.from(panel().querySelectorAll('button')).find((one) => /edit in the field/i.test(flat(one)))?.click();
+        await settle(400);
+        const input = field().shadowRoot.querySelector('input[type="text"]');
+        return {
+          aMatrixIsKeptAsAChip: texts[0] === 'matrix(1, 0.2, 0, 1, 0, 0)' && opaque[0] === true,
+          andItsNeighbourIsEditable: texts[1] === 'translateX(12px)' && opaque[1] === false,
+          saysItIsKeptAsWritten: /kept exactly as written/i.test(note),
+          editInTheFieldSelectsIt: input.value.slice(input.selectionStart, input.selectionEnd) === 'matrix(1, 0.2, 0, 1, 0, 0)',
+        };
+      });
+
+      const bare = await select('bare');
+      await check('fromNothing', async () => {
+        field().closePopup?.();
+        await settle(200);
+        await open();
+        const empty = chips().length === 0 && !panel();
+        adder('translate').click();
+        await settle(500);
+        return {
+          noChipsAndNoEditorYet: empty,
+          addingWritesTheNeutralFunction: is(bare, 'translate(0, 0)'),
+          andOpensItsPad: Boolean(panel()?.querySelector('.pad')) && ed().activeElement?.classList.contains('pad'),
+        };
+      });
+
+      await check('commonValues', async () => {
+        const values = (field().suggestions ?? []).filter((one) => one.group === 'Common values').map((one) => one.value);
+        return {
+          offersTheCommonTransforms: ['none', 'translateY(-2px)', 'translate(-50%, -50%)', 'scale(1.05)', 'rotate(180deg)', 'perspective(800px) rotateY(15deg)'].every((one) => values.includes(one)),
+        };
+      });
+
+      const failed = Object.entries(results)
+        .filter(([, group]) => group && typeof group === 'object')
+        .filter(([, group]) => Object.values(group).some((value) => value === false))
+        .map(([name]) => name);
+      const threw = Object.entries(results).filter(([, v]) => typeof v === 'string').map(([k]) => k);
+      document.getElementById('out').textContent = 'RESULTS:' + JSON.stringify({ ok: failed.length === 0 && threw.length === 0 && errors.length === 0, failed, threw, errors, results }, null, 2) + ':END';
+    })();
+  </script>
+</body>
+
+</html>
