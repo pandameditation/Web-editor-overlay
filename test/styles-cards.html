@@ -177,7 +177,8 @@
            * card whenever a value came or went, and a card being edited jumped to the other grid.
            */
           results.switch.cardsKeepOneFixedOrder =
-            allCardIds().join(',') === 'layout,spacing,size,typography,surface,border,effects,motion,interaction,child,other' &&
+            // #target is a grid item: its cell properties are its own, in a Grid card after Layout.
+            allCardIds().join(',') === 'layout,grid,spacing,size,typography,surface,border,effects,motion,interaction,child,other' &&
             root().querySelectorAll('.cards-view .glabel').length === 0 &&
             root().querySelectorAll('.cards-view .cats').length === 1;
           const tile = (id) => card(id)?.shadowRoot?.querySelector('.tile');
@@ -278,19 +279,23 @@
           await closeCard('typography');
         }
         {
-          // A flex box gets a Flex card right after Layout, holding the flex rows Layout used to.
+          // A flex box gets a Flex card right after Layout: its editor, and flex-flow as the row its
+          // direction and wrap are written in (the longhands are rows only where declared).
           api.select(document.querySelector('.narrow'));
           await settle(150);
           const ids = allCardIds();
           await openCard('flex');
           results.cards.aFlexBoxHasAFlexCardAfterLayout =
             ids[0] === 'layout' && ids[1] === 'flex' && !ids.includes('grid') &&
-            Boolean(card('flex')?.querySelector('.row[data-property="flex-direction"]')) &&
+            Boolean(card('flex')?.querySelector('heo-flex-editor')) &&
+            Boolean(card('flex')?.querySelector('.row[data-property="flex-flow"]')) &&
             !card('layout')?.querySelector('.row[data-property="flex-direction"]');
           await closeCard('flex');
           api.select(target);
           await settle(150);
-          results.cards.aBlockHasNoFlexCard = !card('flex') && !card('grid');
+          // A block in a grid: no Flex card, and Grid holds only its own cell rows.
+          results.cards.aGridItemHasNoFlexCardAndOnlyItsCellRows = !card('flex') && Boolean(card('grid')) &&
+            !card('grid').querySelector('[data-declarations="grid"]');
         }
         progress.textContent = 'switch: applied';
         {

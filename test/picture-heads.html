@@ -96,7 +96,9 @@
         theNameIsInItsOwnCase: heads.length >= 3 && getComputedStyle(heads[0].querySelector('.an')).textTransform === 'none',
         theTileIs50By36: Boolean(tile) && Math.round(tile.width) === 50 && Math.round(tile.height) === 36,
         noTintedBackground: groupBg === 'rgba(0, 0, 0, 0)' || groupBg === 'transparent',
-        inItsParentIsHeadedByTheTree: Boolean(sroot().querySelector('.agroup[data-applied="child"] .ptile .p-parent svg .up')),
+        // The item's align-self is its own, so it is grouped under Flex, headed by that card's picture.
+        anItemsAlignSelfIsUnderFlex: Boolean(sroot().querySelector('.agroup[data-applied="flex"] .ptile .pic')) &&
+          !sroot().querySelector('.agroup[data-applied="child"]'),
         addPropertyAtTheFoot: Boolean(sroot().querySelector('.applied > [data-applied-add]:last-child .block-add')),
       };
       // A head's picture moves while it is hovered: the phead class is what the art's rules key on.

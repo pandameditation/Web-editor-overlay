@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>The Flex card: the flex editor, its shorthands, and an item's own properties</title>
+  <!--
+    #row is a flex box in a block. #a, #b and #l are its items; #l writes flex-grow as a longhand.
+    #nested is a flex box that is also an item of #row. #col is a flex box whose rule writes
+    flex-direction as a longhand. #cell is a grid item.
+  -->
+  <style id="site">
+    .row {
+      display: flex;
+      gap: 8px;
+      height: 120px;
+    }
+
+    .item {
+      width: 60px;
+    }
+
+    .col {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="row" id="row">
+    <div class="item" id="a">A</div>
+    <div class="item" id="b">B</div>
+    <div class="item" id="l" style="flex-grow: 3">L</div>
+    <div id="nested" style="display: flex"><span>n1</span><span>n2</span></div>
+  </div>
+  <div class="col" id="col"><span>c1</span><span>c2</span></div>
+  <div class="grid">
+    <div id="cell">cell</div>
+    <div>other</div>
+  </div>
+  <pre id="progress">start</pre>
+  <pre id="out">pending</pre>
+  <script src="settle.js"></script>
+  <script src="../dist/html-editor-overlay.iife.js"></script>
+  <script>
+    (async () => {
+      const results = {};
+      const errors = [];
+      addEventListener('error', (event) => errors.push('error: ' + event.message));
+      addEventListener('unhandledrejection', (event) => errors.push('rejection: ' + String(event.reason)));
+      const progress = document.getElementById('progress');
+      const deep = (selector, root = document) => {
+        const direct = root.querySelector?.(selector);
+        if (direct) return direct;
+        for (const el of root.querySelectorAll?.('*') ?? []) {
+          if (!el.shadowRoot) continue;
+          const found = deep(selector, el.shadowRoot);
+          if (found) return found;
+        }
+        return null;
+      };
+      const $ = (id) => document.getElementById(id);
+      const styleOf = (id) => $(id).getAttribute('style') || '';
+      try {
+        const api = window.HtmlEditorOverlay.mount({ theme: 'dark', presets: false, detectScriptContent: false });
+        const engine = api.engine;
+        api.setEditing(true);
+        await engine.whenReady();
+        engine.setDockTab('styles');
+        // Re-queried every time: the panel re-renders on every store change.
+        const root = () => deep('heo-styles-panel').shadowRoot;
+        const settle = () => HeoSettle.quiet(80);
+        const card = (id) => root().querySelector(`.cards-view heo-section[data-card="${id}"]`);
+        const open = async (id) => {
+          const one = card(id);
+          if (one && !one.open) one.shadowRoot.querySelector('.tile')?.click();
+          await settle();
+        };
+        const editor = () => card('flex')?.querySelector('heo-flex-editor');
+        const half = (name) => editor()?.shadowRoot.querySelector(`[data-half="${name}"]`);
+        const pick = async (control, value) => {
+          editor().shadowRoot.querySelector(`[data-control="${control}"] button[data-value="${value}"]`).click();
+          await settle();
+          engine.history.sealStep();
+        };
+        const pressed = (control) =>
+          editor()?.shadowRoot.querySelector(`[data-control="${control}"] button[aria-pressed="true"]`)?.dataset.value ?? null;
+        const type = async (property, text) => {
+          const input = editor().shadowRoot.querySelector(`heo-value-field[data-property="${property}"]`)
+            .shadowRoot.querySelector('input[type=text]');
+          input.focus();
+          input.value = text;
+          input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          await HeoSettle.quiet(30);
+          input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true }));
+          await settle();
+          engine.history.sealStep();
+        };
+        const rowsOf = (id, list) =>
+          Array.from(card(id)?.querySelectorAll(`[data-declarations="${list}"] .row[data-property]`) ?? []).map((row) => row.dataset.property);
+        const select = async (id) => {
+          api.select($(id));
+          await settle();
+        };
+
+        /* ---- An item: its own properties are in Flex, not under the parent's ---- */
+        progress.textContent = 'item';
+        await select('a');
+        await open('flex');
+        await open('child');
+        const parentCard = card('child');
+        results.item = {
+          // The reported confusion: flex and align-self sat in In its parent, beside the parent's controls.
+          aFlexItemHasAFlexCard: Boolean(card('flex')),
+          withTheItemHalfOnly: Boolean(half('item')) && !half('container'),
+          thatNamesItsParent: (half('item')?.textContent ?? '').includes('row'),
+          inItsParentHasNoRowsOfTheElements: !parentCard?.querySelector('[data-declarations="parent-self"]') &&
+            !Array.from(parentCard?.querySelectorAll('.row[data-property]') ?? [])
+              .some((row) => !row.closest('.onparent')),
+          andStillHasTheParentsControls: Boolean(parentCard?.querySelector('.onparent')),
+          // A flex item ignores justify-self: offering it would be a control that does nothing.
+          offersNoJustifySelf: !editor()?.shadowRoot.querySelector('[data-control="justify-self"]') &&
+            !rowsOf('flex', 'flex').includes('justify-self'),
+          theFlexShorthandIsARow: rowsOf('flex', 'flex').includes('flex'),
+        };
+        await pick('align-self', 'center');
+        results.item.alignSelfIsWrittenOnTheElement = $('a').style.alignSelf === 'center' && !styleOf('row').includes('align');
+        results.item.andShowsAsPicked = pressed('align-self') === 'center';
+        results.item.andGetsItsRow = rowsOf('flex', 'flex').includes('align-self');
+
+        /* ---- The flex shorthand: presets and parts write flex, one undo step each ---- */
+        progress.textContent = 'shorthand';
+        const depth = engine.history.size;
+        await pick('flex', 'equal');
+        results.shorthand = {
+          aPresetWritesTheShorthand: /(^|;)\s*flex:/.test(styleOf('a')) && $('a').style.flexGrow === '1' &&
+            $('a').style.flexShrink === '1' && /^0(px|%)?$/.test($('a').style.flexBasis),
+          andNoLonghand: !/flex-(grow|shrink|basis)/.test(styleOf('a')),
+          asOneUndoStep: engine.history.size === depth + 1,
+          thePresetShowsAsPicked: pressed('flex') === 'equal',
+          theLonghandsAreNotRowsOfTheirOwn: !rowsOf('flex', 'flex').some((one) => /^flex-/.test(one)),
+        };
+        await type('flex-grow', '2');
+        results.shorthand.aPartRewritesTheShorthand = $('a').style.flexGrow === '2' && /^0(px|%)?$/.test($('a').style.flexBasis) &&
+          !/flex-grow/.test(styleOf('a'));
+        results.shorthand.noPresetFitsTwoOneZero = pressed('flex') === null;
+        await pick('flex', 'fixed');
+        results.shorthand.fixedIsNone = $('a').style.flex === 'none' || ($('a').style.flexGrow === '0' && $('a').style.flexShrink === '0');
+        editor().shadowRoot.querySelector('[data-half="item"] [data-clear="flex"]').click();
+        await settle();
+        engine.history.sealStep();
+        results.shorthand.clearingRemovesIt = !/flex/.test(styleOf('a'));
+        engine.undo();
+        await settle();
+        results.shorthand.undoBringsItBack = $('a').style.flexGrow === '0' && $('a').style.flexShrink === '0';
+
+        /* ---- An item written as longhands stays longhands ---- */
+        progress.textContent = 'longhands';
+        await select('l');
+        await type('flex-basis', '100px');
+        results.longhands = {
+          // Writing flex over flex-grow: 3 would have had to restate the grow, or reset it.
+          aPartOfAnItemWithLonghandsIsALonghand: /flex-basis:\s*100px/.test(styleOf('l')) && /flex-grow:\s*3/.test(styleOf('l')) &&
+            !/(^|;)\s*flex:/.test(styleOf('l')),
+          theDeclaredLonghandsAreRows: ['flex', 'flex-grow', 'flex-basis'].every((one) => rowsOf('flex', 'flex').includes(one)),
+          growShowsItsValue: editor().shadowRoot.querySelector('heo-value-field[data-property="flex-grow"]')?.value === '3',
+        };
+
+        /* ---- A flex box: flex-flow, and wrap brings the lines ---- */
+        progress.textContent = 'container';
+        await select('row');
+        results.container = {
+          aFlexBoxInABlockHasTheContainerHalfOnly: Boolean(half('container')) && !half('item'),
+          theShorthandIsARowAndTheLonghandsAreNot: rowsOf('flex', 'flex').includes('flex-flow') &&
+            !rowsOf('flex', 'flex').includes('flex-direction') && rowsOf('flex', 'flex').includes('gap'),
+          noLinesControlWhileOneLine: !editor().shadowRoot.querySelector('[data-control="align-content"]'),
+          rowIsShownAsTheDefault: pressed('flex-direction') === 'row',
+        };
+        await pick('flex-direction', 'column');
+        results.container.directionWritesFlexFlow = /flex-flow:\s*column/.test(styleOf('row')) && !/flex-direction/.test(styleOf('row'));
+        await pick('flex-wrap', 'wrap');
+        results.container.wrapJoinsIt = getComputedStyle($('row')).flexWrap === 'wrap' &&
+          getComputedStyle($('row')).flexDirection === 'column' && !/flex-wrap/.test(styleOf('row'));
+        results.container.wrappingBringsTheLinesControl = Boolean(editor().shadowRoot.querySelector('[data-control="align-content"]'));
+        await pick('justify-content', 'space-between');
+        results.container.justifyIsItsOwnLonghand = $('row').style.justifyContent === 'space-between';
+        results.container.andItsLabelFollowsTheColumn = (editor().shadowRoot.querySelector('[data-control="justify-content"]')
+          ?.getAttribute('aria-label') ?? '') === 'Along the column';
+        await type('gap', '20px');
+        // Where the gap row writes: the .row rule that declares it, as the row itself would.
+        results.container.gapIsWrittenWhereItIsDeclared = getComputedStyle($('row')).columnGap === '20px' &&
+          /gap:\s*20px/.test(document.getElementById('site').textContent + [...document.styleSheets].map((sheet) => {
+            try { return [...sheet.cssRules].map((rule) => rule.cssText).join(''); } catch { return ''; }
+          }).join(''));
+        // Put #row back to a row for the rest.
+        $('row').setAttribute('style', '');
+        await settle();
+
+        /* ---- A flex box whose rule writes the longhand ---- */
+        progress.textContent = 'rule-longhand';
+        await select('col');
+        await pick('flex-direction', 'row');
+        results.ruleLonghand = {
+          theLonghandIsEditedWhereItIsWritten: getComputedStyle($('col')).flexDirection === 'row' &&
+            !/flex-flow/.test(styleOf('col')),
+          itsRowIsShown: rowsOf('flex', 'flex').includes('flex-direction'),
+        };
+
+        /* ---- A flex box inside a flex box: both halves ---- */
+        progress.textContent = 'both';
+        await select('nested');
+        results.both = {
+          aFlexBoxThatIsAnItemHasBothHalves: Boolean(half('container')) && Boolean(half('item')),
+          bothShorthandsAreRows: rowsOf('flex', 'flex').includes('flex-flow') && rowsOf('flex', 'flex').includes('flex'),
+        };
+
+        /* ---- A grid item: its cell properties are in Grid ---- */
+        progress.textContent = 'grid';
+        await select('cell');
+        await open('grid');
+        results.grid = {
+          aGridItemHasAGridCard: Boolean(card('grid')) && !card('flex'),
+          withItsOwnRows: ['grid-column', 'grid-row', 'justify-self', 'align-self', 'order']
+            .every((one) => rowsOf('grid', 'grid-item').includes(one)),
+          underASubHeaderNamingItsParent: Boolean(card('grid')?.querySelector('[data-item-of="grid"]')),
+          andNoContainerRowsForABlock: rowsOf('grid', 'grid').length === 0,
+        };
+
+        /* ---- A block in a block: no Flex or Grid card ---- */
+        await select('progress');
+        results.block = { aBlockInABlockHasNeither: !card('flex') && !card('grid') };
+      } catch (error) {
+        errors.push('exception: ' + String(error && error.stack || error));
+      }
+      results.errors = { none: errors.length === 0, list: errors.join(' | ') || 'none' };
+      const failed = Object.entries(results)
+        .filter(([, group]) => group && typeof group === 'object')
+        .filter(([, group]) => Object.values(group).some((value) => value === false))
+        .map(([name]) => name);
+      results.failed = failed;
+      results.ok = failed.length === 0;
+      document.getElementById('out').textContent = 'RESULTS:' + JSON.stringify(results, null, 2) + ':END';
+    })();
+  </script>
+</body>
+
+</html>
