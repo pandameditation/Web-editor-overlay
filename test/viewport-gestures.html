@@ -135,6 +135,36 @@
       engine.history.undo();
       await settle();
 
+      /*
+       * ---- 3b. "Edit for all sizes" while previewing: the move is Base's again ----
+       * A preview picks its size for the panel and for gestures alike; asked to edit for all
+       * sizes, a move at 375px is the element's inline style, as at Actual, and no phone rule.
+       */
+      progress.textContent = 'all sizes';
+      engine.setPreviewWidth(375);
+      await settle();
+      const phoneBefore = rulesFor('.badge').map((one) => one.text).join('|');
+      engine.editForAllSizes();
+      await settle();
+      await drag(badge, 6, 0);
+      results.allSizes = {
+        aMoveIsInlineAfterEditForAllSizes: /left: 26(\.\d+)?px/.test(badge.getAttribute('style') ?? ''),
+        andNoSizeRuleIsWritten: rulesFor('.badge').map((one) => one.text).join('|') === phoneBefore,
+      };
+      engine.history.undo();
+      await settle();
+      // A new width follows its size again: the move is the phone's.
+      engine.setPreviewWidth(null);
+      await settle();
+      engine.setPreviewWidth(375);
+      await settle();
+      await drag(badge, 15, 10);
+      results.allSizes.aNewWidthFollowsItsSizeAgain = !badge.hasAttribute('style') && left(badge) === '35px';
+      engine.history.undo();
+      await settle();
+      engine.setPreviewWidth(null);
+      await settle();
+
       /* ---- 4. A size picked on the strip and on screen is where the move goes ---- */
       progress.textContent = 'picked';
       engine.setPreviewWidth(1280);

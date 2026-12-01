@@ -10,7 +10,7 @@ import { icon } from '../icons.js';
 import { baseStyles, surfaceStyles } from '../theme.js';
 import { tip, tipId, tipStyles } from '../controls/tip.js';
 import { menuStyles, placeLayer, renderMenu } from '../panels/styles/menu.js';
-import { renderViewportControls, viewportMenuStyles } from './viewport-menu.js';
+import { renderSizeNote, renderViewportControls, viewportMenuStyles } from './viewport-menu.js';
 
 /**
  * The floating toolbar.
@@ -42,6 +42,8 @@ const DRAG_SLOP = 4;
  * the measured width at a wide window (about 650px); a guess is enough, as it only picks x once.
  */
 const EDITING_WIDTH_GUESS = 640;
+/** How long the size note stays once nothing holds it (the pointer or focus on it). */
+const SIZE_NOTE_MS = 6000;
 
 type Layer = 'heo' | 'viewport' | 'sizes';
 
@@ -325,6 +327,7 @@ export class HeoToolbar extends HeoElement {
         s.toolbar,
         s.saving,
         s.previewWidth,
+        s.allSizes,
         s.viewportSizes,
         s.geometry,
       ] as const,
@@ -333,6 +336,14 @@ export class HeoToolbar extends HeoElement {
 
   /** The open layer: the H menu, the preview size menu, or the viewport sizes editor. */
   @state() private open: Layer | null = null;
+
+  /**
+   * The note under the preview size button after a size is picked from its list: the width it
+   * was picked at and the media query edits now go to. Gone at another width, after
+   * SIZE_NOTE_MS, or when dismissed.
+   */
+  @state() private sizeNote: { width: number; media: string } | null = null;
+  #sizeNoteTimer: ReturnType<typeof setTimeout> | null = null;
 
   /**
    * Where the bar centred itself the first time it was drawn, until the user drags it (the
@@ -363,12 +374,62 @@ export class HeoToolbar extends HeoElement {
     unlisten(document, 'pointerdown', this.#onOutsidePress, true);
     this.#offSettings?.();
     this.#offSettings = null;
+    this.#holdSizeNote(true);
   }
 
   override updated(): void {
     this.#applyPosition();
     this.#placeOpen();
+    this.#placeSizeNote();
     this.#focusPending();
+  }
+
+  /* ------------------------------------------------------------ size note */
+
+  /** A size was picked from the list: say where edits go now, when a size covers the width. */
+  #onPicked(width: number | null): void {
+    const slot = width === null ? null : this.editor.previewSize();
+    this.sizeNote = slot && width !== null ? { width, media: slot.media } : null;
+    if (this.sizeNote) this.editor.noteSizePick();
+    this.#holdSizeNote(this.sizeNote === null);
+  }
+
+  /** Stop the clock while the note is read (held), or start it again. */
+  #holdSizeNote(held: boolean): void {
+    if (this.#sizeNoteTimer) clearTimeout(this.#sizeNoteTimer);
+    this.#sizeNoteTimer = held ? null : setTimeout(() => {
+      this.#sizeNoteTimer = null;
+      this.sizeNote = null;
+    }, SIZE_NOTE_MS);
+  }
+
+  #closeSizeNote(): void {
+    this.#holdSizeNote(true);
+    this.sizeNote = null;
+  }
+
+  /**
+   * Under the preview size button, centred on it and kept in the window. Not `placeLayer`: that
+   * gives a layer the anchor's width at least, and the note is as wide as its sentence.
+   */
+  #placeSizeNote(): void {
+    const root = this.renderRoot;
+    const note = root.querySelector<HTMLElement>('[data-size-note]');
+    const anchor = root.querySelector<HTMLElement>('[data-menu-anchor="viewport"]');
+    if (!note || !anchor) return;
+    if (typeof note.showPopover === 'function' && !note.matches(':popover-open')) {
+      try {
+        note.showPopover();
+      } catch {
+        /* Unsupported: it still renders, under the bar's own stacking. */
+      }
+    }
+    const at = anchor.getBoundingClientRect();
+    const width = note.offsetWidth;
+    const left = clamp(Math.round(at.left + at.width / 2 - width / 2), 8, Math.max(8, innerWidth - width - 8));
+    const top = Math.round(at.bottom + 8);
+    const next = `left:${left}px;top:${top}px`;
+    if (note.getAttribute('style') !== next) note.setAttribute('style', next);
   }
 
   /** The window changed: the bar is clamped again (from the kept x) and Actual's width is new. */
@@ -557,6 +618,23 @@ export class HeoToolbar extends HeoElement {
     });
   }
 
+  /** The size note, while it holds: at the width it was said for, with no menu open over it. */
+  #renderSizeNote(): TemplateResult | typeof nothing {
+    const note = this.sizeNote;
+    if (!note || this.open !== null || note.width !== this.state.value.previewWidth || this.state.value.allSizes) {
+      return nothing;
+    }
+    return renderSizeNote({
+      media: note.media,
+      onAllSizes: () => {
+        this.editor.editForAllSizes();
+        this.#closeSizeNote();
+      },
+      onDismiss: () => this.#closeSizeNote(),
+      onHold: (held) => this.#holdSizeNote(held),
+    });
+  }
+
   #renderSelection(label: string | null): TemplateResult {
     return html`
       <span class="sep"></span>
@@ -586,7 +664,9 @@ export class HeoToolbar extends HeoElement {
       onLayout: () => this.#placeOpen(),
       refresh: () => this.requestUpdate(),
       inShadowRoot: state.selected !== null && state.selected.getRootNode() instanceof ShadowRoot,
+      onPicked: (width) => this.#onPicked(width),
     })}
+      ${this.#renderSizeNote()}
       </div>
 
       <span class="sep between"></span>

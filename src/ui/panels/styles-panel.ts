@@ -2,7 +2,7 @@ import { css, html, nothing, type PropertyValues, type TemplateResult } from 'li
 import { customElement, state } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
 import { styleMap } from 'lit/directives/style-map.js';
-import { isPseudoElement, isWidthQuery, mediaNow, needsGeneratedContent } from '../../core/breakpoints.js';
+import { isPseudoElement, isWidthQuery, mediaIcon, mediaNow, needsGeneratedContent, underMedia } from '../../core/breakpoints.js';
 import {
   inlineDeclarations,
   rulesPass,
@@ -669,6 +669,30 @@ export class HeoStylesPanel extends HeoElement {
         border-bottom: 1px solid var(--heo-line);
       }
 
+      /* Edits go to the size just picked in the toolbar (#renderSizeMode). */
+      .sizemode {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 10px 12px 0;
+        padding: 6px 6px 6px 10px;
+        border-radius: var(--heo-r-md);
+        background: var(--heo-size-bg);
+        color: var(--heo-size);
+        font-size: 11.5px;
+        font-weight: 600;
+      }
+      .sizemode svg {
+        flex: 0 0 auto;
+      }
+      .sizemode .what {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+      .sizemode .btn {
+        flex: 0 0 auto;
+      }
+
       /* The condition strip under the header, and its one line about the picked condition. */
       .cond {
         padding: 10px 12px 0;
@@ -868,7 +892,7 @@ export class HeoStylesPanel extends HeoElement {
   protected state = new StoreController(
     this,
     this.editor.store,
-    (s) => [s.selected, s.selection, s.revision, s.registry, s.geometry, s.previewWidth] as const,
+    (s) => [s.selected, s.selection, s.revision, s.registry, s.geometry, s.previewWidth, s.allSizes, s.sizeNoteWidth] as const,
     shallowArrayEquals,
   );
 
@@ -895,7 +919,7 @@ export class HeoStylesPanel extends HeoElement {
   /** The model of the last render, and what it was built from. */
   #memo: { key: unknown[]; model: ElementModel } | null = null;
   /** What the last update saw, to tell a new selection or preview width from a re-render. */
-  #seen: { element: HTMLElement | null; width: number | null } = { element: null, width: null };
+  #seen: { element: HTMLElement | null; width: number | null; allSizes: number } = { element: null, width: null, allSizes: 0 };
 
   /**
    * The selected element's model, built once per render and reused until something it reads
@@ -927,9 +951,9 @@ export class HeoStylesPanel extends HeoElement {
 
   override willUpdate(): void {
     const element = this.editor.selected;
-    const width = this.editor.store.value.previewWidth;
+    const { previewWidth: width, allSizes } = this.editor.store.value;
     const seen = this.#seen;
-    this.#seen = { element, width };
+    this.#seen = { element, width, allSizes };
     // What was open belonged to the old selection or the old width's question. The engine has
     // already put the page back (select and setPreviewWidth end a save preview).
     if (element !== seen.element) {
@@ -966,6 +990,10 @@ export class HeoStylesPanel extends HeoElement {
         pendingStates: [],
         blockHint: null,
       };
+    }
+    // "Edit for all sizes", from the toolbar or the panel: every bar goes back to Base, hand picks too.
+    if (allSizes && allSizes !== seen.allSizes) {
+      this.ui = { ...this.ui, cond: null, cardPicks: new Map(), places: new Map(), popover: null, menu: null, adder: null };
     }
   }
 
@@ -1077,6 +1105,7 @@ export class HeoStylesPanel extends HeoElement {
       element: el,
       model,
       previewWidth: this.editor.store.value.previewWidth,
+      followsPreview: !this.editor.store.value.allSizes,
       get ui() {
         return panel.ui;
       },
@@ -1129,6 +1158,9 @@ export class HeoStylesPanel extends HeoElement {
     const strip = this.#strip(model, host.previewWidth);
     // A move or resize on the page writes at the size picked here, as a value typed here would.
     this.editor.setEditCondition(strip.picked);
+    const sizeMedia = this.#sizeModeMedia(model, strip.picked);
+    // For the dock, which frames the panel while the line shows (dock.ts).
+    this.toggleAttribute('data-size-mode', sizeMedia !== null);
     const cards = this.#cardRender(el, model, host, strip.picked);
     const found = host.filtering ? this.#matchCount(cards) : -1;
     const popover = this.ui.popover;
@@ -1188,6 +1220,7 @@ export class HeoStylesPanel extends HeoElement {
       finder: this.#renderFinder(el),
     })}
       ${selectionNotice(this.editor.selection.length, el)}
+      ${sizeMedia !== null ? this.#renderSizeMode(sizeMedia) : nothing}
       <div class="cond">
         ${this.#renderStrip(model, host, strip)}
         ${this.#renderContextLine(model, strip.picked, cards, strip.chips)}
@@ -1252,10 +1285,11 @@ export class HeoStylesPanel extends HeoElement {
    * width's size (R13).
    */
   #strip(model: ElementModel, previewWidth: number | null): { chips: BarChip[]; picked: string; base: { count: number; won: number } } {
-    // Base, whatever the width: a preview shows a size, it does not pick where edits go.
-    const wanted = this.ui.cond ?? 'base';
-    // The size the previewed width shows keeps its chip even with nothing written there: one press edits there.
+    // Unpicked, the size the previewed width shows: a preview picks where edits go, the toolbar's
+    // note says so, and "Edit for all sizes" puts it back on Base until the next width.
     const shows = previewSlot(model, previewWidth);
+    const wanted = this.ui.cond ?? (this.editor.store.value.allSizes ? 'base' : shows);
+    // The size the previewed width shows keeps its chip even with nothing written there: one press edits there.
     const { chips, base } = barConditions(
       model,
       model.entries,
@@ -1290,7 +1324,15 @@ export class HeoStylesPanel extends HeoElement {
       // A button is a toggle: the bar hands back `base` for the one already picked. An open adder
       // goes with the condition it was opened under: its ladder is that condition's places. A size
       // not in effect where the page renders is previewed where it is, so what is styled is seen.
-      onPick: (key) => this.#showCondition(slotMedia(model, key), () => this.#patch({ cond: key, adder: null })),
+      onPick: (key) => {
+        // Base pressed while a size is previewed is "Edit for all sizes", the toolbar note's button:
+        // every bar goes back to Base, the cards' too, not only this strip.
+        if (key === 'base' && picked !== 'base' && previewSlot(model, host.previewWidth) !== 'base') {
+          this.editor.editForAllSizes();
+          return;
+        }
+        this.#showCondition(slotMedia(model, key), () => this.#patch({ cond: key, adder: null }));
+      },
       onMenu: (open, refocus) => this.#toggleMenu(menuId, open, refocus),
       onMediaDraft: (text) => this.#patch({ mediaDraft: text === null ? null : { owner: PANEL_STRIP, text } }),
       // A size not in effect at the previewed width moves the preview to one it is (decision 3).
@@ -1308,6 +1350,28 @@ export class HeoStylesPanel extends HeoElement {
         onCleared: () => this.#patch({ cond: 'base' }),
       }),
     });
+  }
+
+  /**
+   * The media query to say edits go to, or null to say nothing: only right after a size was
+   * picked from the toolbar's preview list (when its note showed), and only while every bar still
+   * follows it. A pick of the panel's own, on the strip or a card, is the user choosing where edits
+   * go, so the line goes until the next size is picked from the list.
+   */
+  #sizeModeMedia(model: ElementModel, picked: string): string | null {
+    const s = this.editor.store.value;
+    if (s.sizeNoteWidth === null || s.sizeNoteWidth !== s.previewWidth || s.allSizes) return null;
+    if (this.ui.cond !== null || this.ui.cardPicks.size) return null;
+    return slotMedia(model, picked);
+  }
+
+  /** That line: what the toolbar's note said, in its words, with its way back to Base. Not sticky. */
+  #renderSizeMode(media: string): TemplateResult {
+    return html`<div class="sizemode" role="status" data-size-mode>
+      ${icon(mediaIcon(media), 13)}
+      <span class="what">Your edits now apply ${underMedia(media)} only</span>
+      <button class="btn sm" type="button" @click=${() => this.editor.editForAllSizes()}>Edit for all sizes</button>
+    </div>`;
   }
 
   /** One line under the strip for the picked condition: what is being styled, and whether it shows now. */

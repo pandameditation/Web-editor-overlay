@@ -1,5 +1,5 @@
 import { css, html, nothing, type CSSResult, type TemplateResult } from 'lit';
-import { iconForWidth } from '../../core/breakpoints.js';
+import { iconForWidth, mediaIcon, underMedia } from '../../core/breakpoints.js';
 import type { EditorEngine } from '../../core/editor.js';
 import type { Viewport } from '../../core/viewports.js';
 import { icon } from '../icons.js';
@@ -36,6 +36,8 @@ export interface ViewportControlsSpec {
   refresh(): void;
   /** The selected element sits in a shadow root, whose sheets keep the real width. */
   inShadowRoot: boolean;
+  /** A size was picked from the list (Actual too): the toolbar says where edits now go. */
+  onPicked?(width: number | null): void;
 }
 
 /**
@@ -108,6 +110,7 @@ function renderViewportMenu(spec: ViewportControlsSpec, all: readonly Viewport[]
   const pick = (next: number | null): void => {
     engine.setPreviewWidth(next);
     spec.onOpen(null, true);
+    spec.onPicked?.(next);
   };
   const sizes: MenuItem[] = shown.map((one) => ({
     key: String(one.width),
@@ -195,7 +198,101 @@ function renderViewportsLayer(spec: ViewportControlsSpec): TemplateResult {
   </div>`;
 }
 
+/** What the size note says and does; see `renderSizeNote`. */
+export interface SizeNoteSpec {
+  /** The media query edits now go to, e.g. `(max-width: 767px)`. */
+  media: string;
+  /** "Edit for all sizes": edits go back to Base, the preview stays. */
+  onAllSizes(): void;
+  onDismiss(): void;
+  /** The pointer or focus came in (true) or left (false): the note waits while it is being read. */
+  onHold(held: boolean): void;
+}
+
+/**
+ * The note under the preview size button once a size is picked: a preview now picks where the
+ * Styles panel's edits go (the size the width shows), and this is where the user is told, where
+ * they just looked. The Styles panel's line says the same in the same words until a pick of its
+ * own or another width; this goes after a few seconds. A layer, placed under the button by the toolbar.
+ */
+export function renderSizeNote(note: SizeNoteSpec): TemplateResult {
+  return html`<div
+    class="sizenote surface"
+    data-size-note
+    popover="manual"
+    role="status"
+    aria-live="polite"
+    @pointerenter=${() => note.onHold(true)}
+    @pointerleave=${() => note.onHold(false)}
+    @focusin=${() => note.onHold(true)}
+    @focusout=${(event: FocusEvent) => {
+      if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) note.onHold(false);
+    }}
+  >
+    <span class="glyph">${icon(mediaIcon(note.media), 13)}</span>
+    <span class="msg">Your edits now apply ${underMedia(note.media)} only</span>
+    <button class="btn sm" type="button" @click=${() => note.onAllSizes()}>Edit for all sizes</button>
+    <button class="close" type="button" aria-label="Dismiss" @click=${() => note.onDismiss()}>${icon('close', 11)}</button>
+  </div>`;
+}
+
 export const viewportMenuStyles: CSSResult = css`
+  /* The size note: the toast's look (toast.ts), as a layer under the preview size button. */
+  .sizenote {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-sizing: border-box;
+    width: max-content;
+    padding: 7px 8px 7px 10px;
+    border-radius: var(--heo-r-lg);
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: visible;
+    animation: sizenote-in 220ms var(--heo-ease);
+  }
+  @keyframes sizenote-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+  .sizenote .glyph {
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--heo-r-md);
+    background: var(--heo-size-bg);
+    color: var(--heo-size);
+  }
+  .sizenote .msg {
+    flex: 1 1 auto;
+    color: var(--heo-text);
+  }
+  .sizenote .close {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--heo-text-faint);
+    cursor: pointer;
+  }
+  .sizenote .close:hover {
+    background: var(--heo-hover);
+    color: var(--heo-text);
+  }
+  .sizenote .close:focus-visible {
+    outline: 2px solid var(--heo-focus-ring);
+    outline-offset: 1px;
+  }
   .vp {
     display: inline-flex;
     align-items: center;

@@ -349,7 +349,12 @@ export function isDepth(p: TransformPart): boolean {
 export function depthAdvice(parts: readonly TransformPart[], index: number): 'add-perspective' | 'move-first' | null {
   const p = parts[index];
   if (!p) return null;
-  if (p.fn === 'perspective') return index > 0 && parts.slice(0, index).some(isDepth) ? 'move-first' : null;
+  /*
+   * Anywhere but first, whatever is before it: a perspective only deepens what follows, so one that
+   * is not first leaves part of the transform out (and, last, deepens nothing at all). Offering the
+   * move only when a 3D function sat before it hid it on `scale(1.1) perspective(800px)`.
+   */
+  if (p.fn === 'perspective') return index > 0 ? 'move-first' : null;
   if (!isDepth(p)) return null;
   return parts.slice(0, index).some((one) => one.fn === 'perspective') ? null : 'add-perspective';
 }

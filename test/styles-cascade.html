@@ -729,13 +729,14 @@
           /Typing a value adds it inline/.test(inherited);
         results.popover.explainsBrowserDefault = /the browser's default/.test(defaultText);
         // Nothing writes it, so an edit at Base goes inline at any width: previewing a size changes
-        // nothing about that, and the popover says the same as at Actual. (The strip stays on Base
-        // while a preview shows a size; the size is marked on screen instead.)
+        // nothing about that, and the popover says the same as at Actual. (A preview picks the
+        // size it shows; pressing Base is "Edit for all sizes" and puts the strip back on Base.)
         engine.setPreviewWidth(320);
         await settle();
-        const followedTheSize = root().querySelector('[data-strip="panel"] .base')?.getAttribute('aria-pressed') === 'true';
+        const followedTheSize = root().querySelector('[data-strip="panel"] [data-slot="phone"]')?.getAttribute('aria-pressed') === 'true';
         root().querySelector('[data-strip="panel"] .base')?.click();
         await settle();
+        const backOnBase = root().querySelector('[data-strip="panel"] .base')?.getAttribute('aria-pressed') === 'true';
         // The precondition: 320px picks a real size slot (the sample's max-width 767px), not All sizes.
         const previewedSlot = engine.elementModel(target).slots()
           .some((one) => /max-width: 767px/.test(one.media ?? ''));
@@ -745,7 +746,7 @@
         engine.setPreviewWidth(null);
         await settle();
         results.popover.theInlinePromiseHoldsWhilePreviewing =
-          previewedSlot && followedTheSize &&
+          previewedSlot && followedTheSize && backOnBase &&
           /Nothing declares it for this element at 320px/.test(previewedText) &&
           /adds it inline/.test(previewedText);
 

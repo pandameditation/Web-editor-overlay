@@ -10,6 +10,7 @@ import {
   type WriteTarget,
 } from './cascade.js';
 import { toRecord } from './declaration-list.js';
+import type { SizeSlot } from './breakpoints.js';
 import type { AddDestination } from './save-plan.js';
 import { specificityOf } from './specificity.js';
 import { mediaApplies } from './viewport.js';
@@ -89,14 +90,22 @@ export function placeConditionKey(cond: PlaceCondition): string {
  * (a move, a resize) writes there.
  */
 export function previewSlot(model: ElementModel, width: number | null): string {
-  if (width === null) return 'base';
-  const slots = model.slots();
+  return slotAtWidth(model.slots(), width)?.key ?? 'base';
+}
+
+/**
+ * `previewSlot` from the slots alone, for what has no element model: the toolbar, which says where
+ * edits go as soon as a size is picked, whatever is selected. The slots are the same for every
+ * element (the presets and the user's sizes), so both answers agree.
+ */
+export function slotAtWidth(slots: readonly SizeSlot[], width: number | null): SizeSlot | null {
+  if (width === null) return null;
   const exact = slots.find((one) => one.at === width);
-  if (exact) return exact.key;
+  if (exact) return exact;
   const applying = slots
     .filter((one) => mediaApplies(one.media, width))
     .sort((a, b) => a.at - b.at);
-  return applying.at(-1)?.key ?? 'base';
+  return applying.at(-1) ?? null;
 }
 
 /** The media query a media key stands for; null for `base`. */

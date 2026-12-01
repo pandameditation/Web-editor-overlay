@@ -128,6 +128,11 @@ export interface StylesHost extends AdderHost {
   model: ElementModel;
   /** The width being previewed, or null at Actual. */
   previewWidth: number | null;
+  /**
+   * Whether a bar nobody picked on takes the previewed width's size, so edits go there: true but
+   * after "Edit for all sizes", until the next width.
+   */
+  followsPreview: boolean;
   ui: StylesUiState;
   /** Replace part of `ui` and schedule a render. */
   patch(next: Partial<StylesUiState>): void;

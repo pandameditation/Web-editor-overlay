@@ -50,7 +50,7 @@ import {
 } from './cascade.js';
 import { escapeRegExp } from './css.js';
 import { contributionLabel, type AddDestination } from './save-plan.js';
-import { conditionMedia, defaultPlace, inlineHandOff, placesFor, previewSlot } from './cascade-places.js';
+import { conditionMedia, defaultPlace, inlineHandOff, placesFor, previewSlot, slotAtWidth } from './cascade-places.js';
 import {
   authoredMediaText,
   authoredPrelude,
@@ -979,6 +979,18 @@ export interface EditorState {
    * Owned by `engine.viewport`; set through `setPreviewWidth`.
    */
   previewWidth: number | null;
+  /**
+   * 0 while edits follow the previewed width's size (the Styles panel picks it); bumped each time
+   * "Edit for all sizes" is asked, so a second ask after a hand pick is seen as one. Back to 0 at
+   * every new width. Set through `editForAllSizes`.
+   */
+  allSizes: number;
+  /**
+   * The width the toolbar's size note was shown for, picked from the preview size list: the
+   * Styles panel shows its line about the size only then, and only until a pick of its own.
+   * Null at any other width. Set through `noteSizePick`.
+   */
+  sizeNoteWidth: number | null;
   extraction: Extraction | null;
   /** A single class or rule opened for editing on its own, when one is. */
   styleEdit: StyleEdit | null;
@@ -1533,6 +1545,8 @@ export class EditorEngine {
       splitDoubleBreaks: false,
       viewportSizes: DEFAULT_SETTINGS.viewportSizes,
       previewWidth: null,
+      allSizes: 0,
+      sizeNoteWidth: null,
       extraction: null,
       styleEdit: null,
       confirm: null,
@@ -6832,8 +6846,34 @@ export class EditorEngine {
     const now = this.viewport.width;
     // A new width brings the label back even after it was closed: it is the only thing on screen
     // saying the page is not shown at the window's own width.
-    this.store.patch(now !== before ? { previewWidth: now, previewLabel: true } : { previewWidth: now });
+    if (now !== before) {
+      // A new width's size is picked again: what the panel was told at the old one goes with it.
+      this.#editCondition = null;
+      this.store.patch({ previewWidth: now, previewLabel: true, allSizes: 0, sizeNoteWidth: null });
+    } else this.store.patch({ previewWidth: now });
     return true;
+  }
+
+  /**
+   * The size a preview at the current width edits by default: the one the Styles panel picks and
+   * a gesture on the page writes at. Null at Actual, or a width no size covers.
+   */
+  previewSize(): SizeSlot | null {
+    return slotAtWidth(slotsWith(this.settings.value.viewportSizes), this.viewport.width);
+  }
+
+  /** The toolbar said where edits go at the current width (see `sizeNoteWidth`). */
+  noteSizePick(): void {
+    this.store.patch({ sizeNoteWidth: this.viewport.width });
+  }
+
+  /**
+   * "Edit for all sizes": edits go to Base while the preview stays where it is, until the next
+   * width or a size picked by hand. Touches no history: it is where the next edit goes.
+   */
+  editForAllSizes(): void {
+    this.#editCondition = 'base';
+    this.store.patch({ allSizes: this.store.value.allSizes + 1 });
   }
 
   /**
@@ -10172,7 +10212,7 @@ export class EditorEngine {
 
   #transform: TransformSnapshot | null = null;
   /** The condition the Styles panel's strip has picked, by its key (`base`, `tablet`, `state::hover@tablet`). */
-  #editCondition = 'base';
+  #editCondition: string | null = null;
   #stopTransformScroll: (() => void) | null = null;
   #transformPointer: Point | null = null;
   #transformModifiers = { shift: false, alt: false };
@@ -10331,11 +10371,14 @@ export class EditorEngine {
    */
   #gestureSize(model: ElementModel): string {
     const key = this.#editCondition;
+    // Nothing said since the width changed (the panel is not drawn): the width's size, unless
+    // "Edit for all sizes" was asked from the toolbar.
+    if (key === null) return this.store.value.allSizes ? 'base' : previewSlot(model, this.viewport.width);
     const media = !key.startsWith('state:') ? key : key.includes('@') ? key.slice(key.indexOf('@') + 1) : 'base';
-    if (media !== 'base') {
-      const query = conditionMedia(model, media);
-      if (query !== null && mediaApplies(query, null)) return media;
-    }
+    // Base picked while a size is previewed is a choice now, the panel picking the size itself.
+    if (media === 'base') return 'base';
+    const query = conditionMedia(model, media);
+    if (query !== null && mediaApplies(query, null)) return media;
     return previewSlot(model, this.viewport.width);
   }
 

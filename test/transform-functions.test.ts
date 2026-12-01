@@ -108,9 +108,10 @@ test('3D advice: a depth turn with no perspective before it, and a perspective n
   assert.equal(depthAdvice(parseTransform('rotateY(20deg)'), 0), 'add-perspective');
   assert.equal(depthAdvice(parseTransform('perspective(800px) rotateY(20deg)'), 1), null);
   assert.equal(depthAdvice(parseTransform('rotateY(20deg) perspective(800px)'), 1), 'move-first');
-  // A flat rotate needs none, and a perspective after flat functions only is fine.
+  // A flat rotate needs none; a perspective anywhere but first is offered the move, whatever is before it.
   assert.equal(depthAdvice(parseTransform('rotate(20deg)'), 0), null);
-  assert.equal(depthAdvice(parseTransform('scale(2) perspective(800px)'), 1), null);
+  assert.equal(depthAdvice(parseTransform('scale(2) perspective(800px)'), 1), 'move-first');
+  assert.equal(depthAdvice(parseTransform('perspective(800px) scale(2)'), 0), null);
 });
 
 test('the origin picker reads its nine points from the computed origin', () => {

@@ -916,6 +916,10 @@
             await settle(200);
             card('.card')?.querySelector('.slots .base')?.click();
             await settle(150);
+            // Picking ≥768px previewed 768px in a narrower window, and a preview picks its size on
+            // every bar left unpicked: back to Actual, so what follows edits at Base as it says.
+            engine.setPreviewWidth(null);
+            await settle(150);
             /* Card rows write their own declaration. */
             results.cardRows = {
               // The row's name is its one way into the cascade, as on the panel: no dot or moon beside it.
@@ -1353,6 +1357,10 @@
               getComputedStyle(notNow).opacity === '1' && !notNow.disabled &&
               getComputedStyle(notNow).color !== getComputedStyle(nowButton).color &&
               nowButton?.classList.contains('live') && Boolean(nowButton.querySelector('.c.live'));
+            // An earlier pick of ≤767px left the preview at 767px, where an unpicked bar takes that
+            // size and "+" offers its states under it: back to Actual, where the bar is on Base.
+            engine.setPreviewWidth(null);
+            await settle(200);
             // print declares something, so it is on the bar with its count; "+" offers only the rest.
             const more = () => strip('.card')?.querySelector('.add');
             more()?.click();

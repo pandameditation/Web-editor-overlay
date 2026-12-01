@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PROTOTYPE — Viewport pre-pick, round 2: toolbar dropdown, toast, phone mode</title>
+  <!--
+  PROTOTYPE — throwaway, not part of the overlay build. Open the file directly; ← → or ?variant=1|2|3.
+  Round 2 of styles-viewport-autopick.prototype.html. Kept: round 1's B toast and C's Styles panel
+  "phone mode" (ribbon, green inner border, "→ ≤767px" on every row, Exit to Base).
+  New: the width is changed from the toolbar's Preview size dropdown (chrome/viewport-menu.ts), not a
+  segmented bar, and the page shows the viewport frame's own label at the bottom ("Previewing 375px ·
+  Back to actual", chrome/viewport-frame.ts).
+  1 — Toast hangs from the dropdown button, fades after 6s.
+  2 — No separate toast: the frame's bottom label carries the message and stays while previewing.
+  3 — The dropdown says it before the pick (a tag per size, an "Edit that size only" switch), the toast confirms.
+-->
+  <style>
+    :root {
+      --bg: oklch(19% 0.014 265);
+      --raised: oklch(23.5% 0.016 265);
+      --sunken: oklch(16% 0.012 265);
+      --hover: oklch(28% 0.018 265);
+      --text: oklch(96% 0.005 265);
+      --dim: oklch(74% 0.012 265);
+      --faint: oklch(66% 0.014 265);
+      --line: oklch(100% 0 0 / 9%);
+      --line2: oklch(100% 0 0 / 16%);
+      --accent: #6366f1;
+      --accent-text: color-mix(in oklab, var(--accent) 55%, white);
+      --accent-soft: color-mix(in oklab, var(--accent) 18%, transparent);
+      --accent-line: color-mix(in oklab, var(--accent) 55%, transparent);
+      --size: oklch(84% 0.12 150);
+      --size-bg: oklch(30% 0.06 150);
+      --size-line: color-mix(in oklab, var(--size) 55%, transparent);
+      --mode: #22c55e;
+      --mode-deep: #14532d;
+      --live-ring: oklch(86% 0.16 95);
+      --live-ink: oklch(22% 0.03 265);
+      --warn: oklch(80% 0.12 60);
+      --font: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+      --mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+      --ease: cubic-bezier(.2, .8, .2, 1);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body { display: grid; grid-template-columns: minmax(0, 1fr) 340px; font-family: var(--font); background: #e9ecf2; overflow: hidden; }
+    button, input { font: inherit; color: inherit; }
+    :focus-visible { outline: 2px solid color-mix(in oklab, var(--accent) 60%, white); outline-offset: 1px; }
+    svg { flex: none; }
+
+    /* ---------- the page, with the viewport frame ---------- */
+    .stage { position: relative; overflow: hidden; }
+    .page { position: absolute; inset: 0; overflow: auto; padding: 72px 0 64px; }
+    .site { margin: 0 auto; padding: 18px; background: #fff; min-height: 100%; color: #343a4d; font-size: 13px; line-height: 1.5; transition: width .3s var(--ease); }
+    .site nav { display: flex; justify-content: space-between; margin-bottom: 18px; color: #5b6275; font-size: 12px; }
+    .site h2 { margin: 0 0 10px; font-size: 18px; color: #1e1b4b; }
+    .site .card { padding: var(--pad); border-radius: var(--rad); background: #eef2ff; color: #1e1b4b; font-weight: 600; font-size: var(--fs); outline: 2px solid #6366f1; outline-offset: 3px; transition: padding .2s, font-size .2s, border-radius .2s; }
+    .site .card small { display: block; margin-top: 4px; font-weight: 400; font-size: 12px; color: #4b5280; }
+    .site .meta { margin-top: 10px; color: #8a91a6; font: 11px var(--mono); }
+    .site .log { margin-top: 18px; padding: 8px 10px; border-radius: 8px; background: #f3f4f8; color: #4b5280; font: 10.5px/1.6 var(--mono); }
+    .site .log b { color: #1e1b4b; }
+    .site .log .w { color: #b45309; }
+    .shade { position: absolute; top: 0; bottom: 0; background: color-mix(in oklab, var(--bg) 70%, transparent); pointer-events: none; z-index: 3; }
+
+    /* the frame's bottom label (viewport-frame.ts .label) */
+    .flabel { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 12; display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 12px; border-radius: 10px; background: var(--bg); color: var(--text); font-size: 11.5px; box-shadow: 0 0 0 1px var(--line2), 0 10px 26px -10px #000a; white-space: nowrap; }
+    .flabel .note { color: var(--dim); }
+    .flabel code { font: 11px var(--mono); color: var(--size); }
+    .flabel .sep { width: 1px; height: 18px; background: var(--line2); }
+    .flabel.mode { box-shadow: 0 0 0 1.5px var(--mode), 0 10px 26px -10px #000a; }
+    .flabel .modeic { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: var(--mode-deep); color: #86efac; }
+
+    /* ---------- the toolbar ---------- */
+    .bar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 7px; border-radius: 12px; background: var(--bg); color: var(--text); font-size: 12px; box-shadow: 0 0 0 1px var(--line2), 0 14px 34px -14px #000c; white-space: nowrap; }
+    .bar .logo { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 800; }
+    .bar .sep { width: 1px; height: 20px; background: var(--line2); margin: 0 2px; }
+    .bar .sel { display: inline-flex; align-items: center; gap: 6px; padding: 0 6px; color: var(--dim); font: 11px var(--mono); }
+    .ib { display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent; color: var(--dim); cursor: pointer; }
+    .ib:hover { background: var(--hover); color: var(--text); }
+    .save { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 600; cursor: pointer; }
+    .vp { position: relative; display: inline-flex; align-items: center; gap: 2px; }
+    .vpbtn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 7px 0 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunken); color: var(--text); font-size: 11.5px; cursor: pointer; }
+    .vpbtn:hover { border-color: var(--line2); }
+    .vpbtn > svg { color: var(--dim); }
+    .vpbtn .vw { color: var(--dim); font: 10.5px var(--mono); }
+    .vpbtn[data-previewing] { background: var(--accent-soft); border-color: var(--accent); }
+    .vpbtn[data-mode] { background: color-mix(in oklab, var(--mode-deep) 80%, transparent); border-color: var(--mode); }
+    .vpbtn[data-mode] > svg:first-child { color: #86efac; }
+    .vpbtn .md { padding: 1px 5px; border-radius: 5px; background: var(--mode); color: #052e16; font: 700 9px/13px var(--font); text-transform: uppercase; letter-spacing: .04em; }
+    .vpbtn[aria-expanded='true'] { border-color: var(--accent); }
+
+    /* the dropdown (styles/menu.ts look) */
+    .menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: 290px; padding: 4px; border-radius: 12px; background: var(--raised); color: var(--text); box-shadow: 0 0 0 1px var(--line2), 0 18px 40px -12px #000c; white-space: normal; }
+    .menu .cap { margin: 6px 8px 4px; color: var(--faint); font-size: 10px; text-transform: uppercase; letter-spacing: .05em; }
+    .menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--line); }
+    .mi { display: grid; grid-template-columns: 16px 16px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 8px; border: 0; border-radius: 8px; background: transparent; text-align: left; cursor: pointer; }
+    .mi:hover { background: var(--hover); }
+    .mi .ck { color: var(--accent-text); font-size: 12px; }
+    .mi svg { color: var(--dim); }
+    .mi .lb { font-size: 12px; }
+    .mi .nt { color: var(--faint); font: 10.5px var(--mono); }
+    .mi .tg { display: block; margin-top: 1px; color: var(--size); font: 10px var(--font); }
+    .mi .tg.base { color: var(--faint); }
+    .mi .tg code { font: 10px var(--mono); }
+    .mswitch { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; margin: 2px; padding: 8px; border-radius: 8px; background: var(--sunken); }
+    .mswitch b { font-size: 11.5px; font-weight: 600; }
+    .mswitch small { grid-column: 1; color: var(--faint); font-size: 10.5px; }
+    .tog { grid-row: span 2; position: relative; width: 30px; height: 18px; border: 0; border-radius: 99px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line2); cursor: pointer; }
+    .tog::after { content: ''; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--dim); transition: left .15s, background .15s; }
+    .tog[aria-checked='true'] { background: var(--mode); box-shadow: none; }
+    .tog[aria-checked='true']::after { left: 15px; background: #fff; }
+
+    /* the toast, hung from the dropdown button */
+    .toast { position: absolute; top: calc(100% + 10px); left: 50%; transform: translateX(-50%); z-index: 25; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; width: 400px; padding: 9px 8px 9px 10px; border-radius: 11px; background: #0b1220; color: #e5e7eb; font-size: 12px; white-space: normal; box-shadow: 0 0 0 1px var(--line2), 0 14px 34px -12px #000c; animation: pop .25s var(--ease); }
+    .toast::before { content: ''; position: absolute; top: -6px; left: calc(50% - 6px); width: 12px; height: 12px; background: #0b1220; box-shadow: -1px -1px 0 0 var(--line2); transform: rotate(45deg); }
+    .toast.mode { box-shadow: 0 0 0 1.5px var(--mode), 0 14px 34px -12px #000c; }
+    .toast.mode::before { box-shadow: -1.5px -1.5px 0 0 var(--mode); }
+    .toast .ti { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: var(--mode-deep); color: #86efac; }
+    .toast .ti.b { background: var(--accent-soft); color: var(--accent-text); }
+    .toast b { font-weight: 600; }
+    .toast small { display: block; color: #9ca3af; font-size: 11px; }
+    .toast code { font: 11px var(--mono); color: #86efac; }
+    .toast .bar-t { position: absolute; left: 10px; right: 10px; bottom: 3px; height: 2px; border-radius: 2px; background: var(--line); overflow: hidden; }
+    .toast .bar-t i { display: block; height: 100%; background: var(--mode); animation: drain 6s linear forwards; }
+    .toast:hover .bar-t i { animation-play-state: paused; }
+    @keyframes drain { to { width: 0; } }
+    @keyframes pop { from { opacity: 0; } }
+    .tb { height: 26px; padding: 0 10px; border: 0; border-radius: 7px; background: #374151; color: #fff; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+    .tb:hover { background: #4b5563; }
+    .tb.go { background: var(--mode-deep); color: #bbf7d0; box-shadow: inset 0 0 0 1px #22c55e88; }
+    .tb.x { width: 26px; padding: 0; background: transparent; color: #9ca3af; }
+    .tb.x:hover { background: #1f2937; color: #fff; }
+  </style>
+  <style>
+    /* ---------- the Styles panel, round 1's C ---------- */
+    #panel { position: relative; height: 100vh; overflow: hidden; background: var(--bg); color: var(--text); font-size: 12px; line-height: 1.4; border-left: 1px solid #0006; }
+    #panel.scoped::after { content: ''; position: absolute; inset: 0; z-index: 9; box-shadow: inset 0 0 0 2px var(--mode); pointer-events: none; }
+    #scroll { height: 100%; overflow: auto; padding-bottom: 90px; }
+    .sticky { position: sticky; top: 0; z-index: 8; background: var(--bg); border-bottom: 1px solid var(--line); }
+    .tabs { display: flex; gap: 2px; padding: 8px 10px 0; border-bottom: 1px solid var(--line); }
+    .tabs span { padding: 6px 9px 8px; color: var(--faint); font-size: 11.5px; }
+    .tabs span.on { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+    .ph { display: flex; align-items: center; gap: 5px; padding: 10px 12px 8px; }
+    .tag { font: 600 11px/1 var(--mono); padding: 5px 7px; border-radius: 6px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line2); }
+    .cchip { font: 11px/1 var(--mono); padding: 5px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
+    .cond { padding: 0 12px 10px; }
+    .strip { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+    .st { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border: 0; border-radius: 99px; background: transparent; box-shadow: inset 0 0 0 1px var(--line2); color: var(--dim); font: 11px var(--mono); cursor: pointer; }
+    .st:hover { background: var(--hover); color: var(--text); }
+    .st.base { font-family: var(--font); font-weight: 600; }
+    .st .n { font-size: 9.5px; padding: 0 5px; border-radius: 99px; background: oklch(100% 0 0 / 9%); color: var(--dim); }
+    .st .n.zero { background: transparent; box-shadow: inset 0 0 0 1px var(--line2); color: var(--faint); }
+    .st.live .n { background: var(--live-ring); color: var(--live-ink); font-weight: 700; }
+    .st.off { opacity: .5; }
+    .st[aria-pressed='true'] { background: var(--accent); color: #fff; box-shadow: none; opacity: 1; }
+    .st.size[aria-pressed='true'] { background: var(--size-bg); color: var(--size); box-shadow: inset 0 0 0 1px var(--size); }
+    .st.add { color: var(--accent-text); font-family: var(--font); }
+    .ribbon { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 6px 8px 6px 12px; background: var(--mode-deep); color: #dcfce7; font-size: 11.5px; }
+    .ribbon b { font-weight: 700; }
+    .ribbon code { font: 10.5px var(--mono); color: #86efac; }
+    .ribbon .rb { margin-left: auto; height: 24px; padding: 0 9px; border: 0; border-radius: 6px; background: #166534; color: #fff; font-size: 11px; cursor: pointer; box-shadow: inset 0 0 0 1px #22c55e88; white-space: nowrap; }
+    .ribbon .rb:hover { background: #15803d; }
+    .ribbon.base { background: var(--accent-soft); color: var(--text); }
+    .ribbon.base .rb { background: var(--mode-deep); color: #bbf7d0; }
+    .ribbon.none { background: var(--raised); color: var(--dim); }
+    .ribbon.none .rb { background: var(--hover); box-shadow: inset 0 0 0 1px var(--line2); }
+    .cardx { border-bottom: 1px solid var(--line); }
+    .chd { display: flex; align-items: center; gap: 8px; padding: 10px 12px 6px; font-weight: 600; font-size: 11.5px; }
+    .chd svg { color: var(--faint); }
+    .rows { padding: 0 12px 10px; display: grid; gap: 3px; }
+    .row { display: grid; grid-template-columns: minmax(0, 1fr) 118px 66px; align-items: center; gap: 8px; min-height: 30px; }
+    .row .nm { font: 11px var(--mono); color: var(--dim); }
+    .row.set .nm { color: var(--text); }
+    .num { display: flex; align-items: center; height: 26px; border-radius: 7px; background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+    .num button { width: 24px; height: 100%; border: 0; background: transparent; color: var(--faint); cursor: pointer; }
+    .num button:hover { background: var(--hover); color: var(--text); }
+    .num input { width: 0; flex: 1; min-width: 0; border: 0; background: transparent; text-align: center; font: 11px var(--mono); outline: none; }
+    .num input::placeholder { color: var(--faint); }
+    .scopedrows .row.set .num { box-shadow: inset 0 0 0 1px var(--size-line); }
+    .src { justify-self: end; max-width: 66px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border-radius: 99px; font: 9.5px/15px var(--mono); box-shadow: inset 0 0 0 1px var(--size-line); color: var(--size); }
+    .src.b { box-shadow: inset 0 0 0 1px var(--accent-line); color: var(--accent-text); }
+    .rowwarn { grid-column: 1 / -1; margin: -1px 0 3px; color: var(--warn); font-size: 10px; }
+    .rowwarn code { font: 10px var(--mono); }
+
+    .notes { position: fixed; left: 14px; bottom: 120px; z-index: 40; width: 300px; max-height: calc(100vh - 200px); overflow: auto; padding: 10px 12px; border-radius: 10px; background: #fff; border: 1px solid #d9dde7; color: #343a4d; font-size: 11.5px; line-height: 1.45; box-shadow: 0 10px 30px -12px #0004; }
+    .notes h2 { margin: 0 0 4px; font-size: 12px; }
+    .notes ul { margin: 0; padding-left: 16px; }
+    .notes li { margin: 3px 0; }
+    .notes .hide { float: right; border: 0; background: none; color: #8a91a6; cursor: pointer; }
+
+    .switcher { position: fixed; left: calc((100% - 340px) / 2); bottom: 64px; transform: translateX(-50%); z-index: 200; display: flex; align-items: center; gap: 4px; background: #fde047; color: #111; border-radius: 999px; padding: 5px; box-shadow: 0 10px 30px -8px #0008; font: 700 12px var(--font); }
+    .switcher button { width: 30px; height: 30px; border-radius: 999px; border: 0; background: #111; color: #fde047; cursor: pointer; font-size: 14px; }
+    .switcher .lab { padding: 0 12px; min-width: 360px; text-align: center; }
+    .switcher .lab small { display: block; font-weight: 500; font-size: 10.5px; opacity: .7; margin-top: 3px; }
+  </style>
+</head>
+
+<body>
+  <main class="stage" id="stage">
+    <div class="page" id="page"></div>
+    <div id="shades"></div>
+    <div class="bar" id="bar"></div>
+    <div id="flabel"></div>
+    <aside class="notes" id="notes"></aside>
+  </main>
+
+  <aside id="panel" aria-label="Styles (prototype)"><div id="scroll"></div></aside>
+
+  <div class="switcher" role="group" aria-label="Prototype variant switcher">
+    <button type="button" id="prev" aria-label="Previous variant">←</button>
+    <div class="lab" id="vlabel" aria-live="polite"></div>
+    <button type="button" id="next" aria-label="Next variant">→</button>
+  </div>
+
+  <script>
+    const $ = (s, r = document) => r.querySelector(s);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+    const VARIANTS = [
+      { k: '1', label: '1 — Toast from the dropdown', note: 'Picked in the menu, told right under it; fades after 6s, paused on hover' },
+      { k: '2', label: '2 — The frame label says it', note: 'No toast: the bottom “Previewing” label carries it for as long as the preview lasts' },
+      { k: '3', label: '3 — The dropdown says it first', note: 'Each size names where edits will go, a switch sets it; the toast only confirms' },
+    ];
+    const COMMON = [
+      'The panel is round 1’s <b>C</b>: green ribbon <b>Phone edits · ≤767px</b> with <b>Exit to Base</b>, a green inner border, and <b>→ ≤767px</b> on every row. The dropdown button turns green too, so the mode shows at the top of the page as well as in the panel.',
+      'Open the dropdown and try <b>Tablet</b> (≤1023px picks tablet edits), <b>Laptop</b> (no query covers 1280px: Base, said in grey) and <b>Actual</b> (back to Base, no message).',
+      '<b>Exit to Base</b> keeps the preview at 375px. Undo of an edit does not change the mode.',
+    ];
+    const NOTES = {
+      1: ['The toast hangs from the dropdown button with a tail, where the user just looked. Two lines: what happened and what it means (<b>Wider screens keep Base</b>). <b>Use Base</b> is the way back; ✕ only hides it.', 'A thin bar drains over 6s and pauses while the pointer is on it. After <b>Use Base</b> it turns blue for a moment: <b>Editing Base, every width</b> / <b>Use ≤767px</b>.', ...COMMON],
+      2: ['The viewport frame already has a label at the bottom: <b>Previewing 375px · Back to actual</b>. It gains the mode: <b>Edits apply at ≤767px only</b> with <b>Use Base</b>, and a green outline.', 'Nothing to miss and nothing that disappears; the toolbar stays quiet apart from the green button. The cost: the label is far from the dropdown the user clicked.', ...COMMON],
+      3: ['The menu tells before the pick: under each size, <b>edits go to ≤767px</b> or <b>edits go to Base</b>. A switch at the bottom, <b>Edit that size only</b>, is on by default; off gives today’s behaviour (a preview never moves edits).', 'After the pick, the same toast as 1, shorter, since the user has just read it. Turn the switch off and the toast never shows.', ...COMMON],
+    };
+
+    const QUERIES = [
+      { key: 'phone', label: '≤767px', media: '(max-width: 767px)', max: 767, name: 'phone' },
+      { key: 'tablet', label: '≤1023px', media: '(max-width: 1023px)', max: 1023, name: 'tablet' },
+    ];
+    const ACTUAL = 1440;
+    const SIZES = [
+      { w: 375, name: 'Mobile', icon: 'phone', note: '375px' },
+      { w: 768, name: 'Tablet', icon: 'tablet', note: '768px' },
+      { w: 1280, name: 'Laptop', icon: 'laptop', note: '1280px' },
+    ];
+    const PROPS = [
+      { p: 'padding', css: '--pad', step: 4, card: 'Spacing', ic: '<rect x="3" y="3" width="18" height="18" rx="2"/><rect x="8" y="8" width="8" height="8" rx="1"/>' },
+      { p: 'font-size', css: '--fs', step: 1, card: 'Typography', ic: '<path d="M4 7V4h16v3M9 20h6M12 4v16"/>' },
+      { p: 'border-radius', css: '--rad', step: 2, card: 'Border', ic: '<rect x="3" y="3" width="18" height="18" rx="6"/>' },
+    ];
+    const I = {
+      phone: '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',
+      tablet: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M11 18h2"/>',
+      laptop: '<rect x="4" y="4" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>',
+      window: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/>',
+      globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+      ruler: '<path d="M3 17 17 3l4 4L7 21z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/>',
+      chev: '<path d="m6 9 6 6 6-6"/>',
+      dots: '<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>',
+      undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
+      redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>',
+      save: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>',
+      cursor: '<path d="m4 4 7 17 2.5-7.5L21 11z"/>',
+      fit: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
+      close: '<path d="M18 6 6 18M6 6l12 12"/>',
+    };
+    const SVG = (d, s = 14) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+
+    const params = new URLSearchParams(location.search);
+    let variant = VARIANTS.some((v) => v.k === params.get('variant')) ? params.get('variant') : '1';
+    const S = {
+      width: 375, pick: 'phone', menu: false, toast: null, notes: true, sizeOnly: true,
+      decls: { base: { padding: 24, 'font-size': 18, 'border-radius': 12 }, tablet: { 'font-size': 16 }, phone: { padding: 12 } },
+      log: [],
+    };
+    const live = () => S.width ?? ACTUAL;
+    const q = (key) => QUERIES.find((x) => x.key === key);
+    const matching = (w) => QUERIES.filter((x) => w <= x.max);
+    const narrowest = (w) => matching(w)[0] ?? null;
+    const cap = (s) => s[0].toUpperCase() + s.slice(1);
+    const iconOf = (key) => (key === 'phone' ? I.phone : I.tablet);
+    function effective(p, w) {
+      let v = S.decls.base[p], from = 'base';
+      for (const x of [...matching(w)].reverse()) if (S.decls[x.key][p] != null) { v = S.decls[x.key][p]; from = x.key; }
+      return { v, from };
+    }
+
+    let toastTimer;
+    function showToast(kind) {
+      if (variant === '2') return;
+      S.toast = kind;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { S.toast = null; render(); }, 6000);
+    }
+    function setWidth(w) {
+      S.width = w; S.menu = false; S.toast = null;
+      const hit = w !== null ? narrowest(w) : null;
+      S.pick = hit && (variant !== '3' || S.sizeOnly) ? hit.key : 'base';
+      if (w !== null) showToast(hit ? (S.pick === 'base' ? null : 'mode') : 'none');
+      if (S.toast === null) clearTimeout(toastTimer);
+      render();
+    }
+    function pick(key) {
+      S.pick = key;
+      if (S.toast) showToast(key === 'base' ? 'base' : 'mode');
+      render();
+    }
+    function edit(p, delta, absolute) {
+      const t = S.pick;
+      const cur = S.decls[t][p] ?? effective(p, live()).v;
+      const next = Math.max(0, absolute != null ? absolute : cur + delta);
+      S.decls[t][p] = next;
+      const eff = effective(p, live());
+      S.log = [`${esc(p)}: ${next}px → ${t === 'base' ? '<b>Base</b>' : `<b>@media ${esc(q(t).media)}</b>`}${eff.from !== t ? ` <span class="w">hidden at ${live()}px by ${esc(q(eff.from).label)}</span>` : ''}`, ...S.log].slice(0, 3);
+      render();
+    }
+
+    /* ---------- page + frame ---------- */
+    function renderPage() {
+      const w = live();
+      const stageW = $('#stage').clientWidth;
+      const shown = Math.min(w, stageW);
+      const site = `<div class="site" style="width:${shown}px">
+        <nav><b>Acme</b><span>Pricing · Docs · Sign in</span></nav>
+        <h2>Plans</h2>
+        <div class="card" style="--pad:${effective('padding', w).v}px;--fs:${effective('font-size', w).v}px;--rad:${effective('border-radius', w).v}px">Pro plan<small>$24 / month, billed yearly</small></div>
+        <div class="meta">${w}px · in effect: Base${matching(w).map((x) => `, ${x.label}`).join('')}</div>
+        <div class="log">${S.log.length ? S.log.join('<br>') : 'No edit yet: writes are listed here.'}</div>
+      </div>`;
+      $('#page').innerHTML = site;
+      const left = Math.max(0, (stageW - shown) / 2);
+      $('#shades').innerHTML = S.width !== null && left > 0 ? `<div class="shade" style="left:0;width:${left}px"></div><div class="shade" style="right:0;width:${left}px"></div>` : '';
+      $('#flabel').innerHTML = S.width === null ? '' : frameLabel();
+    }
+    function frameLabel() {
+      const back = `<button type="button" class="tb x" data-act="actual" style="width:auto;padding:0 8px">${SVG(I.close, 11)} Back to actual</button>`;
+      if (variant !== '2') return `<div class="flabel" role="status"><span>Previewing ${S.width}px</span>${back}</div>`;
+      const hit = narrowest(S.width);
+      if (!hit) return `<div class="flabel" role="status"><span>Previewing ${S.width}px <span class="note">· no size rule covers it, edits go to Base</span></span><span class="sep"></span>${back}</div>`;
+      if (S.pick === 'base') return `<div class="flabel" role="status"><span>Previewing ${S.width}px <span class="note">· editing Base, every width</span></span><button type="button" class="tb go" data-act="pick" data-key="${hit.key}">Use ${esc(hit.label)}</button><span class="sep"></span>${back}</div>`;
+      return `<div class="flabel mode" role="status"><span class="modeic">${SVG(iconOf(hit.key), 12)}</span><span>Previewing ${S.width}px · <b>edits apply at <code>${esc(hit.label)}</code> only</b></span><button type="button" class="tb" data-act="pick" data-key="base">Use Base</button><span class="sep"></span>${back}</div>`;
+    }
+
+    /* ---------- toolbar, dropdown, toast ---------- */
+    function current() {
+      if (S.width === null) return { name: 'Actual', w: ACTUAL, icon: 'window' };
+      const s = SIZES.find((x) => x.w === S.width);
+      return { name: s.name, w: s.w, icon: s.icon };
+    }
+    function renderBar() {
+      const c = current();
+      const mode = S.pick !== 'base';
+      $('#bar').innerHTML = `
+        <span class="logo">H</span><span class="sep"></span>
+        <span class="sel">${SVG(I.cursor, 11)}div.pricing-card</span><span class="sep"></span>
+        <div class="vp">
+          <button type="button" class="vpbtn" data-act="menu" aria-haspopup="menu" aria-expanded="${S.menu}" aria-label="Preview size: ${c.name}, ${c.w}px${mode ? `, editing ${q(S.pick).label} only` : ''}" ${S.width !== null ? 'data-previewing' : ''} ${mode ? 'data-mode' : ''}>
+            ${SVG(I[c.icon], 13)}<span class="vn">${c.name}</span><span class="vw">${c.w}</span>${mode ? `<span class="md">${esc(q(S.pick).name)}</span>` : ''}${SVG(I.chev, 11)}
+          </button>
+          <button type="button" class="ib" aria-label="Edit the viewport sizes">${SVG(I.dots, 13)}</button>
+          ${S.menu ? menu() : ''}
+          ${S.toast && !S.menu ? toast() : ''}
+        </div>
+        <span class="sep"></span>
+        <button type="button" class="ib" aria-label="Undo">${SVG(I.undo)}</button><button type="button" class="ib" aria-label="Redo">${SVG(I.redo)}</button>
+        <button type="button" class="save">${SVG(I.save, 13)} Save</button>`;
+    }
+    function menu() {
+      const item = (key, label, icon, note, checked, w) => {
+        let tg = '';
+        if (variant === '3' && w !== null) {
+          const hit = narrowest(w);
+          tg = hit && S.sizeOnly ? `<span class="tg">edits go to <code>${esc(hit.label)}</code> only</span>` : `<span class="tg base">edits go to Base${hit ? '' : ', no size rule here'}</span>`;
+        }
+        return `<button type="button" class="mi" role="menuitemradio" aria-checked="${checked}" data-act="width" data-w="${w ?? ''}"><span class="ck">${checked ? '✓' : ''}</span>${SVG(I[icon], 14)}<span><span class="lb">${esc(label)}</span>${tg}</span><span class="nt">${esc(note)}</span></button>`;
+      };
+      return `<div class="menu" role="menu" aria-label="Preview size">
+        <p class="cap">Preview size</p>
+        ${item('actual', 'Actual', 'window', `this window, ${ACTUAL}px`, S.width === null, null)}
+        <hr>${SIZES.map((s) => item(String(s.w), s.name, s.icon, s.note, S.width === s.w, s.w)).join('')}
+        <hr><button type="button" class="mi"><span class="ck"></span>${SVG(I.fit, 14)}<span class="lb">Fit wider sizes to the window</span><span></span></button>
+        ${variant === '3' ? `<hr><div class="mswitch"><b>Edit that size only</b><button type="button" class="tog" role="switch" aria-checked="${S.sizeOnly}" aria-label="Edit that size only" data-act="sizeonly"></button><small>When a size has its own CSS, the Styles panel writes there. Off: edits always go to Base.</small></div>` : ''}
+      </div>`;
+    }
+    function toast() {
+      const short = variant === '3';
+      const drain = '<span class="bar-t"><i></i></span>';
+      const x = `<button type="button" class="tb x" data-act="toast-x" aria-label="Dismiss">${SVG(I.close, 12)}</button>`;
+      if (S.toast === 'none') return `<div class="toast" role="status"><span class="ti b">${SVG(I.ruler, 13)}</span><span><b>No size rule covers ${live()}px</b><small>Edits go to Base and change every width.</small></span><button type="button" class="tb">+ Add ≤${live()}px</button>${x}${drain}</div>`;
+      const hit = narrowest(live());
+      if (S.toast === 'base') return `<div class="toast" role="status"><span class="ti b">${SVG(I.globe, 13)}</span><span><b>Editing Base, every width</b><small>${esc(hit.label)} still wins here where it sets a value.</small></span><button type="button" class="tb go" data-act="pick" data-key="${hit.key}">Use ${esc(hit.label)}</button>${x}${drain}</div>`;
+      const m = q(S.pick);
+      return `<div class="toast mode" role="status"><span class="ti">${SVG(iconOf(m.key), 13)}</span><span><b>${short ? `${cap(m.name)} edits on` : `Your edits now apply at <code>${esc(m.label)}</code> only`}</b><small>${short ? `<code>@media ${esc(m.media)}</code>` : `${cap(m.name)} and narrower. Wider screens keep Base.`}</small></span><button type="button" class="tb" data-act="pick" data-key="base">Use Base</button>${x}${drain}</div>`;
+    }
+
+    /* ---------- panel ---------- */
+    function ribbon() {
+      const hit = S.width !== null ? narrowest(live()) : null;
+      if (S.pick !== 'base') {
+        const m = q(S.pick);
+        return `<div class="ribbon">${SVG(iconOf(m.key))} <span><b>${cap(m.name)} edits</b> · <code>${esc(m.label)}</code></span><button type="button" class="rb" data-act="pick" data-key="base">Exit to Base</button></div>`;
+      }
+      if (S.width !== null && !hit) return `<div class="ribbon none">${SVG(I.ruler)} <span>No size rule covers ${live()}px · Base</span><button type="button" class="rb">+ Add ≤${live()}px</button></div>`;
+      if (hit) return `<div class="ribbon base">${SVG(I.globe)} <span>Base edits · every width</span><button type="button" class="rb" data-act="pick" data-key="${hit.key}">${cap(hit.name)} edits</button></div>`;
+      return '';
+    }
+    function strip() {
+      const chip = (x) => {
+        const n = Object.keys(S.decls[x.key]).length;
+        return `<button type="button" class="st size ${live() <= x.max ? 'live' : 'off'}" data-act="chip" data-key="${x.key}" aria-pressed="${S.pick === x.key}" title="@media ${esc(x.media)}">${SVG(iconOf(x.key), 12)}${esc(x.label)}<span class="n ${n ? '' : 'zero'}">${n}</span></button>`;
+      };
+      return `<div class="strip"><button type="button" class="st base live" data-act="chip" data-key="base" aria-pressed="${S.pick === 'base'}">Base<span class="n">${Object.keys(S.decls.base).length}</span></button>${QUERIES.slice().reverse().map(chip).join('')}<button type="button" class="st add" aria-label="Add a state or media query">+</button></div>`;
+    }
+    function rows(card) {
+      return PROPS.filter((x) => x.card === card).map((x) => {
+        const own = S.decls[S.pick][x.p];
+        const eff = effective(x.p, live());
+        const to = S.pick === 'base' ? 'Base' : q(S.pick).label;
+        const warn = S.pick === 'base' && eff.from !== 'base' ? `<div class="rowwarn">Hidden at ${live()}px: <code>${esc(q(eff.from).label)}</code> sets ${eff.v}px.</div>` : '';
+        return `<div class="row ${own != null ? 'set' : ''}"><span class="nm">${esc(x.p)}</span>
+          <div class="num"><button type="button" data-act="dec" data-p="${x.p}" aria-label="Decrease ${x.p}">−</button><input aria-label="${x.p}" data-p="${x.p}" value="${own ?? ''}" placeholder="${eff.v}"/><button type="button" data-act="inc" data-p="${x.p}" aria-label="Increase ${x.p}">+</button></div>
+          <span class="src ${S.pick === 'base' ? 'b' : ''}" title="Edits write here">→ ${esc(to)}</span>${warn}</div>`;
+      }).join('');
+    }
+    function renderPanel() {
+      const scoped = S.pick !== 'base';
+      $('#panel').classList.toggle('scoped', scoped);
+      $('#scroll').innerHTML = `<div class="sticky">
+          <div class="tabs"><span class="on">Styles</span><span>Tokens</span><span>Library</span><span>AI</span></div>
+          ${ribbon()}
+          <div class="ph"><span class="tag">div</span><span class="cchip">.pricing-card</span></div>
+          <div class="cond">${strip()}</div>
+        </div>
+        <div class="${scoped ? 'scopedrows' : ''}">${[...new Set(PROPS.map((x) => x.card))].map((c) => `<section class="cardx"><div class="chd">${SVG(PROPS.find((x) => x.card === c).ic)}${c}</div><div class="rows">${rows(c)}</div></section>`).join('')}</div>`;
+    }
+
+    function render() {
+      renderPage(); renderBar(); renderPanel();
+      const v = VARIANTS.find((x) => x.k === variant);
+      $('#vlabel').innerHTML = `${esc(v.label)}<small>${esc(v.note)}</small>`;
+      $('#notes').style.display = S.notes ? '' : 'none';
+      $('#notes').innerHTML = `<button type="button" class="hide" data-act="notes" aria-label="Hide notes">✕</button><h2>${esc(v.label)}</h2><ul>${NOTES[variant].map((x) => `<li>${x}</li>`).join('')}</ul>`;
+    }
+
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-act]');
+      if (!b) { if (S.menu && !e.target.closest('.menu')) { S.menu = false; render(); } return; }
+      const act = b.dataset.act;
+      if (act === 'menu') { S.menu = !S.menu; return render(); }
+      if (act === 'width') return setWidth(b.dataset.w ? Number(b.dataset.w) : null);
+      if (act === 'actual') return setWidth(null);
+      if (act === 'sizeonly') { S.sizeOnly = !S.sizeOnly; return render(); }
+      if (act === 'chip') return pick(S.pick === b.dataset.key ? 'base' : b.dataset.key);
+      if (act === 'pick') return pick(b.dataset.key);
+      if (act === 'toast-x') { S.toast = null; clearTimeout(toastTimer); return render(); }
+      if (act === 'notes') { S.notes = false; return render(); }
+      if (act === 'inc' || act === 'dec') return edit(b.dataset.p, (act === 'inc' ? 1 : -1) * PROPS.find((x) => x.p === b.dataset.p).step);
+    });
+    document.addEventListener('change', (e) => {
+      if (e.target.matches('.num input')) { const v = parseFloat(e.target.value); if (!Number.isNaN(v)) edit(e.target.dataset.p, 0, v); }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && S.menu) { S.menu = false; return render(); }
+      if (e.target.closest('input, textarea, [contenteditable]')) return;
+      if (e.key === 'ArrowLeft') cycle(-1);
+      if (e.key === 'ArrowRight') cycle(1);
+    });
+    addEventListener('resize', render);
+
+    function setVariant(k) {
+      variant = k;
+      const u = new URL(location.href); u.searchParams.set('variant', k); history.replaceState(null, '', u);
+      S.sizeOnly = true; S.notes = true;
+      setWidth(S.width);
+      // Round 3 is about the menu: open it so the tags are seen first.
+      if (k === '3' && params.get('menu') !== '0') { S.menu = true; render(); }
+    }
+    const cycle = (step) => setVariant(VARIANTS[(VARIANTS.findIndex((v) => v.k === variant) + step + VARIANTS.length) % VARIANTS.length].k);
+    $('#prev').onclick = () => cycle(-1);
+    $('#next').onclick = () => cycle(1);
+    setVariant(variant);
+  </script>
+</body>
+</html>

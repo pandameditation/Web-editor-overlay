@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PROTOTYPE — Viewport change pre-picks its media query</title>
+  <!--
+  PROTOTYPE — throwaway, not part of the overlay build. Open the file directly; ← → or ?variant=A|B|C|D.
+  Question: when the user previews another width and the page has a media query for it, the Styles
+  strip pre-picks that query. How do we tell them "you are now editing the phone layout only", and how
+  do they get back to Base?
+  Today (styles-panel.ts #strip): "Base, whatever the width: a preview shows a size, it does not pick
+  where edits go." Every variant below flips that default.
+  A — Callout under the strip: a clear sentence plus "Edit Base instead".
+  B — Toast where the user acted (the preview bar) + a sticky "Writes to" switch in the panel.
+  C — Mode: the panel and the page frame tint green, a ribbon says "Phone edits", "Exit to Base".
+  D — Ask once: an inline choice card, the size pre-selected, "Remember" collapses it for later.
+-->
+  <style>
+    :root {
+      --bg: oklch(19% 0.014 265);
+      --raised: oklch(23.5% 0.016 265);
+      --sunken: oklch(16% 0.012 265);
+      --hover: oklch(28% 0.018 265);
+      --text: oklch(96% 0.005 265);
+      --dim: oklch(74% 0.012 265);
+      --faint: oklch(66% 0.014 265);
+      --line: oklch(100% 0 0 / 9%);
+      --line2: oklch(100% 0 0 / 16%);
+      --accent: #6366f1;
+      --accent-text: color-mix(in oklab, var(--accent) 55%, white);
+      --accent-soft: color-mix(in oklab, var(--accent) 18%, transparent);
+      --accent-line: color-mix(in oklab, var(--accent) 55%, transparent);
+      --size: oklch(84% 0.12 150);
+      --size-bg: oklch(30% 0.06 150);
+      --size-line: color-mix(in oklab, var(--size) 55%, transparent);
+      --live-ring: oklch(86% 0.16 95);
+      --live-ink: oklch(22% 0.03 265);
+      --warn: oklch(80% 0.12 60);
+      --font: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+      --mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+      --ease: cubic-bezier(.2, .8, .2, 1);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body { display: grid; grid-template-columns: minmax(0, 1fr) 340px; font-family: var(--font); background: #e9ecf2; }
+    button, input { font: inherit; color: inherit; }
+    :focus-visible { outline: 2px solid color-mix(in oklab, var(--accent) 60%, white); outline-offset: 1px; }
+
+    /* ---------- page side ---------- */
+    .stage { position: relative; overflow: auto; padding: 22px 28px 110px; color: #343a4d; font-size: 13px; line-height: 1.5; }
+    .stage h1 { margin: 0 0 4px; font-size: 15px; }
+    .stage > p { margin: 0 0 10px; max-width: 70ch; }
+    .pbar { position: relative; display: inline-flex; align-items: center; gap: 4px; padding: 4px; border-radius: 10px; background: #1f2433; margin: 6px 0 14px; }
+    .pbar button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border: 0; border-radius: 7px; background: transparent; color: #c9cede; font: 500 12px var(--mono); cursor: pointer; }
+    .pbar button:hover { background: #2c3347; }
+    .pbar button[aria-pressed='true'] { background: #fff; color: #1f2433; }
+    .pbar button small { font: 10px var(--font); opacity: .7; }
+
+    .frame-wrap { margin-bottom: 18px; }
+    .frame { position: relative; padding: 18px; border-radius: 12px; background: #f6f7fb; border: 1px dashed #c9cede; transition: width .3s var(--ease), box-shadow .2s, border-color .2s; }
+    .frame .card { padding: var(--pad); border-radius: var(--rad); background: #eef2ff; color: #1e1b4b; font-weight: 600; font-size: var(--fs); outline: 2px solid #6366f1; outline-offset: 3px; transition: padding .2s, font-size .2s, border-radius .2s; }
+    .frame .lab { margin-top: 8px; color: #5b6275; font: 11px var(--mono); }
+    .frame .flag { position: absolute; top: -11px; left: 12px; padding: 2px 8px; border-radius: 99px; background: #166534; color: #dcfce7; font: 600 10.5px var(--font); }
+    .v-C .frame.scoped { border: 2px solid #22c55e; box-shadow: 0 0 0 4px #22c55e22; }
+
+    .log { max-width: 660px; margin: 0 0 14px; padding: 8px 12px; border-radius: 10px; background: #1f2433; color: #c9cede; font: 11px/1.6 var(--mono); }
+    .log b { color: #fff; font-weight: 600; }
+    .log .w { color: #fbbf24; }
+    .log .muted { color: #8a91a6; }
+    .notes { padding: 12px 14px; border-radius: 10px; background: #fff; border: 1px solid #d9dde7; max-width: 660px; }
+    .notes h2 { margin: 0 0 6px; font-size: 12.5px; }
+    .notes ul { margin: 0; padding-left: 18px; }
+    .notes li { margin: 3px 0; }
+
+    /* B: toast anchored to the preview bar */
+    .toast { position: absolute; left: 0; top: calc(100% + 8px); z-index: 30; display: flex; align-items: center; gap: 10px; width: max-content; max-width: 460px; padding: 9px 10px 9px 12px; border-radius: 10px; background: #111827; color: #e5e7eb; font-size: 12px; box-shadow: 0 12px 30px -10px #0009; animation: pop .25s var(--ease); }
+    .toast::before { content: ''; position: absolute; top: -5px; left: var(--tip, 40px); width: 10px; height: 10px; background: #111827; transform: rotate(45deg); }
+    .toast code { font: 11px var(--mono); color: #86efac; }
+    .toast button { flex: none; height: 24px; padding: 0 9px; border: 0; border-radius: 6px; background: #374151; color: #fff; font-size: 11.5px; cursor: pointer; }
+    .toast button:hover { background: #4b5563; }
+    .toast .x { width: 24px; padding: 0; background: transparent; color: #9ca3af; }
+    @keyframes pop { from { opacity: 0; transform: translateY(-4px); } }
+  </style>
+  <style>
+    /* ---------- panel ---------- */
+    #panel { position: relative; height: 100vh; overflow: hidden; background: var(--bg); color: var(--text); font-size: 12px; line-height: 1.4; border-left: 1px solid #0006; transition: box-shadow .2s; }
+    #scroll { height: 100%; overflow: auto; padding-bottom: 90px; }
+    .sticky { position: sticky; top: 0; z-index: 8; background: var(--bg); border-bottom: 1px solid var(--line); }
+    .ph { display: flex; align-items: center; gap: 5px; padding: 12px 12px 10px; }
+    .tag { font: 600 11px/1 var(--mono); padding: 5px 7px; border-radius: 6px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line2); }
+    .cchip { font: 11px/1 var(--mono); padding: 5px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
+    .cond { padding: 0 12px 10px; }
+    .strip { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+    .st { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border: 0; border-radius: 99px; background: transparent; box-shadow: inset 0 0 0 1px var(--line2); color: var(--dim); font: 11px var(--mono); cursor: pointer; transition: background .15s, color .15s, box-shadow .15s; }
+    .st:hover { background: var(--hover); color: var(--text); }
+    .st.base { font-family: var(--font); font-weight: 600; }
+    .st .n { font-size: 9.5px; padding: 0 5px; border-radius: 99px; background: oklch(100% 0 0 / 9%); color: var(--dim); }
+    .st .n.zero { background: transparent; box-shadow: inset 0 0 0 1px var(--line2); color: var(--faint); }
+    .st.live .n { background: var(--live-ring); color: var(--live-ink); font-weight: 700; }
+    .st.live .n.zero { background: transparent; box-shadow: inset 0 0 0 1px var(--live-ring); color: var(--live-ring); }
+    .st.off { opacity: .5; }
+    .st[aria-pressed='true'] { background: var(--accent); color: #fff; box-shadow: none; opacity: 1; }
+    .st.size[aria-pressed='true'] { background: var(--size-bg); color: var(--size); box-shadow: inset 0 0 0 1px var(--size); }
+    .st .auto { font: 600 8.5px/1 var(--font); letter-spacing: .04em; text-transform: uppercase; padding: 2px 4px; border-radius: 4px; background: color-mix(in oklab, var(--size) 22%, transparent); color: var(--size); }
+    .st.add { color: var(--accent-text); font-family: var(--font); }
+
+    .ctxline { margin: 8px 0 0; padding: 6px 9px; border-radius: 8px; font-size: 10.5px; color: var(--dim); background: color-mix(in oklab, var(--size-bg) 55%, transparent); }
+    .ctxline code { font: 10.5px var(--mono); color: var(--text); }
+    .ctxline .on { color: var(--size); }
+
+    /* A: callout */
+    .callout { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 4px 9px; margin-top: 9px; padding: 10px 10px 10px 9px; border-radius: 10px; background: color-mix(in oklab, var(--size-bg) 70%, transparent); box-shadow: inset 0 0 0 1px var(--size-line); }
+    .callout .ic { grid-row: span 3; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: color-mix(in oklab, var(--size) 18%, transparent); color: var(--size); }
+    .callout h3 { margin: 0; font-size: 12px; color: var(--text); }
+    .callout p { margin: 0; color: var(--dim); font-size: 11px; }
+    .callout code { font: 10.5px var(--mono); color: var(--text); }
+    .callout .acts { display: flex; gap: 6px; margin-top: 5px; flex-wrap: wrap; }
+    .callout.base { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line); }
+    .callout.base .ic { background: color-mix(in oklab, var(--accent) 25%, transparent); color: var(--accent-text); }
+    .callout.none { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line2); }
+    .callout.none .ic { background: var(--hover); color: var(--dim); }
+    .btn { height: 24px; padding: 0 9px; border: 0; border-radius: 6px; background: var(--hover); color: var(--text); font-size: 11px; cursor: pointer; box-shadow: inset 0 0 0 1px var(--line2); }
+    .btn:hover { background: oklch(32% 0.02 265); }
+    .btn.go { background: var(--size-bg); color: var(--size); box-shadow: inset 0 0 0 1px var(--size-line); }
+    .btn.pri { background: var(--accent); color: #fff; box-shadow: none; }
+    .link { border: 0; padding: 0; background: none; color: var(--accent-text); font-size: 11px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+
+    /* B: sticky "Writes to" switch */
+    .writes { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
+    .writes > span { color: var(--faint); font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; }
+    .seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); }
+    .seg button { height: 24px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--dim); font: 11px var(--mono); cursor: pointer; }
+    .seg button.b { font-family: var(--font); font-weight: 600; }
+    .seg button[aria-pressed='true'] { background: var(--accent); color: #fff; }
+    .seg button.sz[aria-pressed='true'] { background: var(--size-bg); color: var(--size); box-shadow: inset 0 0 0 1px var(--size); }
+    .writes .hint { margin-left: auto; color: var(--faint); font-size: 10px; }
+
+    /* C: mode */
+    .v-C #panel.scoped { box-shadow: inset 0 0 0 2px #22c55e; }
+    .ribbon { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: #14532d; color: #dcfce7; font-size: 11.5px; }
+    .ribbon b { font-weight: 700; }
+    .ribbon code { font: 10.5px var(--mono); color: #86efac; }
+    .ribbon .btn { margin-left: auto; background: #166534; color: #fff; box-shadow: inset 0 0 0 1px #22c55e88; }
+
+    /* D: ask */
+    .ask { margin-top: 9px; padding: 10px; border-radius: 10px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line2); }
+    .ask h3 { margin: 0 0 8px; font-size: 12px; }
+    .ask h3 code { font: 11px var(--mono); }
+    .opt { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 2px 8px; width: 100%; margin-bottom: 5px; padding: 8px 9px; border: 0; border-radius: 8px; background: transparent; box-shadow: inset 0 0 0 1px var(--line2); text-align: left; cursor: pointer; }
+    .opt:hover { background: var(--hover); }
+    .opt .rd { grid-row: span 2; margin-top: 1px; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line2); }
+    .opt b { font-size: 11.5px; }
+    .opt small { color: var(--faint); font-size: 10.5px; }
+    .opt code { font: 10.5px var(--mono); }
+    .opt .rec { margin-left: 5px; padding: 1px 5px; border-radius: 4px; background: color-mix(in oklab, var(--size) 20%, transparent); color: var(--size); font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+    .opt[aria-checked='true'] { box-shadow: inset 0 0 0 1.5px var(--size); background: color-mix(in oklab, var(--size-bg) 50%, transparent); }
+    .opt.b[aria-checked='true'] { box-shadow: inset 0 0 0 1.5px var(--accent); background: var(--accent-soft); }
+    .opt[aria-checked='true'] .rd { box-shadow: inset 0 0 0 4px var(--size); }
+    .opt.b[aria-checked='true'] .rd { box-shadow: inset 0 0 0 4px var(--accent); }
+    .ask label { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--dim); font-size: 11px; }
+    .ask label input { margin: 0; accent-color: var(--accent); }
+
+    /* cards and rows */
+    .cardx { border-bottom: 1px solid var(--line); }
+    .chd { display: flex; align-items: center; gap: 8px; padding: 10px 12px 6px; font-weight: 600; font-size: 11.5px; }
+    .chd svg { color: var(--faint); }
+    .rows { padding: 0 12px 10px; display: grid; gap: 3px; }
+    .row { display: grid; grid-template-columns: minmax(0, 1fr) 118px 64px; align-items: center; gap: 8px; min-height: 30px; }
+    .row .nm { font: 11px var(--mono); color: var(--dim); }
+    .row.set .nm { color: var(--text); }
+    .num { display: flex; align-items: center; height: 26px; border-radius: 7px; background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+    .num button { width: 24px; height: 100%; border: 0; background: transparent; color: var(--faint); cursor: pointer; }
+    .num button:hover { background: var(--hover); color: var(--text); }
+    .num input { width: 0; flex: 1; min-width: 0; border: 0; background: transparent; text-align: center; font: 11px var(--mono); outline: none; }
+    .num input::placeholder { color: var(--faint); }
+    .row.set .num { box-shadow: inset 0 0 0 1px var(--line2); }
+    .v-C .scopedrows .row.set .num, .v-B .scopedrows .row.set .num { box-shadow: inset 0 0 0 1px var(--size-line); }
+    .src { justify-self: end; max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border-radius: 99px; font: 9.5px/15px var(--mono); background: transparent; box-shadow: inset 0 0 0 1px var(--line2); color: var(--faint); }
+    .src.sz { background: var(--size-bg); color: var(--size); box-shadow: none; }
+    .src.to { box-shadow: inset 0 0 0 1px var(--size-line); color: var(--size); background: transparent; }
+    .src.to.b { box-shadow: inset 0 0 0 1px var(--accent-line); color: var(--accent-text); }
+    .rowwarn { grid-column: 1 / -1; margin: -1px 0 3px; color: var(--warn); font-size: 10px; }
+    .rowwarn code { font: 10px var(--mono); }
+
+    /* switcher */
+    .switcher { position: fixed; left: calc((100% - 340px) / 2); bottom: 18px; transform: translateX(-50%); z-index: 200; display: flex; align-items: center; gap: 4px; background: #fde047; color: #111; border-radius: 999px; padding: 5px; box-shadow: 0 10px 30px -8px #0008; font: 700 12px var(--font); }
+    .switcher button { width: 30px; height: 30px; border-radius: 999px; border: 0; background: #111; color: #fde047; cursor: pointer; font-size: 14px; }
+    .switcher .lab { padding: 0 12px; min-width: 360px; text-align: center; }
+    .switcher .lab small { display: block; font-weight: 500; font-size: 10.5px; opacity: .7; margin-top: 3px; }
+  </style>
+</head>
+
+<body>
+  <main class="stage" id="stage">
+    <h1>Preview a width, and the strip picks its media query</h1>
+    <p>The page declares <code>@media (max-width: 1023px)</code> (≤1023px, tablet) and <code>@media (max-width: 767px)</code> (≤767px, phone). Pick a width in the preview bar, then nudge a value in the panel: the log says where the edit was written.</p>
+    <div class="pbar" id="pbar" role="group" aria-label="Preview width"></div>
+    <div class="frame-wrap"><div class="frame" id="frame"><div class="card" id="card">Pricing card</div><div class="lab" id="flab"></div></div></div>
+    <div class="log" id="log" aria-live="polite"></div>
+    <div class="notes" id="notes"></div>
+  </main>
+
+  <aside id="panel" aria-label="Styles (prototype)">
+    <div id="scroll"></div>
+  </aside>
+
+  <div class="switcher" role="group" aria-label="Prototype variant switcher">
+    <button type="button" id="prev" aria-label="Previous variant">←</button>
+    <div class="lab" id="vlabel" aria-live="polite"></div>
+    <button type="button" id="next" aria-label="Next variant">→</button>
+  </div>
+
+  <script>
+    const $ = (s, r = document) => r.querySelector(s);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+    const VARIANTS = [
+      { k: 'A', label: 'A — Callout under the strip', note: 'One sentence where the user looks next; “Edit Base instead” right in it' },
+      { k: 'B', label: 'B — Toast at the preview bar + “Writes to” switch', note: 'Told where they acted; a sticky two-way switch stays in the panel' },
+      { k: 'C', label: 'C — Phone mode', note: 'Panel and page frame tint green; a ribbon names the mode and exits it' },
+      { k: 'D', label: 'D — Ask once, pre-selected', note: 'An inline choice with the size already chosen; “Remember” makes it silent' },
+    ];
+    const COMMON = [
+      'Rules for all four: a preview width picks the <b>narrowest</b> matching size (at 375px both ≤767px and ≤1023px match, ≤767px is picked). Going back to <b>Actual</b> goes back to Base. A hand pick of Base holds until the next width change.',
+      '<b>1100px</b> has no query: edits stay on Base, and the panel says so with an offer to add one.',
+      'Under Base at 375px, a padding edit is hidden by ≤767px: the row says so (the log too).',
+    ];
+    const NOTES = {
+      A: ['The strip chip carries a small <b>AUTO</b> tag so the pick reads as the editor’s, not the user’s.', 'The callout says it in plain words: <b>Editing the phone layout only</b>, what it applies to, and that wider screens keep Base. <b>Edit Base instead</b> swaps it for a blue callout with <b>Back to ≤767px</b>.', 'Quiet once learned? A “Don’t explain again” link shrinks it to today’s one-line context.', ...COMMON],
+      B: ['The toast appears under the preview bar, where the user clicked, and fades after 6s. <b>Use Base</b> in it is the one-click way back.', 'In the panel, a sticky <b>Writes to: Base | ≤767px</b> switch stays visible while scrolling, so the target is never off screen. Rows under the size have green outlines.', ...COMMON],
+      C: ['A mode, not a message: the panel gets a green inner border and a ribbon <b>Phone edits · ≤767px</b>; the page frame gets the same green border and a flag.', 'Every row says where it writes (<b>→ ≤767px</b>), so there is no doubt at the point of editing. <b>Exit to Base</b> leaves the mode without leaving the preview.', ...COMMON],
+      D: ['The first width change asks inline, with <b>Only at this size</b> already chosen: the user can just keep editing and it writes there. The card collapses into the context line on the first edit.', 'Tick <b>Remember</b> and later width changes pre-pick silently (just the context line), the choice reversible from the strip.', 'Choosing <b>Everywhere</b> with Remember keeps today’s behaviour: a preview never moves edits.', ...COMMON],
+    };
+
+    // The page's queries, narrowest first, and the preview widths.
+    const QUERIES = [
+      { key: 'phone', label: '≤767px', media: '(max-width: 767px)', max: 767, name: 'phone', icon: 'phone' },
+      { key: 'tablet', label: '≤1023px', media: '(max-width: 1023px)', max: 1023, name: 'tablet', icon: 'tablet' },
+    ];
+    const WIDTHS = [
+      { w: null, label: 'Actual', sub: '1440' },
+      { w: 1100, label: '1100' },
+      { w: 900, label: '900', sub: 'tablet' },
+      { w: 375, label: '375', sub: 'phone' },
+    ];
+    const ACTUAL = 1440;
+    const PROPS = [
+      { p: 'padding', css: '--pad', unit: 'px', step: 4, card: 'Spacing', ic: '<rect x="3" y="3" width="18" height="18" rx="2"/><rect x="8" y="8" width="8" height="8" rx="1"/>' },
+      { p: 'font-size', css: '--fs', unit: 'px', step: 1, card: 'Typography', ic: '<path d="M4 7V4h16v3M9 20h6M12 4v16"/>' },
+      { p: 'border-radius', css: '--rad', unit: 'px', step: 2, card: 'Border', ic: '<rect x="3" y="3" width="18" height="18" rx="6"/>' },
+    ];
+    const SVG = (d, s = 14) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+    const PHONE = '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>';
+    const TABLET = '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M11 18h2"/>';
+    const GLOBE = '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>';
+    const RULER = '<path d="M3 17 17 3l4 4L7 21z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/>';
+
+    const params = new URLSearchParams(location.search);
+    let variant = VARIANTS.some((v) => v.k === params.get('variant')) ? params.get('variant') : 'A';
+    const S = {
+      width: null,                 // preview width; null = Actual
+      pick: 'base',                // where edits go: 'base' | query key
+      source: 'auto',              // 'auto' (the width picked it) | 'hand'
+      decls: { base: { padding: 24, 'font-size': 18, 'border-radius': 12 }, tablet: { 'font-size': 16 }, phone: { padding: 12 } },
+      log: [],
+      toast: null,                 // B
+      quiet: false,                // A: "don't explain again"
+      ask: null,                   // D: null | 'open'
+      remember: false,             // D
+      remembered: null,            // D: 'size' | 'base'
+    };
+    const live = () => S.width ?? ACTUAL;
+    const q = (key) => QUERIES.find((x) => x.key === key);
+    const matching = (w) => QUERIES.filter((x) => w <= x.max);
+    const narrowest = (w) => matching(w)[0] ?? null;
+    const isPreview = () => S.width !== null;
+
+    // What the element gets at width w: Base, then each matching query (wider first, as in the sheet).
+    function effective(p, w) {
+      let v = S.decls.base[p], from = 'base';
+      for (const x of [...matching(w)].reverse()) if (S.decls[x.key][p] != null) { v = S.decls[x.key][p]; from = x.key; }
+      return { v, from };
+    }
+    function log(html) { S.log = [html, ...S.log].slice(0, 4); }
+
+    function setWidth(w) {
+      S.width = w;
+      S.toast = null;
+      const hit = isPreview() ? narrowest(w) : null;
+      if (!hit) { S.pick = 'base'; S.source = 'auto'; S.ask = null; render(); return; }
+      if (variant === 'D' && S.remembered === 'base') { S.pick = 'base'; S.source = 'auto'; render(); return; }
+      S.pick = hit.key; S.source = 'auto';
+      if (variant === 'D' && !S.remembered) S.ask = 'open';
+      if (variant === 'B') { S.toast = hit.key; clearTimeout(setWidth.t); setWidth.t = setTimeout(() => { S.toast = null; render(); }, 6000); }
+      render();
+    }
+    function pick(key, from = 'hand') { S.pick = key; S.source = from; render(); }
+
+    function edit(p, delta, absolute) {
+      const target = S.pick;
+      const cur = S.decls[target][p] ?? effective(p, live()).v;
+      const next = Math.max(0, absolute != null ? absolute : cur + delta);
+      S.decls[target][p] = next;
+      if (variant === 'D' && S.ask === 'open') { S.ask = null; if (S.remember) S.remembered = target === 'base' ? 'base' : 'size'; }
+      const where = target === 'base' ? '<b>Base</b> (every width)' : `<b>@media ${esc(q(target).media)}</b>`;
+      const eff = effective(p, live());
+      const hidden = eff.from !== target;
+      log(`${esc(p)}: ${next}px → ${where}${hidden ? ` <span class="w">— hidden at ${live()}px by ${esc(q(eff.from).label)}</span>` : ''}`);
+      render();
+    }
+
+    /* ---------- page side ---------- */
+    function renderStage() {
+      $('#pbar').innerHTML = WIDTHS.map((x, i) => `<button type="button" data-w="${x.w ?? ''}" aria-pressed="${S.width === x.w}">${esc(x.label)}${x.sub && x.w ? ` <small>${esc(x.sub)}</small>` : ''}</button>`).join('')
+        + (variant === 'B' && S.toast ? toastHtml() : '');
+      const w = live();
+      const frame = $('#frame');
+      frame.style.width = `${Math.min(w, 720) * (S.width ? 1 : 1)}px`;
+      frame.style.maxWidth = '100%';
+      for (const x of PROPS) frame.style.setProperty(x.css, `${effective(x.p, w).v}px`);
+      const m = matching(w).map((x) => x.label);
+      $('#flab').textContent = `${S.width ? `${w}px preview` : `Actual, ${w}px`} · in effect: Base${m.length ? `, ${m.join(', ')}` : ''}`;
+      const scoped = S.pick !== 'base';
+      frame.classList.toggle('scoped', scoped);
+      frame.querySelector('.flag')?.remove();
+      if (variant === 'C' && scoped) frame.insertAdjacentHTML('afterbegin', `<span class="flag">Edits here apply at ${esc(q(S.pick).label)} only</span>`);
+      $('#log').innerHTML = S.log.length ? S.log.join('<br>') : '<span class="muted">No edit yet. Writes are listed here.</span>';
+      const v = VARIANTS.find((x) => x.k === variant);
+      $('#notes').innerHTML = `<h2>${esc(v.label)}</h2><ul>${NOTES[variant].map((x) => `<li>${x}</li>`).join('')}</ul>`;
+    }
+    function toastHtml() {
+      const x = q(S.toast);
+      const btn = [...document.querySelectorAll('#pbar button')].findIndex((b) => b.dataset.w === String(S.width));
+      const tip = 26 + Math.max(0, btn) * 72;
+      if (S.pick === 'base') return `<div class="toast" role="status" style="--tip:${tip}px">${SVG(GLOBE)} Editing <b>Base</b>, every width. <button type="button" data-act="pick" data-key="${x.key}">Use ${esc(x.label)}</button><button type="button" class="x" data-act="toast-x" aria-label="Dismiss">✕</button></div>`;
+      return `<div class="toast" role="status" style="--tip:${tip}px">${SVG(x.icon === 'phone' ? PHONE : TABLET)} <span>Your edits now apply at <code>${esc(x.label)}</code> only.</span><button type="button" data-act="pick" data-key="base">Use Base</button><button type="button" class="x" data-act="toast-x" aria-label="Dismiss">✕</button></div>`;
+    }
+
+    /* ---------- panel ---------- */
+    function chip(key) {
+      const x = q(key);
+      const n = Object.keys(S.decls[key]).length;
+      const on = live() <= x.max;
+      const picked = S.pick === key;
+      const auto = picked && S.source === 'auto' && variant === 'A';
+      return `<button type="button" class="st size ${on ? 'live' : 'off'}" data-act="chip" data-key="${key}" aria-pressed="${picked}" title="@media ${esc(x.media)}">${SVG(x.icon === 'phone' ? PHONE : TABLET, 12)}${esc(x.label)}${auto ? '<span class="auto">auto</span>' : ''}<span class="n ${n ? '' : 'zero'}">${n}</span></button>`;
+    }
+    function strip() {
+      const n = Object.keys(S.decls.base).length;
+      return `<div class="strip"><button type="button" class="st base live" data-act="chip" data-key="base" aria-pressed="${S.pick === 'base'}">Base<span class="n">${n}</span></button>${QUERIES.slice().reverse().map((x) => chip(x.key)).join('')}<button type="button" class="st add" aria-label="Add a state or media query">+</button></div>`;
+    }
+    function ctxline() {
+      if (S.pick === 'base') return '';
+      const x = q(S.pick);
+      return `<p class="ctxline">Showing only what <code>${esc(x.label)}</code> adds (<code>@media ${esc(x.media)}</code>), <span class="on">on screen at ${live()}px</span>.</p>`;
+    }
+    function messageA() {
+      const hit = isPreview() ? narrowest(live()) : null;
+      if (isPreview() && !hit) return noQuery();
+      if (!hit) return '';
+      if (S.pick !== 'base') {
+        const x = q(S.pick);
+        if (S.quiet) return ctxline();
+        const also = matching(live()).filter((m) => m.key !== x.key).map((m) => `<code>${esc(m.label)}</code>`);
+        return `<div class="callout" role="status"><span class="ic">${SVG(x.icon === 'phone' ? PHONE : TABLET, 16)}</span>
+          <h3>Editing the ${esc(x.name)} layout only</h3>
+          <p>Changes go to <code>@media ${esc(x.media)}</code> and apply at ${esc(x.label.replace('≤', '').replace('px', ''))}px and narrower. Wider screens keep Base.${also.length ? ` ${also.join(', ')} also applies here, under it.` : ''}</p>
+          <div class="acts"><button type="button" class="btn" data-act="pick" data-key="base">Edit Base instead</button><button type="button" class="link" data-act="quiet">Don’t explain again</button></div></div>`;
+      }
+      return `<div class="callout base" role="status"><span class="ic">${SVG(GLOBE, 16)}</span>
+        <h3>Editing Base, every width</h3>
+        <p>You are previewing ${live()}px, but changes apply to all screens. Where <code>${esc(hit.label)}</code> sets the same property, it still wins here.</p>
+        <div class="acts"><button type="button" class="btn go" data-act="pick" data-key="${hit.key}">Back to ${esc(hit.label)}</button></div></div>`;
+    }
+    function noQuery() {
+      return `<div class="callout none" role="status"><span class="ic">${SVG(RULER, 16)}</span>
+        <h3>No size rule covers ${live()}px</h3>
+        <p>Edits go to Base and change every width.</p>
+        <div class="acts"><button type="button" class="btn" data-act="noop">+ Add ≤${live()}px</button></div></div>`;
+    }
+    function writesB() {
+      const hit = isPreview() ? narrowest(live()) : null;
+      if (!hit) return isPreview() ? `<div class="writes"><span>Writes to</span><div class="seg"><button class="b" aria-pressed="true">Base</button></div><span class="hint">No query covers ${live()}px</span></div>` : '';
+      return `<div class="writes"><span>Writes to</span><div class="seg" role="group" aria-label="Where edits go"><button type="button" class="b" data-act="pick" data-key="base" aria-pressed="${S.pick === 'base'}">Base</button><button type="button" class="sz" data-act="pick" data-key="${hit.key}" aria-pressed="${S.pick === hit.key}">${esc(hit.label)}</button></div><span class="hint">${S.pick === 'base' ? 'every width' : `${esc(hit.name)} only`}</span></div>`;
+    }
+    function ribbonC() {
+      if (S.pick === 'base') {
+        const hit = isPreview() ? narrowest(live()) : null;
+        if (isPreview() && !hit) return `<div class="ribbon" style="background:var(--raised);color:var(--dim)">${SVG(RULER)} No size rule covers ${live()}px · edits go to Base<button type="button" class="btn" data-act="noop" style="background:var(--hover);box-shadow:inset 0 0 0 1px var(--line2)">+ Add ≤${live()}px</button></div>`;
+        return hit ? `<div class="ribbon" style="background:var(--accent-soft);color:var(--text)">${SVG(GLOBE)} <span>Base edits · every width</span><button type="button" class="btn" data-act="pick" data-key="${hit.key}">Enter ${esc(hit.name)} edits</button></div>` : '';
+      }
+      const x = q(S.pick);
+      return `<div class="ribbon">${SVG(x.icon === 'phone' ? PHONE : TABLET)} <span><b>${esc(x.name[0].toUpperCase() + x.name.slice(1))} edits</b> · <code>${esc(x.label)}</code></span><button type="button" class="btn" data-act="pick" data-key="base">Exit to Base</button></div>`;
+    }
+    function askD() {
+      const hit = isPreview() ? narrowest(live()) : null;
+      if (isPreview() && !hit) return noQuery();
+      if (!hit) return '';
+      if (S.ask !== 'open') return ctxline() || (S.remembered === 'base' ? `<p class="ctxline" style="background:var(--accent-soft)">Editing <b>Base</b> while previewing ${live()}px, as you chose. <button type="button" class="link" data-act="forget">Ask again</button></p>` : '');
+      const sz = S.pick !== 'base';
+      return `<div class="ask" role="group" aria-label="Where should edits go">
+        <h3>You are previewing <code>${live()}px</code>. Where should your edits go?</h3>
+        <button type="button" class="opt" role="radio" aria-checked="${sz}" data-act="pick" data-key="${hit.key}"><span class="rd"></span><b>Only at this size <span class="rec">pre-selected</span></b><small><code>${esc(hit.label)}</code>, ${esc(hit.name)} and narrower. Wider screens keep Base.</small></button>
+        <button type="button" class="opt b" role="radio" aria-checked="${!sz}" data-act="pick" data-key="base"><span class="rd"></span><b>Everywhere</b><small>Base: every width, this one included.</small></button>
+        <label><input type="checkbox" data-act="remember" ${S.remember ? 'checked' : ''}/> Remember, and don’t ask on the next width change</label>
+      </div>`;
+    }
+    function rows(card) {
+      return PROPS.filter((x) => x.card === card).map((x) => {
+        const own = S.decls[S.pick][x.p];
+        const eff = effective(x.p, live());
+        const set = own != null;
+        const src = variant === 'C'
+          ? `<span class="src to ${S.pick === 'base' ? 'b' : ''}" title="Edits write here">→ ${S.pick === 'base' ? 'Base' : esc(q(S.pick).label)}</span>`
+          : `<span class="src ${eff.from !== 'base' ? 'sz' : ''}" title="Where the value on screen comes from">${eff.from === 'base' ? 'Base' : esc(q(eff.from).label)}</span>`;
+        const warn = S.pick === 'base' && eff.from !== 'base' ? `<div class="rowwarn">Hidden at ${live()}px: <code>${esc(q(eff.from).label)}</code> sets ${eff.v}px.</div>` : '';
+        return `<div class="row ${set ? 'set' : ''}"><span class="nm">${esc(x.p)}</span>
+          <div class="num"><button type="button" data-act="dec" data-p="${x.p}" aria-label="Decrease ${x.p}">−</button><input aria-label="${x.p}" data-p="${x.p}" value="${set ? own : ''}" placeholder="${eff.v}"/><button type="button" data-act="inc" data-p="${x.p}" aria-label="Increase ${x.p}">+</button></div>${src}${warn}</div>`;
+      }).join('');
+    }
+    function renderPanel() {
+      const msg = variant === 'A' ? messageA() : variant === 'D' ? askD() : (S.pick !== 'base' && variant !== 'C' ? ctxline() : '');
+      const scoped = S.pick !== 'base';
+      $('#panel').classList.toggle('scoped', scoped);
+      $('#scroll').innerHTML = `
+        <div class="sticky">
+          ${variant === 'C' ? ribbonC() : ''}
+          <div class="ph"><span class="tag">div</span><span class="cchip">.pricing-card</span></div>
+          <div class="cond">${strip()}${msg}</div>
+          ${variant === 'B' ? writesB() : ''}
+        </div>
+        <div class="${scoped ? 'scopedrows' : ''}">
+          ${[...new Set(PROPS.map((x) => x.card))].map((c) => `<section class="cardx"><div class="chd">${SVG(PROPS.find((x) => x.card === c).ic)}${c}</div><div class="rows">${rows(c)}</div></section>`).join('')}
+        </div>`;
+    }
+
+    function render() {
+      document.body.className = `v-${variant}`;
+      renderStage();
+      renderPanel();
+      const v = VARIANTS.find((x) => x.k === variant);
+      $('#vlabel').innerHTML = `${esc(v.label)}<small>${esc(v.note)}</small>`;
+    }
+
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest('button, input[type=checkbox]');
+      if (!b) return;
+      if (b.closest('#pbar') && 'w' in b.dataset) return setWidth(b.dataset.w ? Number(b.dataset.w) : null);
+      const act = b.dataset.act;
+      if (act === 'chip') return pick(S.pick === b.dataset.key ? 'base' : b.dataset.key);
+      if (act === 'pick') { if (variant === 'D' && S.ask === 'open' && S.remember) { S.remembered = b.dataset.key === 'base' ? 'base' : 'size'; S.ask = null; } return pick(b.dataset.key); }
+      if (act === 'inc' || act === 'dec') return edit(b.dataset.p, (act === 'inc' ? 1 : -1) * PROPS.find((x) => x.p === b.dataset.p).step);
+      if (act === 'quiet') { S.quiet = true; return render(); }
+      if (act === 'toast-x') { S.toast = null; return render(); }
+      if (act === 'remember') { S.remember = b.checked; return; }
+      if (act === 'forget') { S.remembered = null; S.remember = false; return setWidth(S.width); }
+    });
+    document.addEventListener('change', (e) => {
+      const i = e.target;
+      if (i.matches('.num input')) { const v = parseFloat(i.value); if (!Number.isNaN(v)) edit(i.dataset.p, 0, v); }
+    });
+
+    function setVariant(k) {
+      variant = k;
+      const u = new URL(location.href); u.searchParams.set('variant', k); history.replaceState(null, '', u);
+      Object.assign(S, { toast: null, quiet: false, ask: null, remember: false, remembered: null });
+      setWidth(S.width);
+    }
+    const cycle = (step) => setVariant(VARIANTS[(VARIANTS.findIndex((v) => v.k === variant) + step + VARIANTS.length) % VARIANTS.length].k);
+    $('#prev').onclick = () => cycle(-1);
+    $('#next').onclick = () => cycle(1);
+    document.addEventListener('keydown', (e) => {
+      if (e.target.closest('input, textarea, [contenteditable]')) return;
+      if (e.key === 'ArrowLeft') cycle(-1);
+      if (e.key === 'ArrowRight') cycle(1);
+    });
+
+    // Open straight onto the interesting state: previewing the phone width.
+    setWidth(375);
+  </script>
+</body>
+</html>

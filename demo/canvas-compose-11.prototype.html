@@ -1,0 +1,2034 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PROTOTYPE — Canvas round 11: semantic primitives, zoom in, choose how a container distributes</title>
+  <!--
+PROTOTYPE — throwaway, not part of the overlay build. Open the file directly in a browser.
+Round 11 of the canvas, on round 10's sketch room (free drawing, the engine reads it).
+Question: can the user set intent at the two levels that matter, in plain words, and still get standard code?
+  · Semantic primitives: Eyebrow, Heading (h1–h3), Paragraph, Price (<data>), Button (a vs button),
+    Link, Image (alt, ratio). Each knows its tag, its constraints, and what it may become.
+  · Zoom in on a primitive (double-click, or 🔍): it is shown alone in the space its container gives
+    it. Set width (as its content / fill its space / exactly), min and max on a ruler, where it sits in
+    its space, text alignment, and its semantics. A slider tries a narrower or wider space.
+  · Choose how a container distributes its items: 12-column grid, Flex, or Grid. Each option is
+    rendered and scored twice: how close it lands to the drawing (Match) and how standard its code is
+    (Code). The suggestion is the best of both. 12-column shows its columns on the drawing and snaps.
+?theme=light, ?shot=1, ?sim=zoom|zoomimg|copy|flex|actions
+-->
+  <style>
+    :root {
+      --heo-accent: #6366f1;
+      --heo-bg: oklch(19% .014 265);
+      --heo-raised: oklch(23.5% .016 265);
+      --heo-sunken: oklch(14% .012 265);
+      --heo-hover: oklch(28% .018 265);
+      --heo-text: oklch(96% .005 265);
+      --heo-dim: oklch(74% .012 265);
+      --heo-faint: oklch(62% .014 265);
+      --heo-line: oklch(100% 0 0/9%);
+      --heo-line2: oklch(100% 0 0/16%);
+      --lay: oklch(64% .19 300);
+      --place: oklch(72% .15 185);
+      --sk: oklch(78% .15 75);
+      --heo-font: 'Inter var', Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+      --heo-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+      /* the block's own design tokens (what the compiler snaps to) */
+      --space-1: 4px;
+      --space-2: 8px;
+      --space-3: 12px;
+      --space-4: 16px;
+      --space-5: 24px;
+      --space-6: 32px;
+      --radius-md: 10px;
+      --radius-lg: 16px;
+      --radius-full: 999px;
+      --surface: #fff;
+      --surface-subtle: #f4f5fb;
+      --ink: #141b2d;
+      --ink-dim: #5b6478;
+      --accent: #4f46e5;
+      --accent-soft: #eef0ff
+    }
+
+    [data-theme=light] {
+      --heo-bg: oklch(99% .002 265);
+      --heo-raised: #fff;
+      --heo-sunken: oklch(95% .005 265);
+      --heo-hover: oklch(94% .006 265);
+      --heo-text: oklch(24% .014 265);
+      --heo-dim: oklch(45% .014 265);
+      --heo-faint: oklch(52% .012 265);
+      --heo-line: oklch(20% .02 265/11%);
+      --heo-line2: oklch(20% .02 265/20%);
+      --place: oklch(55% .13 185);
+      --sk: oklch(62% .15 65)
+    }
+
+    * {
+      box-sizing: border-box
+    }
+
+    body {
+      margin: 0;
+      height: 100vh;
+      display: grid;
+      grid-template-rows: 44px 1fr;
+      background: var(--heo-sunken);
+      color: var(--heo-text);
+      font: 13px/1.4 var(--heo-font);
+      overflow: hidden
+    }
+
+    header.top {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--heo-line);
+      background: var(--heo-bg)
+    }
+
+    header.top .q {
+      color: var(--heo-dim);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis
+    }
+
+    .vtag {
+      font: 600 11px var(--heo-mono);
+      border: 1px solid var(--lay);
+      color: var(--lay);
+      border-radius: 999px;
+      padding: 1px 7px
+    }
+
+    main {
+      display: grid;
+      grid-template-columns: 236px 1fr 380px;
+      min-height: 0
+    }
+
+    .rail,
+    .panel {
+      background: var(--heo-bg);
+      overflow: auto;
+      min-height: 0
+    }
+
+    .rail {
+      border-right: 1px solid var(--heo-line)
+    }
+
+    .panel {
+      border-left: 1px solid var(--heo-line)
+    }
+
+    .sec {
+      padding: 14px;
+      border-bottom: 1px solid var(--heo-line)
+    }
+
+    .sec h3 {
+      margin: 0 0 10px;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      color: var(--heo-faint);
+      font-weight: 650
+    }
+
+    .sec h3 .dim,
+    .dim {
+      color: var(--heo-faint);
+      font-weight: 400;
+      text-transform: none;
+      letter-spacing: 0
+    }
+
+    .hint {
+      margin: 8px 0 0;
+      color: var(--heo-faint);
+      font-size: 12px
+    }
+
+    .lib {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px
+    }
+
+    .lib div {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 8px;
+      border: 1px solid var(--heo-line);
+      border-radius: 8px;
+      cursor: grab;
+      user-select: none;
+      background: var(--heo-raised)
+    }
+
+    .lib div:hover {
+      border-color: var(--heo-line2)
+    }
+
+    .lib i {
+      font-style: normal;
+      width: 16px;
+      text-align: center;
+      color: var(--heo-dim)
+    }
+
+    /* DOM tree */
+    .tree {
+      font-size: 12.5px
+    }
+
+    .tree .row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 6px;
+      border-radius: 6px;
+      cursor: default;
+      white-space: nowrap
+    }
+
+    .tree .row:hover {
+      background: var(--heo-hover)
+    }
+
+    .tree .row.sel {
+      background: color-mix(in oklch, var(--heo-accent) 28%, transparent)
+    }
+
+    .tree .row.iso {
+      box-shadow: inset 2px 0 0 var(--sk)
+    }
+
+    .tree .row.out {
+      opacity: .38
+    }
+
+    .tree .k {
+      color: var(--lay);
+      width: 14px;
+      text-align: center;
+      flex: none
+    }
+
+    .tree .t {
+      color: var(--heo-faint);
+      overflow: hidden;
+      text-overflow: ellipsis
+    }
+
+    .tree .lay {
+      margin-left: auto;
+      font: 11px var(--heo-mono);
+      color: var(--lay)
+    }
+
+    .tree .isob {
+      margin-left: 4px;
+      border: 1px solid var(--heo-line2);
+      background: none;
+      color: var(--heo-dim);
+      border-radius: 5px;
+      font-size: 11px;
+      padding: 0 5px;
+      cursor: pointer
+    }
+
+    .tree .row:not(:hover) .isob:not(.on) {
+      visibility: hidden
+    }
+
+    .tree .isob.on {
+      border-color: var(--sk);
+      color: var(--sk)
+    }
+
+    .tree .rep {
+      color: var(--place);
+      font: 600 11px var(--heo-mono)
+    }
+
+    /* stage */
+    .stage {
+      position: relative;
+      overflow: auto;
+      min-height: 0;
+      background-image: radial-gradient(var(--heo-line2) 1px, transparent 1px);
+      background-size: 18px 18px;
+      padding: 22px 28px 90px
+    }
+
+    .roombar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 9px 12px;
+      border: 1px solid color-mix(in oklch, var(--sk) 55%, transparent);
+      border-radius: 12px;
+      background: var(--heo-bg);
+      margin-bottom: 16px
+    }
+
+    .roombar b {
+      color: var(--sk)
+    }
+
+    .roombar .sp {
+      flex: 1
+    }
+
+    .btn {
+      font: inherit;
+      font-size: 12.5px;
+      border: 1px solid var(--heo-line2);
+      background: var(--heo-raised);
+      color: var(--heo-text);
+      border-radius: 8px;
+      padding: 5px 11px;
+      cursor: pointer
+    }
+
+    .btn:hover {
+      background: var(--heo-hover)
+    }
+
+    .btn.pri {
+      background: var(--heo-accent);
+      border-color: var(--heo-accent);
+      color: #fff
+    }
+
+    .btn.on {
+      border-color: var(--heo-accent);
+      box-shadow: inset 0 0 0 1px var(--heo-accent)
+    }
+
+    .seg {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 4px
+    }
+
+    .seg .btn {
+      padding: 3px 9px;
+      font-size: 12px
+    }
+
+    .cap {
+      font: 600 10.5px var(--heo-mono);
+      color: var(--heo-faint);
+      text-transform: uppercase;
+      letter-spacing: .05em;
+      margin: 14px 0 6px
+    }
+
+    /* the component itself, light by design */
+    .paper {
+      background: #e9ebf3;
+      border-radius: 14px;
+      padding: 26px;
+      display: flex;
+      justify-content: center;
+      color: var(--ink)
+    }
+
+    [data-theme=light] .paper {
+      background: #dfe2ec
+    }
+
+    .card {
+      width: 420px;
+      background: var(--surface);
+      border-radius: var(--radius-lg);
+      box-shadow: 0 14px 34px -14px rgb(15 23 42/35%);
+      padding: var(--space-5);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-4);
+      font: 14px/1.45 var(--heo-font)
+    }
+
+    .b-badge {
+      font: 650 12px var(--heo-font);
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-radius: var(--radius-full);
+      padding: 2px 9px;
+      white-space: nowrap
+    }
+
+    .b-btn {
+      font: 600 14px var(--heo-font);
+      background: var(--accent);
+      color: #fff;
+      border-radius: var(--radius-full);
+      padding: 9px 18px;
+      white-space: nowrap;
+      border: 0
+    }
+
+    .b-link {
+      font: 600 14px var(--heo-font);
+      color: var(--accent);
+      white-space: nowrap
+    }
+
+    .b-text {
+      margin: 0;
+      color: var(--ink-dim);
+      font-size: 13.5px
+    }
+
+    .b-title {
+      margin: 0;
+      font: 700 20px/1.2 var(--heo-font);
+      color: var(--ink)
+    }
+
+    .b-price {
+      font: 750 22px var(--heo-font);
+      color: var(--ink);
+      white-space: nowrap
+    }
+
+    .b-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      display: grid;
+      place-items: center;
+      font-size: 17px;
+      flex: none
+    }
+
+    .b-img {
+      height: 92px;
+      border-radius: var(--radius-md);
+      background: linear-gradient(135deg, #c7c9ff, #e9c8ff)
+    }
+
+    .b-avatar {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #fbbf77, #f472b6);
+      flex: none
+    }
+
+    /* result preview */
+    .result {
+      margin-top: 22px;
+      border: 1px solid var(--heo-line);
+      border-radius: 12px;
+      background: var(--heo-bg);
+      padding: 10px 12px 14px
+    }
+
+    .result .rh {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+      color: var(--heo-dim);
+      font-size: 12px
+    }
+
+    .result .rh b {
+      color: var(--heo-text)
+    }
+
+    .result input[type=range] {
+      width: 140px;
+      accent-color: var(--heo-accent)
+    }
+
+    .result .paper {
+      padding: 18px
+    }
+
+    .result .frame {
+      background: var(--surface);
+      border-radius: var(--radius-md);
+      padding: var(--space-4);
+      box-shadow: 0 6px 18px -10px rgb(15 23 42/40%);
+      overflow: hidden;
+      resize: none
+    }
+
+    /* panel */
+    .say {
+      display: grid;
+      gap: 4px;
+      margin: 0;
+      padding: 0;
+      list-style: none
+    }
+
+    .say li {
+      display: flex;
+      gap: 8px;
+      align-items: baseline;
+      padding: 5px 8px;
+      border-radius: 7px;
+      background: var(--heo-raised);
+      font-size: 12.5px
+    }
+
+    .say li i {
+      font-style: normal;
+      color: var(--place);
+      flex: none;
+      width: 16px
+    }
+
+    .opts {
+      display: grid;
+      gap: 8px
+    }
+
+    .opt {
+      text-align: left;
+      font: inherit;
+      color: inherit;
+      background: var(--heo-raised);
+      border: 1px solid var(--heo-line);
+      border-radius: 10px;
+      padding: 9px 10px;
+      cursor: pointer;
+      display: grid;
+      gap: 6px
+    }
+
+    .opt:hover {
+      border-color: var(--heo-line2)
+    }
+
+    .opt.on {
+      border-color: var(--heo-accent);
+      box-shadow: inset 0 0 0 1px var(--heo-accent)
+    }
+
+    .opt .oh {
+      display: flex;
+      align-items: center;
+      gap: 8px
+    }
+
+    .opt .oh b {
+      font-size: 13px
+    }
+
+    .opt .oh .sc {
+      margin-left: auto;
+      font: 600 11px var(--heo-mono);
+      color: var(--place)
+    }
+
+    .opt .why {
+      color: var(--heo-dim);
+      font-size: 12px
+    }
+
+    .opt .mini {
+      background: #e9ebf3;
+      border-radius: 7px;
+      padding: 6px;
+      overflow: hidden;
+      pointer-events: none
+    }
+
+    .opt .mini>* {
+      zoom: .5
+    }
+
+    .opt .rec {
+      font: 600 10px var(--heo-mono);
+      color: #04201d;
+      background: var(--place);
+      border-radius: 4px;
+      padding: 0 5px
+    }
+
+    pre.code {
+      margin: 0;
+      padding: 10px 11px;
+      background: var(--heo-sunken);
+      border: 1px solid var(--heo-line);
+      border-radius: 9px;
+      font: 11.5px/1.55 var(--heo-mono);
+      color: var(--heo-dim);
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 300px;
+      overflow: auto
+    }
+
+    pre.code .p {
+      color: oklch(78% .12 250)
+    }
+
+    pre.code .v {
+      color: oklch(82% .12 150)
+    }
+
+    pre.code .s {
+      color: oklch(80% .13 60)
+    }
+
+    pre.code .c {
+      color: var(--heo-faint);
+      font-style: italic
+    }
+
+    [data-theme=light] pre.code .p {
+      color: oklch(45% .15 250)
+    }
+
+    [data-theme=light] pre.code .v {
+      color: oklch(45% .14 150)
+    }
+
+    [data-theme=light] pre.code .s {
+      color: oklch(50% .14 50)
+    }
+
+    .tok {
+      font: 600 11px var(--heo-mono);
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: color-mix(in oklch, var(--place) 18%, transparent);
+      color: var(--place)
+    }
+
+    .kv {
+      display: grid;
+      grid-template-columns: 92px 1fr;
+      gap: 8px 10px;
+      align-items: center
+    }
+
+    .kv>span {
+      color: var(--heo-dim);
+      font-size: 12px
+    }
+
+    /* B: free drawing */
+    .draw {
+      position: relative;
+      margin: 0 auto;
+      width: 460px;
+      height: 300px;
+      background: var(--surface);
+      border-radius: var(--radius-lg);
+      outline: 2px dashed color-mix(in oklch, var(--sk) 70%, transparent);
+      outline-offset: 4px;
+      background-image: radial-gradient(#d9dcea 1px, transparent 1px);
+      background-size: 8px 8px
+    }
+
+    .box {
+      position: absolute;
+      cursor: move;
+      display: flex;
+      align-items: center;
+      overflow: hidden;
+      user-select: none;
+      border-radius: 6px;
+      box-shadow: 0 0 0 1px #dfe2ee
+    }
+
+    .box.sel {
+      box-shadow: 0 0 0 2px var(--heo-accent)
+    }
+
+    .box .rz {
+      position: absolute;
+      right: -1px;
+      bottom: -1px;
+      width: 10px;
+      height: 10px;
+      background: var(--heo-accent);
+      border-radius: 2px;
+      cursor: nwse-resize;
+      display: none
+    }
+
+    .box.sel .rz {
+      display: block
+    }
+
+    .box>.b-btn,
+    .box>.b-badge,
+    .box>.b-link {
+      width: 100%;
+      height: 100%;
+      display: grid;
+      place-items: center;
+      padding: 0
+    }
+
+    .box>.b-img,
+    .box>.b-avatar,
+    .box>.b-icon {
+      width: 100%;
+      height: 100%
+    }
+
+    .ghost {
+      position: absolute;
+      pointer-events: none;
+      border: 1.5px solid var(--place);
+      background: color-mix(in oklch, var(--place) 14%, transparent);
+      border-radius: 5px;
+      transition: all .18s
+    }
+
+    .gframe {
+      position: absolute;
+      pointer-events: none;
+      border: 1px dashed var(--lay);
+      border-radius: 4px
+    }
+
+    .gframe span {
+      position: absolute;
+      top: -15px;
+      left: 0;
+      font: 600 9.5px var(--heo-mono);
+      color: var(--lay);
+      background: var(--surface);
+      padding: 0 3px;
+      border-radius: 3px
+    }
+
+    .guide {
+      position: absolute;
+      pointer-events: none;
+      background: #f43f5e;
+      z-index: 3
+    }
+
+    /* variant bar */
+    .proto-bar {
+      position: fixed;
+      left: 50%;
+      bottom: 16px;
+      transform: translateX(-50%);
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: #0b0d14;
+      color: #fff;
+      border: 1px solid #333a4d;
+      border-radius: 999px;
+      padding: 5px;
+      box-shadow: 0 10px 30px rgb(0 0 0/45%)
+    }
+
+    .proto-bar button {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: 0;
+      background: #22273a;
+      color: #fff;
+      cursor: pointer;
+      font-size: 14px
+    }
+
+    .proto-bar span {
+      padding: 0 12px;
+      font-weight: 650;
+      font-size: 13px;
+      min-width: 230px;
+      text-align: center
+    }
+
+    /* ---- round 10 ---- */
+    main {
+      grid-template-columns: 236px 1fr 400px
+    }
+
+    .tools {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin: 0 auto 12px;
+      width: 420px;
+      color: var(--heo-dim);
+      font-size: 12px
+    }
+
+    .tools label {
+      display: inline-flex;
+      gap: 6px;
+      align-items: center;
+      cursor: pointer
+    }
+
+    .tools input {
+      accent-color: var(--heo-accent)
+    }
+
+    .draw {
+      overflow: visible
+    }
+
+    .box {
+      box-shadow: none;
+      overflow: visible;
+      border-radius: 4px
+    }
+
+    .box:hover {
+      box-shadow: 0 0 0 1px color-mix(in oklch, var(--heo-accent) 45%, transparent)
+    }
+
+    .box.sel {
+      box-shadow: 0 0 0 1.5px var(--heo-accent)
+    }
+
+    .box>.lf {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      box-sizing: border-box;
+      pointer-events: none;
+      overflow: hidden;
+      margin: 0
+    }
+
+    .box .eh {
+      position: absolute;
+      top: 50%;
+      width: 8px;
+      height: 16px;
+      margin-top: -8px;
+      background: #fff;
+      border: 1.5px solid var(--heo-accent);
+      border-radius: 3px;
+      cursor: ew-resize;
+      display: none;
+      z-index: 2
+    }
+
+    .box .eh.l {
+      left: -5px
+    }
+
+    .box .eh.r {
+      right: -5px
+    }
+
+    .box.sel.one .eh {
+      display: block
+    }
+
+    .box .ch {
+      position: absolute;
+      right: -5px;
+      bottom: -5px;
+      width: 9px;
+      height: 9px;
+      background: #fff;
+      border: 1.5px solid var(--heo-accent);
+      border-radius: 50%;
+      cursor: nwse-resize;
+      display: none;
+      z-index: 2
+    }
+
+    .box.sel.one .ch {
+      display: block
+    }
+
+    .box .lock {
+      position: absolute;
+      left: 0;
+      top: -18px;
+      white-space: nowrap;
+      font: 600 9.5px var(--heo-mono);
+      color: var(--heo-accent);
+      display: none;
+      pointer-events: none
+    }
+
+    .box.sel.one .lock {
+      display: block
+    }
+
+    .box.shake {
+      animation: shake .3s
+    }
+
+    @keyframes shake {
+      25% {
+        transform: translateX(-3px)
+      }
+
+      75% {
+        transform: translateX(3px)
+      }
+    }
+
+    .grp {
+      position: absolute;
+      border: 1.5px dashed var(--lay);
+      border-radius: 6px;
+      pointer-events: none;
+      z-index: 1
+    }
+
+    .grp .gl {
+      position: absolute;
+      left: -1px;
+      top: -19px;
+      pointer-events: auto;
+      cursor: move;
+      font: 650 10px var(--heo-mono);
+      color: #fff;
+      background: var(--lay);
+      padding: 1px 6px;
+      border-radius: 4px 4px 0 0;
+      white-space: nowrap
+    }
+
+    .grp.sel {
+      border-style: solid
+    }
+
+    .marq {
+      position: absolute;
+      border: 1px solid var(--heo-accent);
+      background: color-mix(in oklch, var(--heo-accent) 12%, transparent);
+      pointer-events: none;
+      z-index: 5
+    }
+
+    .sguide {
+      position: absolute;
+      pointer-events: none;
+      z-index: 4;
+      background: #ec4899
+    }
+
+    .sguide.h {
+      height: 1px
+    }
+
+    .sguide.v {
+      width: 1px
+    }
+
+    .sguide b {
+      position: absolute;
+      font: 650 9.5px var(--heo-mono);
+      color: #fff;
+      background: #ec4899;
+      padding: 0 4px;
+      border-radius: 3px;
+      white-space: nowrap;
+      transform: translate(-50%, -50%);
+      left: 50%;
+      top: 50%
+    }
+
+    .guide {
+      background: #f43f5e
+    }
+
+    .gframe {
+      border-width: 1.5px;
+      z-index: 3
+    }
+
+    .gframe span {
+      top: -16px;
+      left: -1px;
+      color: #fff;
+      background: var(--lay);
+      padding: 0 5px;
+      border-radius: 3px 3px 0 0;
+      font-size: 9.5px
+    }
+
+    .gframe.locked {
+      border-style: solid
+    }
+
+    .push-arrow {
+      position: absolute;
+      pointer-events: none;
+      z-index: 3;
+      height: 0;
+      border-top: 1.5px dashed var(--place)
+    }
+
+    .push-arrow::after {
+      content: '▶';
+      position: absolute;
+      right: -6px;
+      top: -8px;
+      font-size: 9px;
+      color: var(--place)
+    }
+
+    .push-arrow b {
+      position: absolute;
+      left: 50%;
+      top: -15px;
+      transform: translateX(-50%);
+      font: 650 9px var(--heo-mono);
+      color: var(--place);
+      white-space: nowrap
+    }
+
+    /* diagram of what gets built */
+    .dg {
+      border: 1.5px dashed color-mix(in oklch, var(--lay) 70%, transparent);
+      border-radius: 8px;
+      padding: 18px 6px 6px;
+      position: relative;
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      min-width: 0
+    }
+
+    .dg.locked {
+      border-style: solid
+    }
+
+    .dg.col {
+      flex-direction: column;
+      align-items: flex-start
+    }
+
+    .dg.grid {
+      flex-wrap: wrap
+    }
+
+    .dg>.dgl {
+      position: absolute;
+      left: 6px;
+      top: 2px;
+      font: 650 9.5px var(--heo-mono);
+      color: var(--lay);
+      white-space: nowrap
+    }
+
+    .dg .chip {
+      font-size: 11.5px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--heo-raised);
+      border: 1px solid var(--heo-line2);
+      white-space: nowrap;
+      display: inline-flex;
+      gap: 5px;
+      align-items: center
+    }
+
+    .dg .chip i {
+      font-style: normal;
+      color: var(--lay)
+    }
+
+    .dg .sp {
+      flex: 1;
+      border-top: 1.5px dashed var(--place);
+      min-width: 18px;
+      align-self: center;
+      position: relative
+    }
+
+    .dg .sp::after {
+      content: '▶';
+      position: absolute;
+      right: -4px;
+      top: -8px;
+      font-size: 8px;
+      color: var(--place)
+    }
+
+    .sent {
+      margin: 10px 0 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 6px
+    }
+
+    .sent li {
+      font-size: 12.5px;
+      color: var(--heo-dim);
+      padding-left: 14px;
+      position: relative
+    }
+
+    .sent li::before {
+      content: '';
+      position: absolute;
+      left: 2px;
+      top: 7px;
+      width: 6px;
+      height: 6px;
+      border-radius: 2px;
+      background: var(--lay)
+    }
+
+    .sent li b {
+      color: var(--heo-text);
+      font-weight: 600
+    }
+
+    /* stress test */
+    .vs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px
+    }
+
+    .vs h5 {
+      margin: 0 0 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--heo-dim);
+      display: flex;
+      gap: 6px;
+      align-items: center
+    }
+
+    .vs h5 .bad {
+      color: #f87171
+    }
+
+    .vs h5 .good {
+      color: var(--place)
+    }
+
+    .vs>div {
+      min-width: 0
+    }
+
+    .vs .paper {
+      zoom: .78;
+      padding: 12px;
+      justify-content: flex-start;
+      overflow: hidden
+    }
+
+    .vs .frame {
+      padding: 16px;
+      overflow: visible
+    }
+
+    .clash {
+      outline: 2px solid #f43f5e;
+      outline-offset: 1px;
+      border-radius: 3px
+    }
+
+    .rules {
+      margin: 8px 0 0;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--heo-raised);
+      border: 1px solid var(--heo-line);
+      display: grid;
+      gap: 3px;
+      font-size: 12px;
+      color: var(--heo-dim)
+    }
+
+    .rules b {
+      color: var(--heo-text)
+    }
+
+    .rules span::before {
+      content: '🔒 ';
+      font-size: 10px
+    }
+
+    .modes {
+      display: grid;
+      gap: 4px
+    }
+
+    .mode {
+      text-align: left;
+      font: inherit;
+      color: inherit;
+      border: 1px solid var(--heo-line);
+      background: var(--heo-raised);
+      border-radius: 8px;
+      padding: 6px 9px;
+      cursor: pointer;
+      font-size: 12.5px
+    }
+
+    .mode small {
+      display: block;
+      color: var(--heo-faint);
+      font-size: 11.5px
+    }
+
+    .mode.on {
+      border-color: var(--heo-accent);
+      box-shadow: inset 0 0 0 1px var(--heo-accent)
+    }
+
+    details.code summary {
+      cursor: pointer;
+      color: var(--heo-dim);
+      font-size: 12px;
+      margin-bottom: 8px
+    }
+
+    .b-badge.s {
+      font-size: 11px;
+      padding: 1px 7px
+    }
+
+    .b-badge.l {
+      font-size: 13.5px;
+      padding: 4px 12px
+    }
+
+    .b-btn.s {
+      font-size: 12.5px;
+      padding: 6px 13px
+    }
+
+    .b-btn.l {
+      font-size: 15px;
+      padding: 12px 24px
+    }
+
+    /* ---- round 11 ---- */
+    main {
+      grid-template-columns: 250px 1fr 410px
+    }
+
+    .tree .tag {
+      font: 11px var(--heo-mono);
+      color: var(--place)
+    }
+
+    .tree .zoomb {
+      margin-left: 4px;
+      border: 0;
+      background: none;
+      color: var(--heo-dim);
+      cursor: pointer;
+      font-size: 12px;
+      padding: 0 3px
+    }
+
+    .tree .row:not(:hover):not(.sel) .zoomb {
+      visibility: hidden
+    }
+
+    .draw {
+      background-size: 8px 8px
+    }
+
+    .cols12 {
+      position: absolute;
+      pointer-events: none;
+      display: grid;
+      grid-template-columns: repeat(12, 1fr)
+    }
+
+    .cols12 i {
+      background: color-mix(in oklch, #ec4899 9%, transparent);
+      border-inline: 1px solid color-mix(in oklch, #ec4899 22%, transparent)
+    }
+
+    .cols12 b {
+      position: absolute;
+      top: -15px;
+      font: 600 9px var(--heo-mono);
+      color: #ec4899
+    }
+
+    .box>* {
+      pointer-events: none
+    }
+
+    .box.zoomable:hover::after {
+      content: '🔍';
+      position: absolute;
+      right: -8px;
+      top: -10px;
+      font-size: 11px
+    }
+
+    .b-price {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 2px
+    }
+
+    .b-price small {
+      font: 500 13px var(--heo-font);
+      color: var(--ink-dim)
+    }
+
+    .b-eyebrow {
+      font: 700 11.5px var(--heo-font);
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin: 0
+    }
+
+    .b-image {
+      display: block;
+      background: linear-gradient(135deg, #c7c9ff, #e9c8ff);
+      border-radius: var(--radius-md);
+      object-fit: cover;
+      position: relative;
+      overflow: hidden
+    }
+
+    .b-image::after {
+      content: '';
+      position: absolute;
+      left: 18%;
+      right: 18%;
+      bottom: 0;
+      height: 46%;
+      background: linear-gradient(135deg, #8b85f5, #b48af0);
+      clip-path: polygon(0 100%, 35% 20%, 60% 70%, 78% 45%, 100% 100%)
+    }
+
+    .b-btn {
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center
+    }
+
+    .b-link {
+      text-decoration: none
+    }
+
+    .scores {
+      display: grid;
+      grid-template-columns: 52px 1fr 34px;
+      gap: 3px 8px;
+      align-items: center;
+      font-size: 11.5px;
+      color: var(--heo-dim)
+    }
+
+    .bar {
+      height: 6px;
+      border-radius: 3px;
+      background: var(--heo-sunken);
+      overflow: hidden
+    }
+
+    .bar i {
+      display: block;
+      height: 100%;
+      background: var(--place);
+      border-radius: 3px
+    }
+
+    .bar.code i {
+      background: var(--lay)
+    }
+
+    .scores b {
+      font: 600 11px var(--heo-mono);
+      color: var(--heo-text);
+      text-align: right
+    }
+
+    .reasons {
+      margin: 2px 0 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 2px;
+      font-size: 11.5px
+    }
+
+    .reasons li {
+      color: var(--heo-dim)
+    }
+
+    .reasons .plus {
+      color: var(--place)
+    }
+
+    .reasons .minus {
+      color: #f59e0b
+    }
+
+    .opt.off {
+      opacity: .5;
+      cursor: not-allowed
+    }
+
+    .opt .total {
+      font: 700 15px var(--heo-mono);
+      color: var(--heo-text)
+    }
+
+    .cmini {
+      background: #e9ebf3;
+      border-radius: 7px;
+      padding: 6px;
+      overflow: hidden;
+      pointer-events: none;
+      height: 92px
+    }
+
+    .cmini>div {
+      zoom: .33;
+      width: 640px
+    }
+
+    .spans {
+      display: grid;
+      gap: 6px
+    }
+
+    .spanrow {
+      display: grid;
+      grid-template-columns: 84px 1fr;
+      gap: 8px;
+      align-items: center;
+      font-size: 12px;
+      color: var(--heo-dim)
+    }
+
+    .spanbar {
+      position: relative;
+      height: 22px;
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 2px
+    }
+
+    .spanbar i {
+      background: var(--heo-sunken);
+      border-radius: 3px
+    }
+
+    .spanbar .on {
+      background: color-mix(in oklch, #ec4899 55%, transparent)
+    }
+
+    .spanbar button {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      cursor: pointer
+    }
+
+    /* zoom view */
+    .zbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      border: 1px solid color-mix(in oklch, var(--heo-accent) 55%, transparent);
+      border-radius: 12px;
+      background: var(--heo-bg);
+      margin-bottom: 16px
+    }
+
+    .zbar .crumb {
+      color: var(--heo-dim)
+    }
+
+    .zbar .crumb b {
+      color: var(--heo-text)
+    }
+
+    .zbar .sp {
+      flex: 1
+    }
+
+    .zstage {
+      background: #e9ebf3;
+      border-radius: 14px;
+      padding: 38px 30px 26px;
+      display: grid;
+      justify-items: center;
+      gap: 16px;
+      color: var(--ink)
+    }
+
+    [data-theme=light] .zstage {
+      background: #dfe2ec
+    }
+
+    .zoomwrap {
+      zoom: 1.45
+    }
+
+    .slot {
+      position: relative;
+      background: repeating-linear-gradient(135deg, #f7f8fc 0 6px, #eceef6 6px 12px);
+      outline: 1.5px dashed #a5a9c5;
+      border-radius: 4px;
+      padding: 0;
+      min-height: 30px
+    }
+
+    .slot>.slotl {
+      position: absolute;
+      top: -17px;
+      left: 0;
+      font: 600 8.5px var(--heo-mono);
+      color: #6b7190;
+      white-space: nowrap
+    }
+
+    .slot .prim {
+      outline: 1.5px solid var(--heo-accent);
+      outline-offset: 0
+    }
+
+    .ruler {
+      position: relative;
+      height: 46px;
+      width: var(--rw);
+      user-select: none
+    }
+
+    .ruler .base {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 18px;
+      height: 2px;
+      background: #b9bdd3
+    }
+
+    .ruler .now {
+      position: absolute;
+      top: 12px;
+      height: 14px;
+      background: color-mix(in oklch, var(--heo-accent) 30%, transparent);
+      border: 1.5px solid var(--heo-accent);
+      border-radius: 3px
+    }
+
+    .ruler .hd {
+      position: absolute;
+      top: 4px;
+      width: 14px;
+      margin-left: -7px;
+      height: 30px;
+      cursor: ew-resize;
+      display: grid;
+      justify-items: center
+    }
+
+    .ruler .hd::before {
+      content: '';
+      width: 3px;
+      height: 30px;
+      border-radius: 2px;
+      background: currentColor
+    }
+
+    .ruler .hd span {
+      position: absolute;
+      top: 32px;
+      font: 650 9.5px var(--heo-mono);
+      white-space: nowrap
+    }
+
+    .ruler .hd.min {
+      color: #0d9488
+    }
+
+    .ruler .hd.max {
+      color: #db2777
+    }
+
+    .ruler .hd.off {
+      opacity: .35
+    }
+
+    .tryw {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      color: #5b6478
+    }
+
+    .tryw input {
+      width: 220px;
+      accent-color: var(--heo-accent)
+    }
+
+    .facts {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: center
+    }
+
+    .facts span {
+      font: 600 11px var(--heo-mono);
+      background: #fff;
+      border-radius: 6px;
+      padding: 2px 8px;
+      color: #3b4256
+    }
+
+    .facts .warn {
+      color: #b45309
+    }
+
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px
+    }
+
+    .note {
+      font-size: 12px;
+      color: var(--heo-faint);
+      margin: 4px 0 0
+    }
+
+    .tagopt {
+      display: grid;
+      gap: 4px
+    }
+
+    .tagopt .mode code {
+      font: 600 11px var(--heo-mono);
+      color: var(--place)
+    }
+
+    input.alt {
+      width: 100%;
+      font: inherit;
+      font-size: 12.5px;
+      padding: 6px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--heo-line2);
+      background: var(--heo-sunken);
+      color: var(--heo-text)
+    }
+  </style>
+</head>
+
+<body>
+  <header class="top"><b>Canvas</b><span class="vtag">11</span><span class="q">Draw it, then say what you mean at two
+      levels: zoom into a primitive to set its size and place; pick how a container distributes its items. The engine
+      suggests what lands closest and writes the most standard code.</span></header>
+  <main>
+    <aside class="rail">
+      <div class="sec">
+        <h3>Primitives <span class="dim">· semantic, each knows its tag</span></h3>
+        <div class="lib" id="lib"></div>
+      </div>
+      <div class="sec">
+        <h3>Pricing section <span class="dim">· the HTML it becomes</span></h3>
+        <div class="tree" id="tree"></div>
+        <p class="hint">Click a container to choose how it distributes its items. Double-click a primitive (or 🔍) to
+          zoom in on it. Esc zooms out.</p>
+      </div>
+    </aside>
+    <section class="stage" id="stage"></section>
+    <aside class="panel" id="panel"></aside>
+  </main>
+  <div class="proto-bar" role="toolbar" aria-label="Prototype controls"><span>Round 11 — Semantic primitives · zoom ·
+      distribute</span><button type="button" id="theme" aria-label="Toggle theme">◐</button></div>
+  <div id="sandbox" aria-hidden="true"
+    style="position:absolute;left:-9999px;top:0;visibility:hidden;font:14px/1.45 var(--heo-font)"></div>
+  <pre id="out" hidden></pre>
+  <script>
+    const $ = (id) => document.getElementById(id), params = new URLSearchParams(location.search);
+    const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    if (params.get('theme') === 'light') document.documentElement.dataset.theme = 'light';
+    $('theme').onclick = () => { const l = document.documentElement.dataset.theme !== 'light'; document.documentElement.dataset.theme = l ? 'light' : 'dark'; };
+    const TOK = [[1, 4], [2, 8], [3, 12], [4, 16], [5, 24], [6, 32]];
+    const tokPx = (t) => (TOK.find((x) => x[0] === +t) || [0, 0])[1];
+    const snapTok = (px) => px < 2 ? 0 : TOK.reduce((b, x) => Math.abs(x[1] - px) < Math.abs(tokPx(b) - px) ? x[0] : b, 1);
+    const tokVar = (t) => t ? `var(--space-${t})` : '0';
+    const css = (o) => Object.entries(o).map(([k, v]) => `${k}:${v}`).join(';');
+    const FX = { start: 'flex-start', center: 'center', end: 'flex-end', stretch: 'stretch' };
+    const hlCSS = (v) => esc(v).replace(/var\((--[\w-]+)\)/g, '<span class="v">var($1)</span>');
+    const codeOf = (rules) => rules.map(([sel, o]) => sel.startsWith('@') ? `<span class="c">${esc(sel)}</span>` : `<span class="s">${esc(sel)}</span> {\n${Object.entries(o).map(([k, v]) => `  <span class="p">${k}</span>: ${hlCSS(v)};`).join('\n')}\n}`).join('\n');
+    const codeHTMLs = (h) => esc(h).replace(/class=&quot;([^&]*)&quot;/g, 'class=&quot;<span class="s">$1</span>&quot;');
+    const seg = (act, items, cur, extra = '') => `<div class="seg">${items.map(([v, l, dis]) => `<button type="button" class="btn ${String(cur) === String(v) ? 'on' : ''}" data-act="${act}" data-v="${v}" ${extra} ${dis ? 'disabled style="opacity:.4"' : ''} aria-pressed="${String(cur) === String(v)}">${l}</button>`).join('')}</div>`;
+    /* ---- semantic primitives: a tag, a look, and what each may become ---- */
+    const PRIM = {
+      eyebrow: { icon: '●', name: 'Eyebrow', cls: 'b-eyebrow', text: 'Team plan', tags: [['p', 'A short label above a heading. A plain paragraph, styled small.']] },
+      heading: { icon: 'H', name: 'Heading', cls: 'b-title', text: 'Ship faster, together', tags: [['h1', 'The page title. One per page.'], ['h2', 'The title of a section, like this one.'], ['h3', 'A title inside a section, like a card.']] },
+      text: { icon: '¶', name: 'Paragraph', cls: 'b-text', text: 'Everything your team needs to plan, build and launch, in one place.', tags: [['p', 'A paragraph of text.']] },
+      price: { icon: '$', name: 'Price', cls: 'b-price', text: '$24', tags: [['p', 'A paragraph; the amount goes in <data value> so it is machine-readable.']] },
+      button: { icon: '⬭', name: 'Button', cls: 'b-btn', text: 'Start free trial', tags: [['a', 'Goes to another page: a link that looks like a button.'], ['button', 'Does something here: opens, submits, toggles.']] },
+      link: { icon: '→', name: 'Link', cls: 'b-link', text: 'Compare plans', tags: [['a', 'Goes to another page.']] },
+      image: { icon: '▣', name: 'Image', cls: 'b-image', text: '', tags: [['img', 'An image. Needs alt text, or is marked decorative.'], ['figure', 'An image with a caption under it.']] }
+    };
+    const TEXTY = (n) => ['heading', 'text'].includes(n.kind), NOWRAP = (n) => ['eyebrow', 'price', 'button', 'link'].includes(n.kind);
+    const RATIOS = [['1 / 1', '1:1'], ['4 / 3', '4:3'], ['3 / 2', '3:2'], ['16 / 9', '16:9']];
+    const W = 640, H = 300, PAD = 24;
+    let uid = 0; const nid = (k) => `${k}${++uid}`;
+    const prim = (kind, x, y, more = {}) => ({ id: nid(kind), kind, text: PRIM[kind].text, x, y, tag: PRIM[kind].tags[0][0], wmode: 'auto', min: '', max: '', ax: 'auto', ay: 'auto', talign: 'start', ...more });
+    const Z = {
+      items: [prim('image', 26, 26, { dw: 262, dh: 248, wmode: 'fill', ratio: '1 / 1', alt: 'The team board, with three columns of cards' }), prim('eyebrow', 322, 32), prim('heading', 321, 54, { tag: 'h2' }), prim('text', 322, 88, { dw: 286 }),
+      prim('price', 322, 152), prim('button', 322, 222), prim('link', 476, 230)],
+      choice: {}, sel: 'root', zoom: null, slotW: null, overlay: true, hover: null
+    };
+    const byId = (id) => Z.items.find((n) => n.id === id);
+    /* ---- one renderer for every place a primitive appears ---- */
+    const inner = (n) => n.kind === 'price' ? `<data value="${esc(n.text.replace(/[^\d.]/g, ''))}">${esc(n.text)}</data><small>/month</small>` : n.kind === 'image' ? '' : esc(n.text);
+    const liveTag = (n) => n.kind === 'image' ? 'div' : n.tag;
+    const ALX = { start: 'start', center: 'center', end: 'end', stretch: 'stretch' };
+    /* the primitive's own CSS, given the container it sits in */
+    function itemCSS(n, parent) {
+      const st = {};
+      if (n.kind === 'image') Object.assign(st, { 'aspect-ratio': n.ratio, 'object-fit': 'cover' });
+      if (parent === 'draw') { if (n.dw) st.width = n.dw + 'px'; if (n.kind === 'image') st.height = n.dh + 'px'; }
+      else {
+        if (n.wmode === 'exact') Object.assign(st, { width: n.w + 'px' }); if (n.kind === 'image' && n.wmode === 'fill') st.width = '100%';
+        if (parent === 'row') { if (n.wmode === 'fill') Object.assign(st, { flex: '1 1 0', 'min-width': '0' }); else if (TEXTY(n)) st['min-width'] = '0'; else st.flex = 'none'; }
+        if (parent === 'col' && n.wmode === 'fill' && n.kind !== 'image') st['align-self'] = 'stretch';
+        if (n.min) st['min-width'] = n.min; if (n.max) st['max-width'] = n.max;
+        if (n.ax !== 'auto') { if (parent === 'col') st['align-self'] = ALX[n.ax]; if (parent === 'grid') st['justify-self'] = ALX[n.ax]; }
+        if (n.ay !== 'auto') { if (parent === 'row' || parent === 'grid') st['align-self'] = ALX[n.ay]; }
+      }
+      if (n.talign !== 'start') st['text-align'] = n.talign; if (n.balance) st['text-wrap'] = 'balance';
+      if (NOWRAP(n)) st['white-space'] = 'nowrap';
+      return st;
+    }
+    const elHTML = (n, st, attrs = '') => { const t = liveTag(n); return `<${t} class="${PRIM[n.kind].cls}"${attrs} style="margin:0;${css(st)}">${inner(n)}</${t}>`; };
+    const natCache = new Map();
+    function geom(n) {
+      const key = JSON.stringify([n.kind, n.text, n.dw, n.dh, n.tag]); let v = natCache.get(key);
+      if (!v) { const sb = $('sandbox'); sb.innerHTML = `<div style="display:flex;align-items:flex-start;width:3000px">${elHTML(n, { ...itemCSS(n, 'draw'), flex: 'none' })}</div>`; const r = sb.firstChild.firstChild.getBoundingClientRect(); v = { w: Math.ceil(r.width), h: Math.ceil(r.height) }; natCache.set(key, v); }
+      return { x: n.x, y: n.y, ...v };
+    }
+    /* ---- reading the drawing into a tree (XY-cut, lines first) ---- */
+    function bands(us, ax) {
+      const s = us.map((u) => [ax === 'y' ? u.y : u.x, ax === 'y' ? u.y + u.h : u.x + u.w, u]).sort((p, q) => p[0] - q[0]);
+      const groups = [[s[0][2]]], gaps = []; let end = s[0][1];
+      for (const [a, z, u] of s.slice(1)) { if (a >= end - 1) { gaps.push(a - end); groups.push([u]); } else groups.at(-1).push(u); end = Math.max(end, z); }
+      return { groups, gaps };
+    }
+    function cut(us) {
+      if (us.length === 1) return { t: 'leaf', b: us[0].n };
+      for (const ax of ['x', 'y']) { const r = bands(us, ax); if (r.groups.length > 1) return { t: ax === 'y' ? 'col' : 'row', kids: r.groups.map(cut), gaps: r.gaps }; }
+      return { t: 'col', kids: us.map((u) => ({ t: 'leaf', b: u.n })), gaps: [] };
+    }
+    const bbox = (n) => { if (n.t === 'leaf') { const g = geom(n.b); return { x: g.x, y: g.y, r: g.x + g.w, btm: g.y + g.h }; } const bs = n.kids.map(bbox); return { x: Math.min(...bs.map((b) => b.x)), y: Math.min(...bs.map((b) => b.y)), r: Math.max(...bs.map((b) => b.r)), btm: Math.max(...bs.map((b) => b.btm)) }; };
+    const spread = (a) => Math.max(...a) - Math.min(...a), median = (a) => [...a].sort((p, q) => p - q)[Math.floor(a.length / 2)] ?? 0;
+    const leaves = (n) => n.t === 'leaf' ? [n.b] : n.kids.flatMap(leaves);
+    function annotate(n, isRoot) {
+      if (n.t === 'leaf') return n; n.kids.forEach((k) => annotate(k)); const bs = n.kids.map(bbox), row = n.t === 'row';
+      n.key = isRoot ? 'root' : leaves(n).map((b) => b.id).sort().join('+');
+      const ls = leaves(n); n.name = isRoot ? 'Pricing section' : ls.some((b) => b.kind === 'heading') ? 'Copy' : ls.some((b) => b.kind === 'button') ? 'Actions' : 'Group';
+      n.cls = isRoot ? 'pricing' : `pricing__${n.name.toLowerCase()}`;
+      const cand = row ? { start: bs.map((b) => b.y), center: bs.map((b) => (b.y + b.btm) / 2), end: bs.map((b) => b.btm) } : { start: bs.map((b) => b.x), center: bs.map((b) => (b.x + b.r) / 2), end: bs.map((b) => b.r) };
+      n.align = Object.keys(cand).reduce((a, k) => spread(cand[k]) < spread(cand[a]) - 0.5 ? k : a, 'start');
+      n.gapPx = Math.round(n.gaps.length ? median(n.gaps) : 8); n.gap = Math.max(1, snapTok(n.gapPx)); n.box = bbox(n);
+      n.widths = bs.map((b) => b.r - b.x); return n;
+    }
+    const readTree = () => annotate(cut(Z.items.map((n) => ({ n, ...geom(n) }))), true);
+    /* =================== how a container distributes its items =================== */
+    const MODES = { grid12: ['12-column grid', 'Items take whole columns of the page grid.'], flex: ['Flex', 'Items flow in a line or a stack and keep their own size.'], grid: ['Grid', 'Tracks you name; items sit in them.'] };
+    const gcd = (a, b) => b ? gcd(b, a % b) : a;
+    function spansOf(node, cw) {
+      if (Z.spans?.[node.key]) return Z.spans[node.key];
+      const colW = (cw - 11 * 16) / 12, step = colW + 16; let prevEnd = 0;
+      return node.kids.map((k) => { const b = bbox(k); let s = Math.round((b.x - node.box.x) / step) + 1, e = Math.round((b.r - node.box.x + 16) / step); s = Math.max(s, prevEnd + 1); e = Math.min(12, Math.max(e, s)); prevEnd = e; return [s, e - s + 1]; });
+    }
+    /* the CSS one mode writes for one container, and what it says about its own code */
+    function modeCSS(node, mode, cw) {
+      const row = node.t === 'row', root = node.key === 'root', reasons = [], kids = node.kids.map(() => ({})); let st, ctx, media = null;
+      if (mode === 'grid12') {
+        if (!row) return { off: 'A 12-column grid puts items side by side; this container stacks them.' };
+        st = { display: 'grid', 'grid-template-columns': 'repeat(12, minmax(0, 1fr))', 'column-gap': 'var(--space-4)', 'align-items': ALX[node.align] }; ctx = 'grid';
+        spansOf(node, cw).forEach(([s, n], i) => { kids[i]['grid-column'] = `${s} / span ${n}`; });
+        media = [`@media (width < 640px) { .${node.cls} > * { grid-column: 1 / -1 } }`];
+        reasons.push([8, 'Lines up with the page’s 12-column grid'], [-6, 'Needs one @media rule to stack on phones']);
+      } else if (mode === 'flex') {
+        st = { display: 'flex', ...(row ? {} : { 'flex-direction': 'column' }), 'align-items': FX[node.align], gap: tokVar(node.gap) }; ctx = row ? 'row' : 'col';
+        if (row && root) { st['flex-wrap'] = 'wrap'; node.kids.forEach((k, i) => { kids[i].flex = `1 1 ${k.t === 'leaf' ? 240 : 280}px`; }); reasons.push([6, 'Wraps on small screens by itself'], [-8, 'Each side needs a basis in px to know when to wrap']); }
+        else reasons.push([6, row ? 'The usual pattern for a row of actions' : 'The usual pattern for a stack of text']);
+      } else {
+        ctx = 'grid';
+        if (row) {
+          const sh = node.widths.map((w) => Math.max(1, Math.round(w / node.widths.reduce((a, b) => a + b, 0) * 12))), g = sh.reduce(gcd), fr = sh.map((x) => x / g);
+          const equal = fr.every((x) => x === fr[0]), leafy = node.kids.every((k) => k.t === 'leaf' && NOWRAP(k.b));
+          const cols = leafy ? node.kids.map(() => 'auto').join(' ') : equal ? 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))' : fr.map((x) => x + 'fr').join(' ');
+          st = { display: 'grid', 'grid-template-columns': cols, ...(leafy ? { 'justify-content': 'start' } : {}), 'align-items': ALX[node.align], gap: tokVar(node.gap) };
+          if (equal && !leafy) reasons.push([6, 'Equal tracks that wrap by themselves'], [-8, 'A minimum track width in px']); else if (!leafy) reasons.push([-6, 'Needs a @media rule to stack on phones']);
+        } else { st = { display: 'grid', gap: tokVar(node.gap), 'justify-items': ALX[node.align] }; reasons.push([-4, 'Grid for a single column is less common than flex']); }
+      }
+      if (root) st.padding = 'var(--space-5)';
+      const all = [st, ...kids].flatMap((o) => Object.values(o)), decl = Object.keys(st).length + kids.reduce((a, o) => a + Object.keys(o).length, 0);
+      const px = all.filter((v) => /\d+px/.test(v) && !/var\(/.test(v)).length;
+      if (decl > 5) reasons.push([-(decl - 5) * 2, `${decl} declarations`]); else reasons.push([4, `Short: ${decl} declarations`]);
+      if (px && !reasons.some((r) => /px/.test(r[1]))) reasons.push([-5 * px, `${px} raw px value${px > 1 ? 's' : ''}`]);
+      reasons.push([0, 'Gaps on spacing tokens only']);
+      return { st, kids, ctx, media, reasons, code: Math.max(0, Math.min(100, 88 + reasons.reduce((a, r) => a + r[0], 0))) };
+    }
+    const containers = (n, out = []) => { if (n.t !== 'leaf') { out.push(n); n.kids.forEach((k) => containers(k, out)); } return out; };
+    const modeOf = (n, over = {}) => over[n.key] || Z.choice[n.key] || Z.rec?.[n.key] || 'flex';
+    /* one emitter: live render with probe markers, and the HTML / CSS that ships */
+    function emit(tree, over = {}) {
+      const rules = [], html = [], live = [], media = [];
+      const leaf = (b, ctx, extra, d) => {
+        const st = { ...itemCSS(b, ctx), ...extra }, name = `pricing__${PRIM[b.kind].name.toLowerCase()}`, cls = `${PRIM[b.kind].cls}${Object.keys(st).length ? ' ' + name : ''}`;
+        if (Object.keys(st).length) rules.push(['.' + name, st]);
+        const ind = '  '.repeat(d);
+        html.push(b.kind === 'image' ? `${ind}<img class="${cls}" src="team-board.jpg" alt="${esc(b.alt || '')}">` : b.kind === 'price' ? `${ind}<p class="${cls}"><data value="${esc(b.text.replace(/[^\d.]/g, ''))}">${esc(b.text)}</data><small>/month</small></p>` : `${ind}<${b.tag} class="${cls}"${b.tag === 'a' ? ' href="/signup"' : b.tag === 'button' ? ' type="button"' : ''}>${esc(b.text)}</${b.tag}>`);
+        live.push(elHTML(b, st, ` data-b="${b.id}"`));
+      };
+      const rec = (n, d, ctx, extra = {}) => {
+        if (n.t === 'leaf') return leaf(n.b, ctx, extra, d);
+        const mode = modeOf(n, over), cw = n.key === 'root' ? W - 2 * PAD : n.box.r - n.box.x, m = modeCSS(n, mode, cw).st ? modeCSS(n, mode, cw) : modeCSS(n, 'flex', cw);
+        const st = { ...m.st, ...extra }, tag = n.key === 'root' ? 'section' : 'div';
+        rules.push(['.' + n.cls, st]); if (m.media) media.push(...m.media);
+        html.push(`${'  '.repeat(d)}<${tag} class="${n.cls}">`); live.push(`<div data-g="${esc(n.name)} · ${MODES[mode][0].toLowerCase()}" data-key="${n.key}" data-mode="${mode}" style="${css(st)}">`);
+        n.kids.forEach((k, i) => rec(k, d + 1, m.ctx, m.kids[i]));
+        html.push(`${'  '.repeat(d)}</${tag}>`); live.push('</div>');
+      };
+      rec(tree, 0, 'col');
+      return { live: live.join(''), html: html.join('\n'), rules: [...rules, ...media.map((q) => [q, null])] };
+    }
+    /* the probe: render off-screen at the drawing's width; measure every primitive against where it was drawn */
+    function measure(out) {
+      const sb = $('sandbox'); sb.innerHTML = `<div id="sbf" style="width:${W}px">${out.live}</div>`;
+      const f = $('sbf').getBoundingClientRect(), rel = (r) => ({ x: r.left - f.left, y: r.top - f.top, w: r.width, h: r.height });
+      const ghosts = Z.items.map((b) => ({ b, ...rel(sb.querySelector(`[data-b="${b.id}"]`).getBoundingClientRect()) }));
+      const frames = [...sb.querySelectorAll('[data-g]')].map((el) => ({ l: el.dataset.g, key: el.dataset.key, mode: el.dataset.mode, ...rel(el.getBoundingClientRect()) }));
+      const err = ghosts.reduce((s, g) => { const o = geom(g.b); return s + Math.abs(g.x - o.x) + Math.abs(g.y - o.y) + (g.b.kind === 'image' ? Math.abs(g.w - o.w) / 2 : 0); }, 0) / ghosts.length;
+      return { ghosts, frames, err, match: Math.max(0, Math.round(100 - err * 2)) };
+    }
+    /* score every mode of every container, top-down, and keep the best of match and code */
+    let T = null, SC = {};
+    function evaluate() {
+      T = readTree(); Z.rec = {}; SC = {};
+      containers(T).forEach((c) => Object.assign(c, Z.adj?.[c.key] || {}));
+      for (const c of containers(T)) {
+        const cw = c.key === 'root' ? W - 2 * PAD : c.box.r - c.box.x;
+        SC[c.key] = Object.keys(MODES).map((mode) => { const m = modeCSS(c, mode, cw); if (m.off) return { mode, off: m.off }; const r = measure(emit(T, { [c.key]: mode })); return { mode, ...m, match: r.match, total: Math.round(r.match * 0.6 + m.code * 0.4) }; });
+        const best = SC[c.key].filter((s) => !s.off).sort((a, b) => b.total - a.total)[0]; best.rec = true; Z.rec[c.key] = best.mode;
+      }
+    }
+    /* =================== canvas =================== */
+    const findNode = (key, n = T) => n.key === key ? n : (n.kids || []).map((k) => findNode(key, k)).find(Boolean);
+    const parentOf = (id, n = T) => (n.kids || []).some((k) => k.t === 'leaf' && k.b.id === id) ? n : (n.kids || []).map((k) => k.t === 'leaf' ? null : parentOf(id, k)).find(Boolean);
+    let PV = 'desk';
+    function canvasStage() {
+      const out = emit(T), M = measure(out), selC = Z.sel && !byId(Z.sel) ? Z.sel : null;
+      const stripes = containers(T).filter((c) => modeOf(c) === 'grid12').map((c) => {
+        const f = M.frames.find((x) => x.key === c.key), x = c.key === 'root' ? PAD : f.x, w = c.key === 'root' ? W - 2 * PAD : f.w, y = c.key === 'root' ? PAD : f.y, h = c.key === 'root' ? H - 2 * PAD : f.h;
+        return `<div class="cols12" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;column-gap:16px">${Array.from({ length: 12 }, (_, i) => `<i style="position:relative"><b style="left:${i ? 0 : 0}px">${i + 1}</b></i>`).join('')}</div>`;
+      }).join('');
+      const boxes = Z.items.map((n) => { const g = geom(n); return `<div class="box zoomable ${Z.sel === n.id ? 'sel' : ''}" data-box="${n.id}" title="Double-click to zoom in" style="left:${g.x}px;top:${g.y}px;width:${g.w}px;height:${g.h}px">${elHTML(n, { ...itemCSS(n, 'draw'), width: '100%', height: '100%' })}</div>`; }).join('');
+      const over = Z.overlay ? M.frames.map((f) => `<div class="gframe" style="left:${f.x}px;top:${f.y}px;width:${f.w}px;height:${f.h}px;${f.key === selC ? 'border-width:2.5px;border-style:solid' : ''}"><span style="${f.key === selC ? 'background:var(--heo-accent)' : ''}">${esc(f.l)}</span></div>`).join('') + M.ghosts.map((g) => `<div class="ghost" style="left:${g.x}px;top:${g.y}px;width:${g.w}px;height:${g.h}px"></div>`).join('') : '';
+      return `<div class="roombar"><span>✎ <b>Sketch room</b> · Pricing section <span class="dim">draw freely; the layout follows</span></span><span class="sp"></span><button type="button" class="btn pri" data-act="make">Make it real</button></div>
+        <div class="tools" style="width:${W}px"><label><input type="checkbox" data-act="overlay" ${Z.overlay ? 'checked' : ''}> Show the built layout over my drawing</label><span class="dim">Double-click a primitive to zoom in · click a frame label or the tree to pick a container</span></div>
+        <div class="draw" id="draw" style="width:${W}px;height:${H}px"><div style="position:absolute;inset:${PAD}px;border:1px dashed #c9cde0;border-radius:6px;pointer-events:none"></div>${stripes}${boxes}${over}</div>
+        <p class="hint" id="msg" style="text-align:center;min-height:18px">${esc(Z.msg || '')}</p>
+        <div class="result"><div class="rh"><b>What ships</b><span>the real HTML and CSS, rendered</span><span style="flex:1"></span>${seg('pv', [['desk', 'Desktop · 640'], ['phone', 'Phone · 360']], PV)}</div>
+        <div class="paper"><style>.pv-phone [data-mode=grid12] > * { grid-column: 1 / -1 !important }</style><div class="frame pv-${PV}" style="width:${PV === 'phone' ? 360 : W}px;padding:0">${out.live}</div></div></div>`;
+    }
+    function tree() {
+      const rows = [];
+      const walk = (n, d) => {
+        if (n.t === 'leaf') { const b = n.b; rows.push(`<div class="row ${Z.sel === b.id ? 'sel' : ''}" data-tsel="${b.id}" style="padding-left:${6 + d * 14}px"><span class="k">${PRIM[b.kind].icon}</span><span>${PRIM[b.kind].name}</span><span class="tag">&lt;${b.kind === 'image' ? 'img' : b.tag}&gt;</span><span class="t">${b.text ? '“' + esc(b.text) + '”' : ''}</span><button type="button" class="zoomb" data-zoom="${b.id}" aria-label="Zoom in on ${PRIM[b.kind].name}">🔍</button></div>`); return; }
+        const m = modeOf(n); rows.push(`<div class="row ${Z.sel === n.key ? 'sel' : ''}" data-tsel="${n.key}" style="padding-left:${6 + d * 14}px"><span class="k">${n.t === 'row' ? '→' : '↓'}</span><span>${n.name}</span><span class="tag">&lt;${n.key === 'root' ? 'section' : 'div'}&gt;</span><span class="lay">${MODES[m][0].replace('-column', '-col')}${Z.choice[n.key] ? '' : ' ✦'}</span></div>`);
+        n.kids.forEach((k) => walk(k, d + 1));
+      };
+      walk(T, 0); $('tree').innerHTML = rows.join('') + '<p class="hint" style="margin-top:6px">✦ suggested by the engine; pick another in the panel to override.</p>';
+    }
+    /* =================== panel: container =================== */
+    Z.adj = {}; Z.spans = {};
+    const kidName = (k) => k.t === 'leaf' ? PRIM[k.b.kind].name : k.name;
+    function containerPanel(n) {
+      const sc = SC[n.key], eff = modeOf(n), cw = n.key === 'root' ? W - 2 * PAD : n.box.r - n.box.x, best = sc.find((s) => s.rec);
+      const card = (s) => {
+        if (s.off) return `<div class="opt off" aria-disabled="true"><div class="oh"><b>${MODES[s.mode][0]}</b><span class="sc">not here</span></div><div class="why">${s.off}</div></div>`;
+        const mini = emit(T, { [n.key]: s.mode }).live;
+        return `<div role="button" tabindex="0" class="opt ${s.mode === eff ? 'on' : ''}" data-act="mode" data-v="${s.mode}" data-hover="${s.mode}">
+          <div class="oh"><b>${MODES[s.mode][0]}</b>${s.rec ? '<span class="rec">suggested</span>' : ''}<span class="sc total">${s.total}</span></div><div class="why">${MODES[s.mode][1]}</div>
+          <div class="scores"><span>Match</span><div class="bar"><i style="width:${s.match}%"></i></div><b>${s.match}</b><span>Code</span><div class="bar code"><i style="width:${s.code}%"></i></div><b>${s.code}</b></div>
+          <ul class="reasons">${s.reasons.filter((r) => r[0]).slice(0, 4).map(([p, t]) => `<li class="${p > 0 ? 'plus' : 'minus'}">${p > 0 ? '+' : '−'} ${esc(t)}</li>`).join('')}</ul>
+          <div class="cmini"><div>${mini}</div></div></div>`;
+      };
+      let settings = '';
+      if (eff === 'grid12') settings = `<div class="spans">${spansOf(n, cw).map(([s, c], i) => `<div class="spanrow"><span>${esc(kidName(n.kids[i]))}<br><span class="tok">${s} / span ${c}</span></span><div><div class="spanbar">${Array.from({ length: 12 }, (_, j) => `<i class="${j + 1 >= s && j + 1 < s + c ? 'on' : ''}"></i>`).join('')}</div>
+          <div class="seg" style="margin-top:4px"><button type="button" class="btn" data-act="span" data-v="${i}:move:-1" aria-label="Move left">◀</button><button type="button" class="btn" data-act="span" data-v="${i}:move:1" aria-label="Move right">▶</button><button type="button" class="btn" data-act="span" data-v="${i}:size:-1">− column</button><button type="button" class="btn" data-act="span" data-v="${i}:size:1">+ column</button></div></div></div>`).join('')}</div><p class="note">Spans were read from where you drew each side. On phones every item takes all 12.</p>`;
+      else {
+        const row = n.t === 'row', al = row ? [['start', 'Tops'], ['center', 'Middles'], ['end', 'Bottoms'], ['stretch', 'Same height']] : [['start', 'Left edges'], ['center', 'Centres'], ['end', 'Right edges'], ['stretch', 'Full width']];
+        settings = `<div class="kv"><span>Lined up</span>${seg('cal', al, n.align)}<span>Apart</span>${seg('cgap', TOK.slice(0, 6).map(([t, px]) => [t, px]), n.gap)}</div>${eff === 'grid' ? `<p class="note">Tracks: <code>${esc(modeCSS(n, 'grid', cw).st['grid-template-columns'] || 'one column')}</code>, from the widths you drew.</p>` : ''}`;
+      }
+      const out = emit(T), mine = out.rules.filter(([s]) => s === '.' + n.cls || s.includes('.' + n.cls + ' '));
+      return `<div class="sec"><h3>${esc(n.name)} <span class="dim">· &lt;${n.key === 'root' ? 'section' : 'div'}&gt; · ${n.kids.length} items ${n.t === 'row' ? 'side by side' : 'stacked'}</span></h3>
+        <p class="hint" style="margin:0 0 10px">How should it distribute its items? Suggested: <b>${MODES[best.mode][0]}</b>, the best mix of closeness to your drawing (${best.match}) and standard code (${best.code}).${Z.choice[n.key] && Z.choice[n.key] !== best.mode ? ' You chose another one.' : ''}</p>
+        <div class="opts">${sc.map(card).join('')}</div></div>
+        <div class="sec"><h3>${MODES[eff][0]} <span class="dim">· settings</span></h3>${settings}</div>
+        <div class="sec"><details class="code" open><summary>CSS for ${esc(n.name)}</summary><pre class="code">${codeOf(mine)}</pre></details><details class="code"><summary>The whole section: HTML and CSS</summary><pre class="code">${codeHTMLs(out.html)}</pre><div style="height:8px"></div><pre class="code">${codeOf(out.rules)}</pre></details></div>`;
+    }
+    /* =================== zoom: one primitive, alone in the space its container gives it =================== */
+    function slotOf(n) {
+      const p = parentOf(n.id), mode = modeOf(p), ctx = mode === 'flex' ? (p.t === 'row' ? 'row' : 'col') : 'grid', sb = $('sandbox');
+      sb.innerHTML = `<div style="width:${W}px">${emit(T).live}</div>`;
+      const pe = sb.querySelector(`[data-key="${p.key}"]`), pr = pe.getBoundingClientRect(), me = sb.querySelector(`[data-b="${n.id}"]`).getBoundingClientRect();
+      const cs = getComputedStyle(pe), inner = pr.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      let w = inner; if (ctx === 'row') w = Math.round(me.width); if (mode === 'grid12') { const i = p.kids.findIndex((k) => k.t === 'leaf' && k.b.id === n.id), [, c] = spansOf(p, inner)[i], colW = (inner - 176) / 12; w = Math.round(c * (colW + 16) - 16); }
+      return { p, mode, ctx, w: Math.round(w), h: Math.round(pr.height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)) };
+    }
+    const ZW = (n) => n.kind === "image" ? 1 : 1.45;
+    const pxOf = (v, n) => !v ? null : v.endsWith('ch') ? Math.round(parseFloat(v) * (n.kind === 'heading' ? 10.4 : 7.2)) : parseFloat(v);
+    function zoomStage(n) {
+      const S = slotOf(n), sw = Z.slotW ?? S.w, st = itemCSS(n, S.ctx);
+      const slotCSS = S.ctx === 'row' ? `display:flex;align-items:${FX[S.p.align]};height:${Math.max(S.h, 40)}px` : S.ctx === 'col' ? `display:flex;flex-direction:column;align-items:${FX[S.p.align]}` : `display:grid;justify-items:${ALX[S.p.align]};align-items:${ALX[S.p.align]}`;
+      const crumbs = []; let c = S.p; crumbs.push(c.name); while (c.key !== 'root') { c = containers(T).find((x) => x.kids.includes(c)); crumbs.unshift(c.name); }
+      return `<div class="zbar"><span class="crumb">🔍 Zoomed in · ${crumbs.map(esc).join(' › ')} › <b>${PRIM[n.kind].name}</b> <span class="tok">&lt;${n.kind === 'image' ? 'img' : n.tag}&gt;</span></span><span class="sp"></span><button type="button" class="btn" data-act="unzoom">← Back to the drawing <kbd>Esc</kbd></button></div>
+        <div class="zstage"><div class="zoomwrap" id="zw" style="zoom:${ZW(n)}"><div class="slot" id="slot" style="width:${sw}px;${slotCSS}"><span class="slotl">the space ${esc(S.p.name)} gives it · ${sw}px · ${MODES[S.mode][0].toLowerCase()}${S.ctx === 'row' ? ' line' : S.ctx === 'col' ? ' stack' : ''}</span>${elHTML(n, st, ' class="prim" id="zel"').replace(`class="${PRIM[n.kind].cls}" class="prim"`, `class="${PRIM[n.kind].cls} prim"`)}</div>
+          <div class="ruler" id="ruler" style="--rw:${Math.min(sw + 90, 700)}px"></div></div>
+          <div class="facts" id="facts"></div>
+          <div class="tryw"><span>Try a narrower or wider space</span><input type="range" min="100" max="620" value="${sw}" data-k="slot" aria-label="Space width"><span class="tok">${sw}px</span>${Z.slotW != null ? '<button type="button" class="btn" data-act="slotreset" style="font-size:11px;padding:1px 7px">real size</button>' : ''}</div></div>
+        <p class="hint" style="text-align:center">Teal handle: never narrower than · pink handle: never wider than. Drag them on the ruler, or pick a value in the panel.</p>`;
+    }
+    function drawRuler(n) {
+      const el = $('zel'), ru = $('ruler'); if (!el || !ru) return; const zw = ZW(n), sr = $('slot').getBoundingClientRect(), er = el.getBoundingClientRect();
+      const x0 = (er.left - sr.left) / zw, w = er.width / zw, mn = pxOf(n.min, n), mx = pxOf(n.max, n), end = parseFloat(ru.style.getPropertyValue('--rw')) - 20;
+      ru.innerHTML = `<div class="base"></div><div class="now" style="left:${x0}px;width:${w}px"></div>
+        <div class="hd min ${mn == null ? 'off' : ''}" data-hd="min" style="left:${x0 + (mn ?? 0)}px"><span>${mn == null ? 'no min' : 'min ' + n.min}</span></div>
+        <div class="hd max ${mx == null ? 'off' : ''}" data-hd="max" style="left:${x0 + (mx ?? end - x0)}px"><span>${mx == null ? 'no max' : 'max ' + n.max}</span></div>`;
+      const clipped = mn != null && w < mn - 1, capped = mx != null && Math.abs(w - mx) < 2, slotW = sr.width / zw;
+      $('facts').innerHTML = `<span>width ${Math.round(w)}px</span><span>${{ auto: 'as its content', fill: 'fills its space', exact: 'exactly ' + n.w + 'px' }[n.wmode]}</span>${capped ? '<span>held at its max</span>' : ''}${w > slotW + 1 ? '<span class="warn">wider than its space: it will overflow</span>' : ''}${clipped ? '<span class="warn">below its min</span>' : ''}`;
+    }
+    function zoomPanel(n) {
+      const P = PRIM[n.kind], S = slotOf(n), text = TEXTY(n) || n.kind === 'eyebrow';
+      const tags = P.tags.length > 1 || n.kind === 'image' ? `<div class="tagopt">${P.tags.map(([t, d]) => `<button type="button" class="mode ${n.tag === t || (n.kind === 'image' && t === 'img' && n.tag !== 'figure') ? 'on' : ''}" data-act="tag" data-v="${t}"><code>&lt;${t}&gt;</code> <small>${esc(d)}</small></button>`).join('')}</div>` : `<p class="note" style="margin:0"><code>&lt;${P.tags[0][0]}&gt;</code> · ${esc(P.tags[0][1])}</p>`;
+      const hnote = n.kind === 'heading' ? `<p class="note">${n.tag === 'h1' ? 'Only one h1 per page: the page title.' : n.tag === 'h2' ? 'Right for the title of a section of the page.' : 'Use it under an h2, like the title of a card.'}</p>` : '';
+      const img = n.kind === 'image' ? `<div class="cap">Describe it <span class="dim">· read aloud by screen readers</span></div><input class="alt" data-k="alt" value="${esc(n.alt || '')}" placeholder="What does the image show?" aria-label="Alt text">
+        <div class="cap">Shape</div>${seg('ratio', RATIOS, n.ratio)}<p class="note">Images keep a standard ratio and crop to fit (<code>object-fit: cover</code>), so a wider space never stretches them.</p>` : '';
+      const widthModes = n.kind === 'image' ? [['fill', 'Fills its space', 'As wide as the space; height from the ratio.'], ['exact', 'Exactly', 'A set width; height from the ratio.']] : [['auto', 'As its content', TEXTY(n) ? 'As wide as its words, wrapping when the space runs out.' : 'As wide as its words. Never squashed.'], ['fill', 'Fills its space', 'Takes all the width its container gives it.'], ['exact', 'Exactly', 'A set width, whatever the words.']];
+      const mins = [['', 'None'], ['120px', '120'], ['160px', '160'], ['200px', '200'], ['240px', '240'], ...(text ? [['20ch', '20ch']] : [])];
+      const maxs = [['', 'None'], ['240px', '240'], ['320px', '320'], ['480px', '480'], ...(text ? [['45ch', '45ch'], ['60ch', '60ch · easy reading'], ['75ch', '75ch']] : [])];
+      const hx = S.ctx === 'col' || S.ctx === 'grid', vy = S.ctx === 'row' || S.ctx === 'grid';
+      const out = emit(T), rule = out.rules.find(([s]) => s === `.pricing__${P.name.toLowerCase()}`), line = out.html.split('\n').find((l) => l.includes(`class="${P.cls}`))?.trim();
+      return `<div class="sec"><h3>${P.name} <span class="dim">· what it is</span></h3>${tags}${hnote}${img}</div>
+        <div class="sec"><h3>Width</h3><div class="modes">${widthModes.map(([m, l, d]) => `<button type="button" class="mode ${n.wmode === m ? 'on' : ''}" data-act="wmode" data-v="${m}">${l}<small>${d}</small></button>`).join('')}</div>
+          ${n.wmode === 'exact' ? `<div class="cap">Width</div>${seg('wpx', [120, 160, 200, 240, 280, 320].map((v) => [v, v]), n.w)}` : ''}
+          <div class="cap">Never narrower than</div>${seg('min', mins, n.min)}<div class="cap">Never wider than</div>${seg('max', maxs, n.max)}
+          ${text ? '<p class="note">For text, a max in characters (<code>ch</code>) keeps lines easy to read at any size.</p>' : ''}</div>
+        <div class="sec"><h3>In its space <span class="dim">· ${esc(S.p.name)} is a ${MODES[S.mode][0].toLowerCase()}${S.ctx === 'row' ? ' line' : S.ctx === 'col' ? ' stack' : ''}</span></h3>
+          <div class="kv"><span>Side to side</span>${hx ? seg('ax', [['auto', `As ${esc(S.p.name)} says`], ['start', 'Left'], ['center', 'Centre'], ['end', 'Right'], ['stretch', 'Full width']], n.ax) : `<span class="note" style="margin:0">Set by the order in the line and how ${esc(S.p.name)} spreads it.</span>`}
+          <span>Up and down</span>${vy ? seg('ay', [['auto', `As ${esc(S.p.name)} says`], ['start', 'Top'], ['center', 'Middle'], ['end', 'Bottom'], ['stretch', 'Full height']], n.ay) : `<span class="note" style="margin:0">In a stack, it is as tall as its content.</span>`}</div></div>
+        ${text ? `<div class="sec"><h3>Text</h3><div class="kv"><span>Align</span>${seg('talign', [['start', 'Left'], ['center', 'Centre'], ['end', 'Right']], n.talign)}${n.kind === 'heading' ? `<span>Lines</span><label class="switch"><input type="checkbox" data-act="balance" ${n.balance ? 'checked' : ''}> Balance the lines <code>text-wrap: balance</code></label>` : ''}</div></div>` : ''}
+        <div class="sec"><h3>Code <span class="dim">· this element</span></h3><pre class="code">${codeHTMLs(line || '')}</pre><div style="height:8px"></div><pre class="code">${rule ? codeOf([rule]) : '<span class="c">/* no rule: the defaults are right */</span>'}</pre></div>`;
+    }
+    /* =================== wiring =================== */
+    function render() {
+      evaluate();
+      if (Z.zoom) { $('stage').innerHTML = zoomStage(byId(Z.zoom)); $('panel').innerHTML = zoomPanel(byId(Z.zoom)); requestAnimationFrame(() => drawRuler(byId(Z.zoom))); }
+      else {
+        $('stage').innerHTML = canvasStage(); const it = byId(Z.sel), node = it ? parentOf(it.id) : findNode(Z.sel) || T;
+        $('panel').innerHTML = (it ? `<div class="sec"><h3>${PRIM[it.kind].name} <span class="dim">· &lt;${it.kind === 'image' ? 'img' : it.tag}&gt; in ${esc(node.name)}</span></h3><p class="hint" style="margin:0 0 8px">Its width, min and max, where it sits in its space and what it is: zoom in to set them.</p><button type="button" class="btn pri" data-act="zoom" data-v="${it.id}">🔍 Zoom in on ${PRIM[it.kind].name}</button></div>` : '') + containerPanel(node);
+      }
+      tree();
+    }
+    function act(a, v, el) {
+      const n = byId(Z.zoom || Z.sel), key = byId(Z.sel) ? parentOf(Z.sel).key : (Z.sel || 'root'); Z.msg = '';
+      if (a === 'mode') Z.choice[key] = v;
+      else if (a === 'cal') Z.adj[key] = { ...Z.adj[key], align: v }; else if (a === 'cgap') Z.adj[key] = { ...Z.adj[key], gap: +v };
+      else if (a === 'span') {
+        const node = findNode(key), cw = key === 'root' ? W - 2 * PAD : node.box.r - node.box.x, sp = spansOf(node, cw).map((x) => [...x]), [i, what, d] = v.split(':'); const s = sp[+i];
+        if (what === 'move') s[0] = Math.min(13 - s[1], Math.max(1, s[0] + +d)); else s[1] = Math.min(13 - s[0], Math.max(1, s[1] + +d)); Z.spans[key] = sp;
+      }
+      else if (a === 'pv') PV = v; else if (a === 'overlay') Z.overlay = el.checked;
+      else if (a === 'make') Z.msg = '✓ Written into the page: the HTML and CSS in the panel.';
+      else if (a === 'zoom') { Z.zoom = v; Z.sel = v; Z.slotW = null; } else if (a === 'unzoom') { Z.zoom = null; }
+      else if (a === 'slotreset') Z.slotW = null;
+      else if (a === 'tag') n.tag = v; else if (a === 'ratio') n.ratio = v;
+      else if (a === 'wmode') { n.wmode = v; if (v === 'exact' && !n.w) n.w = 240; } else if (a === 'wpx') n.w = +v;
+      else if (a === 'min') n.min = v; else if (a === 'max') n.max = v; else if (a === 'ax') n.ax = v; else if (a === 'ay') n.ay = v;
+      else if (a === 'talign') n.talign = v; else if (a === 'balance') n.balance = el.checked;
+      else return;
+      render();
+    }
+    document.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) act(b.dataset.act, b.dataset.v, b); const z = e.target.closest('[data-zoom]'); if (z) { e.stopPropagation(); act('zoom', z.dataset.zoom); } });
+    document.addEventListener('keydown', (e) => { const o = e.target.closest?.('.opt[role=button]'); if (o && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); o.click(); } if (e.key === 'Escape' && Z.zoom) act('unzoom'); });
+    $('tree').addEventListener('click', (e) => { if (e.target.closest('[data-zoom]')) return; const r = e.target.closest('[data-tsel]'); if (r) { Z.sel = r.dataset.tsel; Z.zoom = null; render(); } });
+    $('tree').addEventListener('dblclick', (e) => { const r = e.target.closest('[data-tsel]'); if (r && byId(r.dataset.tsel)) act('zoom', r.dataset.tsel); });
+    $('stage').addEventListener('dblclick', (e) => { const b = e.target.closest('[data-box]'); if (b) act('zoom', b.dataset.box); });
+    $('panel').addEventListener('mouseover', (e) => {
+      const k = e.target.closest('[data-hover]')?.dataset.hover || null; if (k === Z.hover) return; Z.hover = k; document.querySelectorAll('#draw .ghost').forEach((g) => g.remove()); if (!k || Z.zoom) return;
+      const key = byId(Z.sel) ? parentOf(Z.sel).key : (Z.sel || 'root'), M = measure(emit(T, { [key]: k })); $('draw')?.insertAdjacentHTML('beforeend', M.ghosts.map((g) => `<div class="ghost" style="left:${g.x}px;top:${g.y}px;width:${g.w}px;height:${g.h}px;border-color:#f59e0b"></div>`).join(''));
+    });
+    document.addEventListener('input', (e) => {
+      if (e.target.dataset?.k === 'alt') { byId(Z.zoom).alt = e.target.value; return; }
+      if (e.target.dataset?.k === 'slot') { Z.slotW = +e.target.value; $('slot').style.width = Z.slotW + 'px'; e.target.nextElementSibling.textContent = Z.slotW + 'px'; $('slot').querySelector('.slotl').firstChild && ($('slot').querySelector('.slotl').textContent = $('slot').querySelector('.slotl').textContent.replace(/· \d+px/, `· ${Z.slotW}px`)); drawRuler(byId(Z.zoom)); }
+    });
+    /* drag on the drawing (4px grid; the 12 column lines when the section uses them) and on the ruler */
+    let drag = null;
+    document.addEventListener('pointerdown', (e) => {
+      const hd = e.target.closest('[data-hd]'); if (hd) { e.preventDefault(); drag = { kind: 'hd', which: hd.dataset.hd, n: byId(Z.zoom) }; return; }
+      const b = e.target.closest('#draw [data-box]'); if (!b) return; e.preventDefault();
+      const n = byId(b.dataset.box); drag = { kind: 'move', n, el: b, sx: e.clientX, sy: e.clientY, x: n.x, y: n.y, moved: false };
+    });
+    document.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      if (drag.kind === 'hd') {
+        const n = drag.n, ru = $('ruler').getBoundingClientRect(), sr = $('slot').getBoundingClientRect(), el = $("zel").getBoundingClientRect(), zw = ZW(n), x0 = (el.left - sr.left) / zw;
+        const v = Math.round(((e.clientX - ru.left) / zw - x0) / 8) * 8, end = parseFloat($('ruler').style.getPropertyValue('--rw')) - 20 - x0;
+        if (drag.which === 'min') n.min = v < 24 ? '' : v + 'px'; else n.max = v > end - 8 ? '' : Math.max(24, v) + 'px';
+        const z = $('zel'); z.style.minWidth = n.min || ''; z.style.maxWidth = n.max || ''; drawRuler(n); return;
+      }
+      const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy; if (!drag.moved && Math.hypot(dx, dy) < 3) return; drag.moved = true;
+      const n = drag.n, g = geom(n); let x = Math.round((drag.x + dx) / 4) * 4, y = Math.round((drag.y + dy) / 4) * 4;
+      if (modeOf(T) === 'grid12') {
+        const step = (W - 2 * PAD - 176) / 12 + 16, lines = []; for (let i = 0; i <= 12; i++) { lines.push(PAD + i * step, PAD + i * step - 16); }
+        let best = null; for (const L of lines) for (const [v, off] of [[x, 0], [x + g.w, g.w]]) if (Math.abs(L - v) <= 8 && (!best || Math.abs(L - v) < best.d)) best = { d: Math.abs(L - v), x: L - off }; if (best) x = Math.round(best.x);
+      }
+      n.x = x; n.y = y; drag.el.style.left = x + 'px'; drag.el.style.top = y + 'px';
+    });
+    document.addEventListener('pointerup', () => { if (!drag) return; const d = drag; drag = null; if (d.kind === 'move' && !d.moved) { Z.sel = d.n.id; } if (d.kind === 'move' && d.moved && Z.spans.root) delete Z.spans.root; render(); });
+    /* boot */
+    document.head.insertAdjacentHTML('beforeend', '<style>.gframe span{white-space:nowrap}</style>');
+    $('lib').innerHTML = Object.entries(PRIM).map(([k, p]) => `<div data-lib="${k}" title="&lt;${p.tags[0][0]}&gt;"><i>${p.icon}</i>${p.name}</div>`).join('');
+    const sim = params.get('sim'), find = (k) => Z.items.find((n) => n.kind === k);
+    if (sim === 'zoom') { Z.zoom = Z.sel = find('text').id; find('text').max = '45ch'; }
+    if (sim === 'zoomimg') { Z.zoom = Z.sel = find('image').id; }
+    if (sim === 'copy') Z.sel = 'copy';
+    if (sim === 'flex') Z.choice.root = 'flex';
+    if (sim === 'actions') Z.sel = 'actions';
+    if (sim === 'copy' || sim === 'actions') { evaluate(); const c = containers(T).find((x) => x.name.toLowerCase() === sim); Z.sel = c.key; }
+    render();
+    if (params.get('shot')) setTimeout(() => { $('out').textContent = 'RESULTS:{"ok":true}:END'; }, 700);
+  </script>
+</body>
+
+</html>

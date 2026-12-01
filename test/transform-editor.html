@@ -17,9 +17,12 @@
 </head>
 
 <body>
-  <div id="card" style="width:120px;height:60px;margin:20px;background:#6366f1;transform:translateY(-4px) scale(1.02)">Card</div>
+  <div id="card" style="width:120px;height:60px;margin:20px;background:#6366f1;transform:translateY(-4px) scale(1.02)">
+    Card</div>
   <div id="tilt" style="width:120px;height:60px;margin:20px;background:#ec4899;transform:rotateY(18deg)">Tilt</div>
-  <div id="mx" style="width:120px;height:60px;margin:20px;background:#22d3ee;transform:matrix(1, 0.2, 0, 1, 0, 0) translateX(12px)">Matrix</div>
+  <div id="mx"
+    style="width:120px;height:60px;margin:20px;background:#22d3ee;transform:matrix(1, 0.2, 0, 1, 0, 0) translateX(12px)">
+    Matrix</div>
   <div id="bare" style="width:120px;height:60px;margin:20px;background:#f97316">Bare</div>
   <pre id="progress">start</pre>
   <pre id="out">pending</pre>
@@ -333,10 +336,23 @@
         const empty = chips().length === 0 && !panel();
         adder('translate').click();
         await settle(500);
+        const neutral = is(bare, 'translate(0, 0)');
+        const padOpened = Boolean(panel()?.querySelector('.pad')) && ed().activeElement?.classList.contains('pad');
+        // A perspective added after a flat function: not first, so it is offered the move. It was
+        // offered only when a 3D function sat before it, which hid it here.
+        adder('perspective').click();
+        await settle(500);
+        const advice = flat(panel()?.querySelector('.advice'));
+        button('Move to first')?.click();
+        await settle(500);
         return {
           noChipsAndNoEditorYet: empty,
-          addingWritesTheNeutralFunction: is(bare, 'translate(0, 0)'),
-          andOpensItsPad: Boolean(panel()?.querySelector('.pad')) && ed().activeElement?.classList.contains('pad'),
+          addingWritesTheNeutralFunction: neutral,
+          andOpensItsPad: padOpened,
+          aPerspectiveNotFirstIsOfferedTheMove: /only deepens the functions after it/i.test(advice),
+          moveToFirstPutsItFirst: is(bare, 'perspective(800px) translate(0, 0)'),
+          andTheAdviceGoes: !panel()?.querySelector('.advice'),
+          thePerspectiveStaysPicked: flat(panel()?.querySelector('.eh code')) === 'perspective()',
         };
       });
 

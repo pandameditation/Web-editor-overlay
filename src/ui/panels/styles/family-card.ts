@@ -110,12 +110,13 @@ export function cardView(family: Family, host: StylesHost): CardView {
       .map((one) => conditionKey(one.slot, one.state)),
   ];
   /*
-   * The panel's strip, for one family: Base whatever the width, every condition it writes at
-   * (those not in effect drawn disabled, still a choice), the size the preview shows even empty,
-   * and the pick while it is empty.
+   * The panel's strip, for one family: Base, every condition it writes at (those not in effect
+   * drawn disabled, still a choice), the size the preview shows even empty, and the pick while it
+   * is empty. Unpicked, it is the size the preview shows, as the panel's strip is, so "Your edits
+   * now apply at ≤767px only" holds for every card too.
    */
-  let picked = ui.cardPicks.get(family.key) ?? 'base';
   const shows = previewSlot(model, previewWidth);
+  let picked = ui.cardPicks.get(family.key) ?? (host.followsPreview ? shows : 'base');
   const { chips, count, base } = barConditions(
     model,
     written,

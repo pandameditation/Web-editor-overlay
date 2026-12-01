@@ -233,6 +233,14 @@ export class HeoDock extends HeoElement {
         overflow-y: auto;
         overscroll-behavior: contain;
       }
+      /*
+       * The Styles panel while its line says edits go to one size: framed in the size chip's
+       * colour, on the scroller so the frame stays put while the cards scroll under it.
+       */
+      .body:has(> heo-styles-panel[data-size-mode]) {
+        outline: 2px solid var(--heo-size);
+        outline-offset: -2px;
+      }
 
       /*
        * No narrow-window bottom sheet. The old rule under 760px set left and height in this sheet

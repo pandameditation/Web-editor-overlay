@@ -1273,12 +1273,12 @@ New:
     const LONG = { badge: 'Most popular', btn: 'Upgrade your team', link: 'Compare all plans', text: 'Billed yearly · 5 seats · cancel any time', price: '$1,240', title: 'Team plan for growing companies' };
     const MODE = {
       fit: ['Fits its text', 'The size comes from the words. Change the text, the box follows.'],
-      fixed: ['Fixed width', 'You set the width; the text stays centred inside (or left, if you say so).'],
+      fixed: ['Set a width', 'At least as wide as you drag it, text centred (or left). Longer words still fit: it never clips.'],
       wrap: ['Wraps at a width', 'One line until it reaches this width, then it wraps. Height follows the lines.'],
       fill: ['Fills the free space', 'Takes whatever room its line has left. Neighbours keep their size.']
     };
     const SPEC = {
-      badge: { modes: ['fit', 'fixed'], steps: ['s', 'm', 'l'], rules: ['Fits its text unless you choose Fixed width', 'Text always centred, one line', 'Never stretched or squashed by its neighbours', 'Moving it never changes its size'] },
+      badge: { modes: ['fit', 'fixed'], steps: ['s', 'm', 'l'], rules: ['Fits its text unless you set a width', 'Text always centred, one line', 'Never stretched or squashed by its neighbours', 'Moving it never changes its size'] },
       btn: { modes: ['fit', 'fixed', 'fill'], steps: ['s', 'm', 'l'], rules: ['Fits its label unless you choose a width', 'Label always centred, one line', 'Never squashed below its label'] },
       link: { modes: ['fit'], rules: ['Fits its text, one line', 'Never stretched'] },
       price: { modes: ['fit'], rules: ['Fits its digits, one line', 'Never wraps, never squashed'] },
@@ -1291,7 +1291,7 @@ New:
     function elStyle(n, where) {
       const st = {};
       if (n.kind === 'avatar') Object.assign(st, { width: n.d + 'px', height: n.d + 'px' });
-      if (n.mode === 'fixed') Object.assign(st, { width: n.w + 'px', display: 'inline-flex', 'justify-content': n.align === 'start' ? 'flex-start' : 'center' });
+      if (n.mode === 'fixed') Object.assign(st, { 'min-width': n.w + 'px', display: 'inline-flex', 'justify-content': n.align === 'start' ? 'flex-start' : 'center' });
       if ((n.mode === 'wrap' || n.mode === 'fill') && where === 'draw') st.width = n.w + 'px';
       if (where === 'row') {
         if (n.mode === 'wrap') Object.assign(st, { flex: `0 1 ${n.w}px`, 'min-width': '0' });
@@ -1598,7 +1598,7 @@ New:
       const p = local(e), gl = e.target.closest('[data-grp]'), bx = e.target.closest('[data-box]'), h = e.target.closest('[data-h]');
       if (h && bx) {
         const n = byId(bx.dataset.box);
-        if (LOCKED(n)) { bx.classList.remove('shake'); void bx.offsetWidth; bx.classList.add('shake'); say(`A ${label(n).toLowerCase()} fits its text, so it can’t be stretched by accident. Choose “Fixed width” in the panel to size it yourself.`); return; }
+        if (LOCKED(n)) { bx.classList.remove('shake'); void bx.offsetWidth; bx.classList.add('shake'); say(`A ${label(n).toLowerCase()} fits its text, so it can’t be stretched by accident. Choose “Set a width” in the panel to size it yourself.`); return; }
         drag = { kind: 'size', n, h: h.dataset.h, sx: e.clientX, sy: e.clientY, x: n.x, w: geom(n).w, d: n.d, el: bx }; return;
       }
       let target = gl ? gl.dataset.grp : bx ? bx.dataset.box : null;
@@ -1648,11 +1648,11 @@ New:
       if ((e.key === 'Delete' || e.key === 'Backspace')) { const ms = new Set(membersOf(D.sel).map((n) => n.id)); D.items = D.items.filter((n) => !ms.has(n.id)); D.groups = D.groups.map((g) => ({ ...g, ids: g.ids.filter((id) => !ms.has(id)) })).filter((g) => g.ids.length > 1); D.sel = []; D.pick = null; render(); }
     });
     /* =================== boot =================== */
-    document.head.insertAdjacentHTML('beforeend', '<style>.draw.dragging .gframe,.draw.dragging .ghost,.draw.dragging .push-arrow,.draw.dragging .grp{display:none}</style>');
+    document.head.insertAdjacentHTML('beforeend', '<style>.gframe span{white-space:nowrap}.grp .gl{top:auto;bottom:-19px;border-radius:0 0 4px 4px}.draw.dragging .gframe,.draw.dragging .ghost,.draw.dragging .push-arrow,.draw.dragging .grp{display:none}</style>');
     $('lib').innerHTML = Object.entries(KIND).map(([k, [i, n]]) => `<div data-lib="${k}"><i>${i}</i>${n}</div>`).join('');
     const sim = params.get('sim'), find = (k) => D.items.find((n) => n.kind === k);
     if (sim === 'group') { D.sel = [find('title').id, find('text').id]; act('group', 'col'); }
-    if (sim === 'badge') { D.sel = [find('badge').id]; D.msg = 'A badge fits its text, so it can’t be stretched by accident. Choose “Fixed width” in the panel to size it yourself.'; }
+    if (sim === 'badge') { D.sel = [find('badge').id]; D.msg = 'A badge fits its text, so it can’t be stretched by accident. Choose “Set a width” in the panel to size it yourself.'; }
     if (sim === 'fixed') { D.sel = [find('badge').id]; act('mode', 'fixed'); }
     if (sim === 'multi') { D.sel = [find('price').id, find('link').id]; }
     if (sim === 'stress') { D.stress = 'both'; }

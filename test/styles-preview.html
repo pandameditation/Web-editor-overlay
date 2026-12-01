@@ -967,9 +967,9 @@
         const held = pressedSlot() === 'tablet';
         engine.setPreviewWidth(320);
         await settle();
-        // A new preview width goes back to Base, not to the width's size: a preview shows a size, it
-        // does not pick where edits go. The size it shows is on the strip, marked on screen.
-        results.follow.handPickHoldsUntilPreviewChanges = picked && held && pressedSlot() === 'base';
+        // A new preview width drops the hand pick for the width's size: a preview picks where edits
+        // go, and the toolbar's note and the panel's ribbon say so. It is marked on screen too.
+        results.follow.handPickHoldsUntilPreviewChanges = picked && held && pressedSlot() === 'phone';
         results.follow.theSizeOnScreenIsMarked =
           Boolean(strip()?.querySelector('[data-slot="phone"].live .c.live')) &&
           !strip()?.querySelector('[data-slot="tablet"].live');
@@ -1012,14 +1012,15 @@
           const count = (slot) => strip()?.querySelector(`[data-slot="${slot}"] .c`);
           const tablet = count('tablet');
           const laptop = count('laptop');
-          const onBase = pressedSlot() === 'base';
+          // 1024px is ≥1024px's own width: that is the size the strip picks.
+          const onLaptop = pressedSlot() === 'laptop';
           strip()?.querySelector('[data-slot="tablet"]')?.click();
           await settle();
           const hiddenLine = root().querySelector('.ctxline[data-ctx="size"] [data-hidden-count]')?.textContent.trim() ?? '';
           strip()?.querySelector('.base')?.click();
           await settle();
           results.onScreen = {
-            bothSizesAreMarkedOnScreen: onBase && tablet?.classList.contains('live') && laptop?.classList.contains('live'),
+            bothSizesAreMarkedOnScreen: onLaptop && tablet?.classList.contains('live') && laptop?.classList.contains('live'),
             theBeatenOneCountsWhatWins:
               tablet?.textContent.trim() === '1/2' && tablet.classList.contains('part') && !tablet.classList.contains('none') &&
               /1 of 2 win, 1 hidden/.test(strip()?.querySelector('[data-slot="tablet"]')?.getAttribute('aria-label') ?? ''),
@@ -1152,11 +1153,80 @@
         results.filter.previewHidesStateRulesOutsideTheWidth =
           hoverAt1024.includes('state::hover@tablet') && !hoverAt320.includes('state::hover@tablet') &&
           hoverAt320.includes('state::hover');
-        // Every strip, the panel's and each card's, stays on Base while a preview shows a size; the
-        // size it shows is on each bar, marked on screen.
+        // Every strip, the panel's and each card's, takes the size a preview shows, so "Your edits
+        // now apply at ≤767px only" holds wherever a value is typed. Before, they stayed on Base
+        // while the page showed a size, and nothing said where an edit would land.
         results.follow.previewPicksItsSlotEverywhere =
-          phonePressed.join(',') === 'base,base,base' && widePressed.join(',') === 'base,base' &&
+          phonePressed.join(',') === 'phone,phone,phone' && widePressed.join(',') === 'laptop,laptop' &&
           Boolean(card('.card')?.querySelector('.slots [data-slot="laptop"].live'));
+        engine.setPreviewWidth(null);
+        await settle();
+
+        /*
+         * ---- a preview picks its size: the toolbar's note, the panel's line, Edit for all sizes ----
+         * Picked from the dropdown, a size says where edits now go under the button, and the Styles
+         * panel says the same in a line of its own (not stuck to the top). The line is only for that
+         * case: a pick of the panel's own (a state, a size, Base) takes it away until the next size
+         * picked from the list, and a width set any other way never shows it.
+         */
+        progress.textContent = 'size mode';
+        {
+          root().querySelector('.cardpop .close, .cardpop [data-close]')?.click();
+          await settle();
+          const note = () => tb()?.querySelector('[data-size-note]');
+          const line = () => root().querySelector('.sizemode');
+          const textIn = (el, selector) => el?.querySelector(selector)?.textContent.replace(/\s+/g, ' ').trim() ?? '';
+          const framed = () => panel().hasAttribute('data-size-mode') &&
+            getComputedStyle(panel().parentElement).outlineStyle === 'solid';
+          const said = 'Your edits now apply at ≤767px only';
+          await pick('320');
+          const noteBox = note()?.getBoundingClientRect();
+          const buttonBox = vpButton()?.getBoundingClientRect();
+          results.sizeMode = {
+            aPickSaysWhereEditsGoUnderTheButton:
+              textIn(note(), '.msg') === said && note()?.getAttribute('role') === 'status' &&
+              Boolean(noteBox && buttonBox) && noteBox.top >= buttonBox.bottom &&
+              noteBox.left < buttonBox.right && noteBox.right > buttonBox.left,
+            itOffersToEditForAllSizes: textIn(note(), '.btn') === 'Edit for all sizes',
+            thePanelsLineSaysTheSame: textIn(line(), '.what') === said && textIn(line(), '.btn') === 'Edit for all sizes',
+            theLineIsNotSticky: Boolean(line()) && getComputedStyle(line()).position === 'static',
+            thePanelIsFramedInTheSizesColour: framed(),
+            theStripIsOnThatSize: pressedSlot() === 'phone',
+          };
+          note()?.querySelector('.btn')?.click();
+          await settle();
+          results.sizeMode.theNotesButtonPutsEveryBarOnBase =
+            pressedSlot() === 'base' && !line() && !note() && !framed() &&
+            engine.store.value.previewWidth === 320;
+          // Picked by hand again: the user chose, so nothing is said.
+          strip()?.querySelector('[data-slot="phone"]')?.click();
+          await settle();
+          results.sizeMode.aHandPickSaysNothing = pressedSlot() === 'phone' && !line() && !framed();
+          // A new pick from the list says it again; the line's own button is Edit for all sizes.
+          await pick('Actual');
+          results.sizeMode.actualSaysNothing = !note() && !line() && !framed() && pressedSlot() === 'base';
+          await pick('320');
+          const lineBack = Boolean(line());
+          line()?.querySelector('.btn')?.click();
+          await settle();
+          results.sizeMode.theLinesButtonDoesTheSame =
+            lineBack && pressedSlot() === 'base' && !line() && engine.store.value.previewWidth === 320;
+          // A state picked on the strip takes the line away, and it stays away at that width.
+          await pick('1024');
+          const atLaptop = pressedSlot() === 'laptop' && textIn(line(), '.what') === 'Your edits now apply at ≥1024px only';
+          const aState = strip()?.querySelector('[data-cond^="state:"]');
+          aState?.click();
+          await settle();
+          const goneOnState = Boolean(aState) && !line() && !framed();
+          strip()?.querySelector('[data-slot="laptop"]')?.click();
+          await settle();
+          results.sizeMode.aStatePickTakesTheLineAway = atLaptop && goneOnState && pressedSlot() === 'laptop' && !line();
+          // A width set by anything but the list (a strip pick moving the preview, the API) says nothing.
+          engine.setPreviewWidth(320);
+          await settle();
+          results.sizeMode.aWidthNotPickedFromTheListSaysNothing = pressedSlot() === 'phone' && !line() && !note();
+          await pick('Actual');
+        }
         engine.setPreviewWidth(null);
         await settle();
         const failed = Object.entries(results)
