@@ -140,8 +140,9 @@ export interface StylesHost extends AdderHost {
   filtering: boolean;
   hit(...texts: Array<string | undefined>): boolean;
   /**
-   * Run `then` (put a condition on a bar) where that condition shows: at once, or after moving the
-   * preview to a width it is in effect at, which a toast says.
+   * Run `then` (put a condition on a bar) where that condition shows: at once, or, for a size not
+   * in effect, after moving the preview to a width it is (a toast says so). Any other media query
+   * is picked where the page is, preview kept.
    */
   showCondition(media: string | null, then: () => void): void;
   /** Focus a control inside the panel once the next render has landed. */

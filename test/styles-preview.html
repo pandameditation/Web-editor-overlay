@@ -1221,10 +1221,35 @@
           strip()?.querySelector('[data-slot="laptop"]')?.click();
           await settle();
           results.sizeMode.aStatePickTakesTheLineAway = atLaptop && goneOnState && pressedSlot() === 'laptop' && !line();
-          // A width set by anything but the list (a strip pick moving the preview, the API) says nothing.
-          engine.setPreviewWidth(320);
+          /*
+           * A media query no width can show, picked while a size is previewed, keeps the preview:
+           * the user's steps were Phone, Edit for all sizes, then prefers-reduced-motion, and the
+           * preview fell back to Actual. Print too, which the sample declares already.
+           */
+          const motion = document.createElement('style');
+          motion.textContent = '@media (prefers-reduced-motion: reduce) { .card { transition: none; } }';
+          document.head.append(motion);
+          await pick('320');
+          line()?.querySelector('.btn')?.click();
           await settle();
-          results.sizeMode.aWidthNotPickedFromTheListSaysNothing = pressedSlot() === 'phone' && !line() && !note();
+          const reduce = () => strip()?.querySelector('[data-cond="other:(prefers-reduced-motion: reduce)"]');
+          const hadReduce = Boolean(reduce());
+          reduce()?.click();
+          await settle();
+          const keptOnReduce = engine.store.value.previewWidth === 320 &&
+            reduce()?.getAttribute('aria-pressed') === 'true';
+          strip()?.querySelector('[data-cond="other:print"]')?.click();
+          await settle();
+          results.sizeMode.aMediaStatePickKeepsThePreview = hadReduce && keptOnReduce &&
+            engine.store.value.previewWidth === 320 &&
+            strip()?.querySelector('[data-cond="other:print"]')?.getAttribute('aria-pressed') === 'true';
+          motion.remove();
+          strip()?.querySelector('.base')?.click();
+          await settle();
+          // A width set by anything but the list (a strip pick moving the preview, the API) says nothing.
+          engine.setPreviewWidth(768);
+          await settle();
+          results.sizeMode.aWidthNotPickedFromTheListSaysNothing = pressedSlot() === 'tablet' && !line() && !note();
           await pick('Actual');
         }
         engine.setPreviewWidth(null);

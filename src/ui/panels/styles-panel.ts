@@ -2389,18 +2389,20 @@ export class HeoStylesPanel extends HeoElement {
   /**
    * Put a condition on a bar where it can be seen. A preview width resets the bars' picks, so the
    * pick is made once the new width has rendered.
+   *
+   * Only a size moves the preview, to a width it is in effect at. A query no width can show
+   * (prefers-reduced-motion, print) is picked where the page is: it is read as though it held
+   * (conditionContext), so there is nothing to move to. It used to fall back to Actual, which
+   * threw away the mobile preview the user had just picked when they went on to a media state.
    */
   #showCondition(media: string | null, then: () => void): void {
-    const was = this.editor.store.value.previewWidth;
-    const to = media === null ? 'here' : previewToShow(media, was);
-    if (to === 'here') {
+    const to = media === null ? 'here' : previewToShow(media, this.editor.store.value.previewWidth);
+    if (to === 'here' || to === null) {
       then();
       return;
     }
     this.editor.setPreviewWidth(to);
-    this.editor.notify(to === null
-      ? `Back to Actual: @media ${media} is not in effect at ${was}px, so the bar could not show it there.`
-      : `Previewing ${to}px, where @media ${media} is in effect.`, 'info');
+    this.editor.notify(`Previewing ${to}px, where @media ${media} is in effect.`, 'info');
     void this.updateComplete.then(then);
   }
 
