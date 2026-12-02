@@ -190,6 +190,24 @@ export class HeoFlexEditor extends LitElement {
       .sub b {
         color: var(--heo-text);
       }
+      /* The parent's name: a link that selects it, and shows it on the page while hovered. */
+      .sub .parent {
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--heo-text);
+        font: inherit;
+        font-weight: 700;
+        text-decoration: underline;
+        text-decoration-color: var(--heo-line-strong);
+        text-underline-offset: 2px;
+        cursor: pointer;
+      }
+      .sub .parent:hover,
+      .sub .parent:focus-visible {
+        color: var(--heo-accent-text);
+        text-decoration-color: currentColor;
+      }
       .lab {
         display: flex;
         align-items: center;
@@ -331,7 +349,15 @@ export class HeoFlexEditor extends LitElement {
       sameNumber(grow, one.parts[0]) && sameNumber(shrink, one.parts[1]) && sameBasis(basis, one.parts[2]));
     const along = column ? 'height' : 'width';
     return html`<div class="half" data-half="item">
-      <p class="sub">${icon('moveOut', 11)} ${both ? 'Itself, in' : 'In'} its flex parent, <b>${view.parentLabel}</b></p>
+      <p class="sub">${icon('moveOut', 11)} ${both ? 'Itself, in' : 'In'} its flex parent, <button
+        class="parent"
+        type="button"
+        data-act="select-parent"
+        title=${`Select ${view.parentLabel}`}
+        @click=${() => this.dispatchEvent(new CustomEvent('select-parent', { bubbles: true, composed: true }))}
+        @pointerenter=${() => this.dispatchEvent(new CustomEvent('hover-parent', { detail: { on: true }, bubbles: true, composed: true }))}
+        @pointerleave=${() => this.dispatchEvent(new CustomEvent('hover-parent', { detail: { on: false }, bubbles: true, composed: true }))}
+      >${view.parentLabel}</button></p>
       <div>
         <div class="lab">
           Its ${along} in the ${column ? 'column' : 'row'}

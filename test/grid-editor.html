@@ -26,6 +26,9 @@
     <div id="c3">3</div>
     <div id="c4" style="display: grid"><span>4a</span></div>
   </div>
+  <!-- Past the inline map's 12 tracks: 15 rows of two, and 15 columns. -->
+  <div id="tall" style="display: grid; grid-template-columns: 1fr 1fr"></div>
+  <div id="broad" style="display: grid; grid-template-columns: repeat(15, 20px)"><div id="b1">b1</div></div>
   <div id="wide" style="display: grid; grid-template-columns: repeat(7, auto); width: 600px">
     <div id="w1">w1</div>
     <div id="w2">w2</div>
@@ -60,6 +63,12 @@
         api.setEditing(true);
         await engine.whenReady();
         engine.setDockTab('styles');
+        for (let i = 0; i < 30; i++) {
+          const one = document.createElement('div');
+          one.id = `t${i}`;
+          one.textContent = `t${i}`;
+          $('tall').appendChild(one);
+        }
         // Re-queried every time: the panel re-renders on every store change.
         const root = () => deep('heo-styles-panel').shadowRoot;
         const settle = () => HeoSettle.quiet(80);
@@ -265,6 +274,36 @@
         dialog().querySelector('[data-act="close-map"]').click();
         await settle();
         results.large.itClosesBackToThePanel = !dialog() && Boolean(ed()?.querySelector('[data-map="parent"]'));
+
+        /* ---- The parent's name selects it ---- */
+        progress.textContent = 'parent-link';
+        await select('w2');
+        ed().querySelector('[data-act="select-parent"]').click();
+        await settle();
+        results.parentLink = { theParentsNameSelectsIt: engine.selected === $('wide') };
+
+        /* ---- A map cut short says how much more, along the cut edge ---- */
+        progress.textContent = 'cut';
+        await select('t3');
+        const more = (axis) => ed()?.querySelector(`[data-act="more-${axis}"]`);
+        results.cut = {
+          fifteenRowsShowTwelveAndSayThreeMore: ed()?.querySelectorAll('[data-map="parent"] button.cell[data-cell$=",11"]').length > 0 &&
+            !ed()?.querySelector('[data-map="parent"] button.cell[data-cell$=",12"]') && /\+3/.test(more('rows')?.textContent ?? ''),
+          atTheBottomEdge: Boolean(more('rows')) && more('rows').getBoundingClientRect().top >=
+            ed().querySelector('[data-map="parent"]').getBoundingClientRect().bottom - 1,
+          andNoColumnEdge: !more('columns'),
+          // No empty band under the twelfth row: the new-row track is not drawn past a cut.
+          withNoEmptyRowUnderIt: ed().querySelector('[data-map="parent"]').getBoundingClientRect().height <= 12 * 18 + 11 * 3 + 10,
+          theEdgeSaysRows: /\+3 rows/.test(more('rows')?.textContent ?? ''),
+        };
+        await click('[data-act="more-rows"]');
+        results.cut.itOpensTheLargerMapWithEveryRow = Boolean(ed()?.querySelector('dialog.modal')?.open) &&
+          ed().querySelectorAll('dialog [data-map="large"] button.cell:not(.ghost)').length === 30;
+        ed().querySelector('[data-act="close-map"]').click();
+        await settle();
+        await select('b1');
+        results.cut.fifteenColumnsHaveTheEdgeOnTheRight = /\+3/.test(more('columns')?.textContent ?? '') && !more('rows') &&
+          more('columns').getBoundingClientRect().left >= ed().querySelector('[data-map="parent"]').getBoundingClientRect().right - 1;
 
         /* ---- A grid in a grid: both halves ---- */
         await select('c4');

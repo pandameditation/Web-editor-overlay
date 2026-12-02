@@ -2376,6 +2376,8 @@ export class HeoStylesPanel extends HeoElement {
         @flex-input=${(event: One) => edits.preview([event.detail])}
         @flex-change=${(event: One) => edits.commit([event.detail])}
         @flex-revert=${() => this.editor.cancelPreview()}
+        @select-parent=${() => layoutParent && this.editor.select(layoutParent)}
+        @hover-parent=${(event: CustomEvent<{ on: boolean }>) => this.editor.hover(event.detail.on ? layoutParent : null)}
       ></heo-flex-editor>
       ${this.#layoutRows(cards, 'flex', rowsShown, host)}`;
   }
@@ -2523,6 +2525,8 @@ export class HeoStylesPanel extends HeoElement {
         @grid-input=${(event: Changes) => edits.preview(event.detail.changes)}
         @grid-change=${(event: Changes) => edits.commit(event.detail.changes)}
         @grid-revert=${() => this.editor.cancelPreview()}
+        @select-parent=${() => layoutParent && this.editor.select(layoutParent)}
+        @hover-parent=${(event: CustomEvent<{ on: boolean }>) => this.editor.hover(event.detail.on ? layoutParent : null)}
       ></heo-grid-editor>
       ${this.#layoutRows(cards, 'grid', rowsShown, host)}`;
   }

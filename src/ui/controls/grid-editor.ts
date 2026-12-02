@@ -143,6 +143,24 @@ export class HeoGridEditor extends LitElement {
       .sub b {
         color: var(--heo-text);
       }
+      /* The parent's name: a link that selects it, and shows it on the page while hovered. */
+      .sub .parent {
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--heo-text);
+        font: inherit;
+        font-weight: 700;
+        text-decoration: underline;
+        text-decoration-color: var(--heo-line-strong);
+        text-underline-offset: 2px;
+        cursor: pointer;
+      }
+      .sub .parent:hover,
+      .sub .parent:focus-visible {
+        color: var(--heo-accent-text);
+        text-decoration-color: currentColor;
+      }
       .lab {
         display: flex;
         align-items: center;
@@ -362,6 +380,42 @@ export class HeoGridEditor extends LitElement {
         background: var(--heo-accent);
         box-shadow: 0 0 0 1px var(--heo-accent-line);
         pointer-events: none;
+      }
+      /* A map cut short, with the edge that opens the rest. */
+      .cut {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 3px;
+      }
+      .cut .more {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        padding: 0;
+        border: 1px dashed var(--heo-accent-line);
+        border-radius: var(--heo-r-sm);
+        background: color-mix(in oklab, var(--heo-accent) 8%, transparent);
+        color: var(--heo-accent-text);
+        font: 10px var(--heo-mono);
+        cursor: pointer;
+      }
+      .cut .more:hover,
+      .cut .more:focus-visible {
+        background: color-mix(in oklab, var(--heo-accent) 20%, transparent);
+        outline: none;
+        border-style: solid;
+      }
+      .cut .more.columns {
+        grid-column: 2;
+        grid-row: 1;
+        width: 26px;
+        flex-direction: column;
+      }
+      .cut .more.rows {
+        grid-column: 1;
+        grid-row: 2;
+        height: 22px;
       }
       .map.large {
         gap: 4px;
@@ -636,7 +690,15 @@ export class HeoGridEditor extends LitElement {
     };
     const big = view.parentColumns.length > MAP_EXPAND || view.parentRows.length > MAP_EXPAND;
     return html`<div class="half" data-half="item">
-      <p class="sub">${icon('moveOut', 11)} ${both ? 'Itself, in' : 'In'} its grid parent, <b>${view.parentLabel}</b></p>
+      <p class="sub">${icon('moveOut', 11)} ${both ? 'Itself, in' : 'In'} its grid parent, <button
+        class="parent"
+        type="button"
+        data-act="select-parent"
+        title=${`Select ${view.parentLabel}`}
+        @click=${() => this.dispatchEvent(new CustomEvent('select-parent', { bubbles: true, composed: true }))}
+        @pointerenter=${() => this.dispatchEvent(new CustomEvent('hover-parent', { detail: { on: true }, bubbles: true, composed: true }))}
+        @pointerleave=${() => this.dispatchEvent(new CustomEvent('hover-parent', { detail: { on: false }, bubbles: true, composed: true }))}
+      >${view.parentLabel}</button></p>
       ${this.expanded ? nothing : this.#renderWarning()}
       <div>
         <div class="lab">
@@ -648,10 +710,8 @@ export class HeoGridEditor extends LitElement {
                 @click=${this.#expand}>${icon('expand', 10)}</button>`
             : nothing}
         </div>
-        ${this.#map(view.parentColumns, view.parentRows, at, { pick: place, others: view.others })}
-        <p class="hint">${placed ? 'Placed where you said.' : 'Not placed: it takes the next free cell, in order.'}${big && view.parentColumns.length > MAP_MAX
-          ? ` The map shows the first ${MAP_MAX} columns: the larger map has them all.`
-          : ''}</p>
+        ${this.#cutMap(view, at, place)}
+        <p class="hint">${placed ? 'Placed where you said.' : 'Not placed: it takes the next free cell, in order.'}</p>
       </div>
       ${this.expanded ? this.#renderLargeMap(view, place) : nothing}
       ${this.#renderPlacement('grid-column', 'Column', view.column, view.columnText, columns, true)}
@@ -725,18 +785,18 @@ export class HeoGridEditor extends LitElement {
     const cap = large ? Infinity : MAP_MAX;
     const cols = (columns.length ? columns : [1]).slice(0, cap);
     const rws = (rows.length ? rows : [1]).slice(0, cap);
-    const ghost = pick ? 1 : 0;
+    // One more track past the grid, on each axis that is drawn whole: past a cut there is no next one.
+    const ghostColumn = pick && cols.length === Math.max(1, columns.length) ? 1 : 0;
+    const ghostRow = pick && rws.length === Math.max(1, rows.length) ? 1 : 0;
     // A target's size at least, whatever the track's: 0px tracks are where an item is most often put.
     const min = large ? 44 : 18;
-    const columnsTemplate = [...cols.map((size) => `minmax(${min}px, ${Math.max(0.2, size)}fr)`), ...(ghost ? [`${min}px`] : [])].join(' ');
-    const rowsTemplate = `repeat(${rws.length + ghost}, ${large ? 36 : 18}px)`;
+    const columnsTemplate = [...cols.map((size) => `minmax(${min}px, ${Math.max(0.2, size)}fr)`), ...(ghostColumn ? [`${min}px`] : [])].join(' ');
+    const rowsTemplate = `repeat(${rws.length + ghostRow}, ${large ? 36 : 18}px)`;
     const cells: TemplateResult[] = [];
-    for (let row = 0; row < rws.length + ghost; row++) {
-      for (let column = 0; column < cols.length + ghost; column++) {
+    for (let row = 0; row < rws.length + ghostRow; row++) {
+      for (let column = 0; column < cols.length + ghostColumn; column++) {
         const where = `grid-column:${column + 1};grid-row:${row + 1}`;
         const isGhost = column === cols.length || row === rws.length;
-        // The ghost track is the next one; cut short by the cap, it is past the drawn ones, so not offered.
-        if (isGhost && ((column === cols.length && cols.length < columns.length) || (row === rws.length && rws.length < rows.length))) continue;
         const name = column === cols.length && row === rws.length
           ? `a new column and a new row (${column + 1}, ${row + 1})`
           : column === cols.length ? `a new column ${column + 1}, row ${row + 1}`
@@ -758,8 +818,33 @@ export class HeoGridEditor extends LitElement {
     return html`<div class=${large ? 'map large' : 'map'} data-map=${pick ? (large ? 'large' : 'parent') : 'self'}
       aria-label=${pick ? 'Its parent grid' : 'This grid'}
       role=${pick ? 'group' : 'img'}
-      style=${`grid-template-columns:${columnsTemplate};grid-template-rows:${rowsTemplate}${large ? `;min-width:${(cols.length + ghost) * (min + 4)}px` : ''}`}>
+      style=${`grid-template-columns:${columnsTemplate};grid-template-rows:${rowsTemplate}${large ? `;min-width:${(cols.length + ghostColumn) * (min + 4)}px` : ''}`}>
       ${others.filter(inside).map((one) => html`<span class="other" style=${area(one)}></span>`)}${cells}${me}
+    </div>`;
+  }
+
+  /**
+   * The inline map, and where it is cut short (more than MAP_MAX tracks), a button along the cut
+   * edge, the bottom for rows and the right for columns, saying how many more there are and opening
+   * the larger map. A note under the map said so before, and read as the whole grid being shown.
+   */
+  #cutMap(view: GridItemView, at: GridCell | null, place: (column: number, row: number) => void): TemplateResult {
+    const moreColumns = Math.max(0, view.parentColumns.length - MAP_MAX);
+    const moreRows = Math.max(0, view.parentRows.length - MAP_MAX);
+    const map = this.#map(view.parentColumns, view.parentRows, at, { pick: place, others: view.others });
+    if (!moreColumns && !moreRows) return map;
+    const edge = (axis: 'columns' | 'rows', more: number): TemplateResult => html`<button
+      type="button"
+      class=${`more ${axis}`}
+      data-act=${`more-${axis}`}
+      title=${`${plural(more, axis === 'columns' ? 'more column' : 'more row')}: pick its cell on the larger map`}
+      aria-label=${`Show ${plural(more, axis === 'columns' ? 'more column' : 'more row')} on the larger map`}
+      @click=${this.#expand}
+    >${icon(axis === 'columns' ? 'chevronRight' : 'chevronDown', 10)}<span>${axis === 'columns' ? `+${more}` : `+${plural(more, 'row')}`}</span></button>`;
+    return html`<div class="cut">
+      ${map}
+      ${moreColumns ? edge('columns', moreColumns) : nothing}
+      ${moreRows ? edge('rows', moreRows) : nothing}
     </div>`;
   }
 

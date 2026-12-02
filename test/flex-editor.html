@@ -130,6 +130,11 @@
           theFlexShorthandIsARow: rowsOf('flex', 'flex').includes('flex'),
         };
         await pick('align-self', 'center');
+        // The parent's name is a link to it: the panel's other names of elements are.
+        editor().shadowRoot.querySelector('[data-act="select-parent"]').click();
+        await settle();
+        results.item.theParentsNameSelectsIt = engine.selected === $('row');
+        await select('a');
         results.item.alignSelfIsWrittenOnTheElement = $('a').style.alignSelf === 'center' && !styleOf('row').includes('align');
         results.item.andShowsAsPicked = pressed('align-self') === 'center';
         results.item.andGetsItsRow = rowsOf('flex', 'flex').includes('align-self');
