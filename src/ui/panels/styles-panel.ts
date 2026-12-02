@@ -98,7 +98,10 @@ import type { SearchSuggestion } from '../controls/search-field.js';
 import '../controls/box-editor.js';
 import '../controls/flex-editor.js';
 import type { FlexContainerView, FlexFieldSpec, FlexItemView, FlexPart } from '../controls/flex-editor.js';
-import { composeFlex, composeFlexFlow, parseFlex, parseFlexFlow } from '../../core/flex.js';
+import { composeFlex, composeFlexFlow, parseFlex, parseFlexFlow, tokens } from '../../core/flex.js';
+import '../controls/grid-editor.js';
+import type { GridCell, GridChange, GridContainerView, GridItemView } from '../controls/grid-editor.js';
+import { composePair, parsePlacement, splitGridLine, type GridPlacement } from '../../core/grid.js';
 import '../controls/border-editor.js';
 import type { BorderFieldSpec, EdgeView, LineView } from '../controls/border-editor.js';
 import {
@@ -224,11 +227,71 @@ const FLEX_CONTAINER_PROPERTIES = [
  * justify-self is not here: a flex item ignores it (margin auto is how one item is pushed along).
  */
 const FLEX_ITEM_PROPERTIES = ['flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'align-self', 'order'];
-const GRID_PROPERTIES = ['grid-template-columns', 'grid-template-rows', 'grid-auto-flow', 'grid-auto-rows', 'place-items', 'gap'];
+/** A grid box's own properties: its tracks, how children fill it, the gaps, alignment in cells. */
+const GRID_PROPERTIES = [
+  'grid-template-columns',
+  'grid-template-rows',
+  'grid-template',
+  'grid',
+  'grid-template-areas',
+  'grid-auto-columns',
+  'grid-auto-rows',
+  'grid-auto-flow',
+  'gap',
+  'row-gap',
+  'column-gap',
+  'place-items',
+  'align-items',
+  'justify-items',
+  'place-content',
+  'justify-content',
+  'align-content',
+];
 /** A grid item's own placement and alignment in its cell, likewise the element's own. */
-const GRID_ITEM_PROPERTIES = ['grid-column', 'grid-row', 'grid-area', 'justify-self', 'align-self', 'place-self', 'order'];
-/** Rows of the item halves drawn only where a block declares them. */
-const ITEM_ROWS_WHEN_DECLARED = new Set(['grid-area', 'place-self', 'flex-grow', 'flex-shrink', 'flex-basis']);
+const GRID_ITEM_PROPERTIES = [
+  'grid-column',
+  'grid-row',
+  'grid-column-start',
+  'grid-column-end',
+  'grid-row-start',
+  'grid-row-end',
+  'grid-area',
+  'place-self',
+  'justify-self',
+  'align-self',
+  'order',
+];
+
+/**
+ * Where an element is in its grid parent, as track indexes, measured on the page: the parent's
+ * resolved tracks (implicit ones included) laid from its content box, against the element's box.
+ * Measured rather than read from grid-column, which is auto for an auto-placed item.
+ */
+function gridCellOf(el: HTMLElement, parent: HTMLElement): GridCell | null {
+  const style = getComputedStyle(parent);
+  const sizes = (text: string): number[] => text.split(/\s+/).map((one) => Number.parseFloat(one)).filter((one) => Number.isFinite(one));
+  const columns = sizes(style.gridTemplateColumns);
+  const rows = sizes(style.gridTemplateRows);
+  if (!columns.length || !rows.length) return null;
+  const box = parent.getBoundingClientRect();
+  const me = el.getBoundingClientRect();
+  const left = box.left + (Number.parseFloat(style.borderLeftWidth) || 0) + (Number.parseFloat(style.paddingLeft) || 0) - parent.scrollLeft;
+  const top = box.top + (Number.parseFloat(style.borderTopWidth) || 0) + (Number.parseFloat(style.paddingTop) || 0) - parent.scrollTop;
+  const along = (tracks: number[], gap: number, origin: number, from: number, to: number): [number, number] | null => {
+    let at = origin;
+    let start = -1;
+    for (let index = 0; index < tracks.length; index++) {
+      const end = at + tracks[index]!;
+      if (start < 0 && from < end - 0.5) start = index;
+      if (start >= 0 && to <= end + 0.5) return [start, index - start + 1];
+      at = end + gap;
+    }
+    return start >= 0 ? [start, tracks.length - start] : null;
+  };
+  const x = along(columns, Number.parseFloat(style.columnGap) || 0, left, me.left, me.right);
+  const y = along(rows, Number.parseFloat(style.rowGap) || 0, top, me.top, me.bottom);
+  return x && y ? { column: x[0], columnSpan: x[1], row: y[0], rowSpan: y[1] } : null;
+}
 const isFlexDisplay = (display: string): boolean => /\bflex\b|inline-flex/.test(display);
 const isGridDisplay = (display: string): boolean => /\bgrid\b|inline-grid/.test(display);
 const OFFSET_PROPERTIES = ['top', 'right', 'bottom', 'left'];
@@ -284,6 +347,8 @@ const ROWS_WHEN_DECLARED = new Set([
   // Flex likewise: the parts of flex-flow, flex, gap and the place-* shorthands.
   'flex-direction', 'flex-wrap', 'flex-grow', 'flex-shrink', 'flex-basis', 'row-gap', 'column-gap',
   'justify-content', 'align-items', 'align-content', 'align-self', 'order',
+  // And Grid's: the parts of place-items, place-self, grid-column and grid-row.
+  'justify-items', 'justify-self', 'grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end',
 ]);
 
 /** The Text style card's rows that are not its labelled typography rows: listed by name, as set. */
@@ -942,22 +1007,6 @@ export class HeoStylesPanel extends HeoElement {
         flex: 0 0 auto;
         color: var(--heo-text-faint);
         font-size: 9.5px;
-      }
-      /* The Grid card's item half: the element's own rows, about the parent it sits in. */
-      .item-sub {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        margin: 12px 0 4px;
-        color: var(--heo-text-dim);
-        font-size: 10.5px;
-        font-weight: 600;
-      }
-      .item-sub:first-child {
-        margin-top: 0;
-      }
-      .item-sub b {
-        color: var(--heo-text);
       }
 
       .link {
@@ -2215,29 +2264,13 @@ export class HeoStylesPanel extends HeoElement {
    * a rule's longhands left their rows showing the old values).
    */
   #renderFlex(cards: CardRender): TemplateResult | typeof nothing {
-    const { el, model, computed, host, scope, ctx, layoutParent, layoutDisplay } = cards;
+    const { el, computed, host, layoutParent, layoutDisplay } = cards;
     const list = cards.lists.get('flex') ?? [];
     const hits = list.filter((property) => this.#matches(cards, property));
     if (!hits.length) return nothing;
     const container = isFlexDisplay(computed.display);
     const item = Boolean(layoutParent) && isFlexDisplay(layoutDisplay);
-    const specOf = (property: string): RowSpec => ({ property, scope, element: el, model, listId: 'flex' });
-    const choiceOf = (property: string) => {
-      const spec = specOf(property);
-      const { shown } = readRow(spec);
-      return { spec, shown, choice: rowPlace(spec, host, rowIdOf(scope, property, el)) };
-    };
-    const own = (property: string): boolean => cards.cascade(property).applying.some((one) => !one.via);
-    const drawn = (property: string): string => computed.getPropertyValue(property).trim();
-    /** What the element declares for a longhand: its own value, its shorthand's part, or what another shorthand gives. */
-    const declared = (property: string, shorthand = '', partOf?: (value: string) => string | undefined): string => {
-      const winner = model.cascade(property, ctx).applying[0];
-      if (!winner) return '';
-      if (!winner.via) return winner.value;
-      if (winner.via === shorthand && partOf) return partOf(winner.value) ?? drawn(property);
-      return drawn(property);
-    };
-    const part = (property: string, value = declared(property)): FlexPart => ({ value, computed: drawn(property) });
+    const { own, declared, part } = this.#layoutReader(cards);
     const flowPart = (property: string, key: 'direction' | 'wrap'): FlexPart =>
       part(property, declared(property, 'flex-flow', (value) => parseFlexFlow(value)?.[key] || undefined));
     const flexPart = (property: string, key: 'grow' | 'shrink' | 'basis'): FlexPart =>
@@ -2265,82 +2298,23 @@ export class HeoStylesPanel extends HeoElement {
       }
       : null;
 
-    type Dest = NonNullable<RowPlace['picked']['dest']>;
-    type Write = { dest: Dest; property: string; value: string; remove?: boolean };
-    const FAMILIES: Record<string, { shorthand: string; longhands: string[] }> = {
-      'flex-direction': { shorthand: 'flex-flow', longhands: ['flex-direction', 'flex-wrap'] },
-      'flex-wrap': { shorthand: 'flex-flow', longhands: ['flex-direction', 'flex-wrap'] },
-      'flex-grow': { shorthand: 'flex', longhands: ['flex-grow', 'flex-shrink', 'flex-basis'] },
-      'flex-shrink': { shorthand: 'flex', longhands: ['flex-grow', 'flex-shrink', 'flex-basis'] },
-      'flex-basis': { shorthand: 'flex', longhands: ['flex-grow', 'flex-shrink', 'flex-basis'] },
-    };
-    /** Whether a declaration of the property is written in this block, under the condition. */
-    const declaredIn = (property: string, dest: Dest): boolean => {
-      const into = dest.kind === 'target' ? dest.target : null;
-      return Boolean(into) && cards.cascade(property).applying.some((one) => !one.via && sameTarget(targetOf(one, el), into!));
-    };
-    /** The family's shorthand value with one part changed, from the parts it says now. */
-    const composed = (shorthand: string, property: string, value: string): string => {
+    const edits = this.#familyEdits(cards, 'flex', [
+      { shorthand: 'flex-flow', longhands: ['flex-direction', 'flex-wrap'] },
+      { shorthand: 'flex', longhands: ['flex-grow', 'flex-shrink', 'flex-basis'] },
+    ], (shorthand, parts) => {
       if (shorthand === 'flex-flow') {
-        const parts = { direction: containerView?.direction.value ?? '', wrap: containerView?.wrap.value ?? '' };
-        parts[property === 'flex-direction' ? 'direction' : 'wrap'] = value;
-        return composeFlexFlow(parts);
+        return composeFlexFlow({
+          direction: parts['flex-direction'] ?? containerView?.direction.value ?? '',
+          wrap: parts['flex-wrap'] ?? containerView?.wrap.value ?? '',
+        });
       }
-      // flex: the parts the item gets now, so one changed part keeps the other two as they are.
+      // flex: the parts the item gets now, so one changed part keeps the other two as they are; a
+      // part cleared is its initial value (composeFlex).
       const view = itemView!;
-      const parts = {
-        grow: view.grow.value || view.grow.computed,
-        shrink: view.shrink.value || view.shrink.computed,
-        basis: view.basis.value || view.basis.computed,
-      };
-      parts[property === 'flex-grow' ? 'grow' : property === 'flex-shrink' ? 'shrink' : 'basis'] = value;
-      // A part cleared is the shorthand's own default for it, which is the initial value's.
-      return composeFlex(parts);
-    };
-    /** What one edit writes, as one batch: the shorthand and its folded longhands, or one longhand. */
-    const writesOf = (property: string, value: string): { preview: { property: string; value: string; dest: string }; writes: Write[] } | null => {
-      const family = FAMILIES[property] ?? (property === 'flex' ? FAMILIES['flex-grow']! : null);
-      if (!family) {
-        const { choice } = choiceOf(property);
-        const dest = choice.picked.dest;
-        if (!dest) return null;
-        if (!value && !declaredIn(property, dest)) return { preview: { property, value, dest: property }, writes: [] };
-        return { preview: { property, value, dest: property }, writes: [{ dest, property, value, remove: !value }] };
-      }
-      const { shorthand, longhands } = family;
-      const firstOwn = longhands.find(own);
-      // Written as longhands where a block declares them: the part is edited as its longhand, there.
-      if (property !== 'flex' && firstOwn && !own(shorthand)) {
-        const at = own(property) ? property : firstOwn;
-        const dest = choiceOf(at).choice.picked.dest;
-        if (!dest) return null;
-        if (!value && !declaredIn(property, dest)) return { preview: { property, value, dest: at }, writes: [] };
-        return { preview: { property, value, dest: at }, writes: [{ dest, property, value, remove: !value }] };
-      }
-      const dest = choiceOf(shorthand).choice.picked.dest;
-      if (!dest) return null;
-      const next = property === 'flex' ? value : composed(shorthand, property, value);
-      // A preset cleared takes the parts declared beside it too: the size is back to the default.
-      const folded = longhands.filter((one) => declaredIn(one, dest));
-      const writes: Write[] = [
-        ...(next || declaredIn(shorthand, dest) ? [{ dest, property: shorthand, value: next, remove: !next }] : []),
-        ...folded.map((one) => ({ dest, property: one, value: '', remove: true })),
-      ];
-      return { preview: { property: shorthand, value: next, dest: shorthand }, writes };
-    };
-    const preview = (property: string, value: string): void => {
-      const planned = writesOf(property, value);
-      if (!planned) return;
-      const { choice } = choiceOf(planned.preview.dest);
-      previewChosen(host, specOf(planned.preview.property), choice.picked, planned.preview.value);
-    };
-    const commit = (property: string, value: string): void => {
-      const planned = writesOf(property, value.trim());
-      this.editor.cancelPreview();
-      if (!planned?.writes.length) return;
-      const shown = planned.preview.property;
-      this.editor.writeDeclarationsTo(planned.writes, value.trim() ? `Set ${shown}` : `Remove ${shown}`, el);
-    };
+      const now = (key: 'grow' | 'shrink' | 'basis', property: string): string =>
+        parts[property] ?? (view[key].value || view[key].computed);
+      return composeFlex({ grow: now('grow', 'flex-grow'), shrink: now('shrink', 'flex-shrink'), basis: now('basis', 'flex-basis') });
+    });
 
     const fields: Record<string, FlexFieldSpec> = {};
     for (const property of ['gap', 'flex-basis', 'flex-grow', 'flex-shrink', 'order']) {
@@ -2358,47 +2332,276 @@ export class HeoStylesPanel extends HeoElement {
       ...(item ? ['flex', ...['flex-grow', 'flex-shrink', 'flex-basis', 'align-self', 'order'].filter(own)] : []),
     ].filter((property) => hits.includes(property));
 
+    type One = CustomEvent<{ property: string; value: string }>;
     return html`
       <heo-flex-editor
         .container=${containerView}
         .item=${itemView}
         .fields=${fields}
-        @flex-input=${(event: CustomEvent<{ property: string; value: string }>) => preview(event.detail.property, event.detail.value)}
-        @flex-change=${(event: CustomEvent<{ property: string; value: string }>) => commit(event.detail.property, event.detail.value)}
+        @flex-input=${(event: One) => edits.preview([event.detail])}
+        @flex-change=${(event: One) => edits.commit([event.detail])}
         @flex-revert=${() => this.editor.cancelPreview()}
       ></heo-flex-editor>
-      ${rowsShown.length
-        ? html`<div class="rows" style="margin-top:10px" data-declarations="flex">
-            ${renderPropertyRows(rowsShown, specOf, host)}
-          </div>`
-        : nothing}`;
+      ${this.#layoutRows(cards, 'flex', rowsShown, host)}`;
   }
 
   /**
-   * Grid: the box's own rows when it is a grid, then the element's own as an item of its grid
-   * parent (its cell and its alignment in it), under their own sub-header naming that parent.
+   * Grid: the grid editor, then the properties it writes as rows, as Flex. Two halves: the box's
+   * own (its tracks, how children fill it and sit in their cells, the gaps), when it is a grid,
+   * and the element's own as an item of its grid parent (its cell, picked on a map of the parent,
+   * its span, its alignment in the cell), when its parent is one.
+   *
+   * The pairs are written as their shorthands (gap, place-items, place-self) where that is written
+   * or nothing is yet, the longhands where a block writes those: Flex's rule. A track list is
+   * written as itself, grid-template-columns: that is how grids are written, and grid-template,
+   * which would be the shorthand, is read as text when an author uses it and left to its row.
    */
   #renderGrid(cards: CardRender): TemplateResult | typeof nothing {
-    const { host, computed, layoutParent, layoutDisplay } = cards;
-    const list = (cards.lists.get('grid') ?? []).filter((property) => this.#matches(cards, property));
-    if (!list.length) return nothing;
-    const spec = (property: string) => cards.spec(property, 'grid');
-    const own = (property: string): boolean => cards.cascade(property).applying.some((one) => !one.via);
-    const box = isGridDisplay(computed.display) ? list.filter((property) => GRID_PROPERTIES.includes(property)) : [];
-    const itemRows = layoutParent && isGridDisplay(layoutDisplay)
-      ? list.filter((property) => GRID_ITEM_PROPERTIES.includes(property) && !box.includes(property) &&
-        (!ITEM_ROWS_WHEN_DECLARED.has(property) || own(property)))
-      : [];
+    const { el, model, computed, host, ctx, layoutParent, layoutDisplay } = cards;
+    const list = cards.lists.get('grid') ?? [];
+    const hits = list.filter((property) => this.#matches(cards, property));
+    if (!hits.length) return nothing;
+    const container = isGridDisplay(computed.display);
+    const item = Boolean(layoutParent) && isGridDisplay(layoutDisplay);
+    const { own, declared, part } = this.#layoutReader(cards);
+    const pairOf = (value: string): [string, string] => {
+      const [first = '', second] = tokens(value);
+      return [first, second ?? first];
+    };
+    const pairPart = (property: string, shorthand: string, index: 0 | 1): FlexPart =>
+      part(property, declared(property, shorthand, (value) => pairOf(value)[index]));
+    const sizes = (text: string): number[] => text.split(/\s+/).map((one) => Number.parseFloat(one)).filter((one) => Number.isFinite(one));
+    /** A track list as declared; through grid-template or grid, the shorthand's name, to say so. */
+    const tracksPart = (property: string): FlexPart => {
+      const winner = model.cascade(property, ctx).applying[0];
+      const computedText = computed.getPropertyValue(property).trim();
+      if (!winner) return { value: '', computed: computedText };
+      return winner.via ? { value: '', computed: computedText, via: winner.via } : { value: winner.value, computed: computedText };
+    };
+
+    const containerView: GridContainerView | null = container
+      ? {
+        columns: tracksPart('grid-template-columns'),
+        rows: tracksPart('grid-template-rows'),
+        columnSizes: sizes(computed.gridTemplateColumns),
+        rowSizes: sizes(computed.gridTemplateRows),
+        autoRows: part('grid-auto-rows'),
+        flow: part('grid-auto-flow'),
+        justifyItems: pairPart('justify-items', 'place-items', 1),
+        alignItems: pairPart('align-items', 'place-items', 0),
+        rowGap: pairPart('row-gap', 'gap', 0),
+        columnGap: pairPart('column-gap', 'gap', 1),
+      }
+      : null;
+    let itemView: GridItemView | null = null;
+    if (item) {
+      const parentStyle = getComputedStyle(layoutParent!);
+      const axis = (name: 'column' | 'row'): { placement: GridPlacement | null; text: string } => {
+        const shorthand = `grid-${name}`;
+        const start = declared(`${shorthand}-start`, shorthand, (value) => splitGridLine(value).start);
+        const end = declared(`${shorthand}-end`, shorthand, (value) => splitGridLine(value).end);
+        if (!start && !end) return { placement: { start: null, span: 1, full: false }, text: '' };
+        const text = end && end !== 'auto' ? `${start || 'auto'} / ${end}` : start || 'auto';
+        return { placement: parsePlacement(start || 'auto', end || 'auto'), text };
+      };
+      const column = axis('column');
+      const row = axis('row');
+      itemView = {
+        column: column.placement,
+        row: row.placement,
+        columnText: column.text,
+        rowText: row.text,
+        justifySelf: pairPart('justify-self', 'place-self', 1),
+        alignSelf: pairPart('align-self', 'place-self', 0),
+        order: part('order'),
+        parentColumns: sizes(parentStyle.gridTemplateColumns),
+        parentRows: sizes(parentStyle.gridTemplateRows),
+        at: gridCellOf(el, layoutParent!),
+        parentLabel: labelFor(layoutParent!),
+      };
+    }
+
+    // A pair's part cleared is the longhand's initial value; both at it, the shorthand goes.
+    const pair = (a: string | undefined, nowA: FlexPart | undefined, b: string | undefined, nowB: FlexPart | undefined, initial: string): string => {
+      const valueOf = (change: string | undefined, now: FlexPart | undefined): string =>
+        change !== undefined ? change.trim() || initial : now?.value || now?.computed.replace(/^legacy$/, 'normal') || initial;
+      const first = valueOf(a, nowA);
+      const second = valueOf(b, nowB);
+      return first === initial && second === initial ? '' : composePair(first, second);
+    };
+    const edits = this.#familyEdits(cards, 'grid', [
+      { shorthand: 'gap', longhands: ['row-gap', 'column-gap'] },
+      { shorthand: 'place-items', longhands: ['align-items', 'justify-items'] },
+      { shorthand: 'place-self', longhands: ['align-self', 'justify-self'] },
+      { shorthand: 'grid-column', longhands: ['grid-column-start', 'grid-column-end'] },
+      { shorthand: 'grid-row', longhands: ['grid-row-start', 'grid-row-end'] },
+    ], (shorthand, parts) => {
+      switch (shorthand) {
+        case 'gap':
+          return pair(parts['row-gap'], containerView?.rowGap, parts['column-gap'], containerView?.columnGap, 'normal');
+        case 'place-items':
+          return pair(parts['align-items'], containerView?.alignItems, parts['justify-items'], containerView?.justifyItems, 'normal');
+        case 'place-self':
+          return pair(parts['align-self'], itemView?.alignSelf, parts['justify-self'], itemView?.justifySelf, 'auto');
+        default:
+          // grid-column and grid-row come whole from the editor.
+          return '';
+      }
+    });
+
+    const fields: Record<string, FlexFieldSpec> = {};
+    for (const property of ['grid-template-columns', 'grid-template-rows', 'grid-auto-rows', 'row-gap', 'column-gap', 'order']) {
+      fields[property] = { suggestions: buildSuggestions(this.editor, property, el) };
+    }
+    const rowsShown = [
+      ...(container
+        ? [
+          'grid-template-columns',
+          'grid-template-rows',
+          ...['grid-template', 'grid', 'grid-template-areas', 'grid-auto-columns', 'grid-auto-rows', 'grid-auto-flow'].filter(own),
+          'gap',
+          ...['row-gap', 'column-gap'].filter(own),
+          'place-items',
+          ...['align-items', 'justify-items', 'place-content', 'justify-content', 'align-content'].filter(own),
+        ]
+        : []),
+      ...(item
+        ? [
+          'grid-column',
+          'grid-row',
+          ...['grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end', 'grid-area'].filter(own),
+          'place-self',
+          ...['align-self', 'justify-self', 'order'].filter(own),
+        ]
+        : []),
+    ].filter((property) => hits.includes(property));
+
+    type Changes = CustomEvent<{ changes: GridChange[] }>;
     return html`
-      ${box.length
-        ? html`<div class="rows" data-declarations="grid">${renderPropertyRows(box, spec, host)}</div>`
-        : nothing}
-      ${itemRows.length
-        ? html`<p class="item-sub" data-item-of="grid">
-            ${icon('moveOut', 11)} ${box.length ? 'Itself, in' : 'In'} its grid parent, <b>${labelFor(layoutParent!)}</b>
-          </p>
-          <div class="rows" data-declarations="grid-item">${renderPropertyRows(itemRows, (property) => cards.spec(property, 'grid-item'), host)}</div>`
-        : nothing}`;
+      <heo-grid-editor
+        .container=${containerView}
+        .item=${itemView}
+        .fields=${fields}
+        @grid-input=${(event: Changes) => edits.preview(event.detail.changes)}
+        @grid-change=${(event: Changes) => edits.commit(event.detail.changes)}
+        @grid-revert=${() => this.editor.cancelPreview()}
+      ></heo-grid-editor>
+      ${this.#layoutRows(cards, 'grid', rowsShown, host)}`;
+  }
+
+  /** The rows under a layout editor. */
+  #layoutRows(cards: CardRender, listId: string, properties: readonly string[], host: StylesHost): TemplateResult | typeof nothing {
+    if (!properties.length) return nothing;
+    const { el, model, scope } = cards;
+    return html`<div class="rows" style="margin-top:10px" data-declarations=${listId}>
+      ${renderPropertyRows(properties, (property) => ({ property, scope, element: el, model, listId }), host)}
+    </div>`;
+  }
+
+  /**
+   * How the layout editors read a longhand: whether a block declares it under the condition, and
+   * what the element declares for it, by its own declaration, as its part of a named shorthand, or
+   * (through another shorthand) as the browser resolves it.
+   */
+  #layoutReader(cards: CardRender): {
+    own: (property: string) => boolean;
+    declared: (property: string, shorthand?: string, partOf?: (value: string) => string | undefined) => string;
+    part: (property: string, value?: string) => FlexPart;
+  } {
+    const { model, computed, ctx } = cards;
+    const own = (property: string): boolean => cards.cascade(property).applying.some((one) => !one.via);
+    const drawn = (property: string): string => computed.getPropertyValue(property).trim();
+    const declared = (property: string, shorthand = '', partOf?: (value: string) => string | undefined): string => {
+      const winner = model.cascade(property, ctx).applying[0];
+      if (!winner) return '';
+      if (!winner.via) return winner.value;
+      if (winner.via === shorthand && partOf) return partOf(winner.value) ?? drawn(property);
+      return drawn(property);
+    };
+    const part = (property: string, value = declared(property)): FlexPart => ({ value, computed: drawn(property) });
+    return { own, declared, part };
+  }
+
+  /**
+   * Edits of the layout editors, planned and written as one undo entry, by one rule for every
+   * shorthand family (flex-flow, flex, gap, place-items, place-self, grid-column, grid-row):
+   *
+   * - A whole shorthand (a flex preset, a grid placement) is written where the shorthand's row
+   *   writes, folding away the longhands the same block declares, which would compete with it.
+   * - A part is written as its longhand, where it is, when a block declares the family's longhands
+   *   and no shorthand: Background's rule (a shorthand written over a rule's longhands left their
+   *   rows showing the old values, and would have had to restate the others).
+   * - Otherwise a part is written as the shorthand, composed from the parts it says now.
+   * - Anything else is its own property, written where its row writes.
+   *
+   * Empty removes, and only where the declaration is: there is nothing to take out of a block that
+   * does not declare it.
+   */
+  #familyEdits(
+    cards: CardRender,
+    listId: string,
+    families: ReadonlyArray<{ shorthand: string; longhands: readonly string[] }>,
+    composed: (shorthand: string, parts: Record<string, string>) => string,
+  ): { preview: (changes: readonly GridChange[]) => void; commit: (changes: readonly GridChange[]) => void } {
+    const { el, model, scope, host } = cards;
+    type Dest = NonNullable<RowPlace['picked']['dest']>;
+    type Write = { dest: Dest; property: string; value: string; remove?: boolean };
+    const specOf = (property: string): RowSpec => ({ property, scope, element: el, model, listId });
+    const destOf = (property: string): Dest | null => {
+      const spec = specOf(property);
+      return rowPlace(spec, host, rowIdOf(scope, property, el)).picked.dest ?? null;
+    };
+    const own = (property: string): boolean => cards.cascade(property).applying.some((one) => !one.via);
+    const declaredIn = (property: string, dest: Dest): boolean => {
+      const into = dest.kind === 'target' ? dest.target : null;
+      return Boolean(into) && cards.cascade(property).applying.some((one) => !one.via && sameTarget(targetOf(one, el), into!));
+    };
+    const plan = (changes: readonly GridChange[]): { writes: Write[]; preview: { property: string; value: string; at: string } | null } => {
+      const writes: Write[] = [];
+      let preview: { property: string; value: string; at: string } | null = null;
+      const write = (property: string, value: string, at: string): void => {
+        const dest = destOf(at);
+        if (!dest) return;
+        preview ??= { property, value, at };
+        if (value || declaredIn(property, dest)) writes.push({ dest, property, value, remove: !value });
+      };
+      const groups = new Map<(typeof families)[number], GridChange[]>();
+      for (const change of changes) {
+        const family = families.find((one) => one.shorthand === change.property || one.longhands.includes(change.property));
+        if (!family) write(change.property, change.value.trim(), change.property);
+        else groups.set(family, [...(groups.get(family) ?? []), change]);
+      }
+      for (const [{ shorthand, longhands }, list] of groups) {
+        const whole = list.find((one) => one.property === shorthand);
+        const firstOwn = longhands.find(own);
+        if (!whole && firstOwn && !own(shorthand)) {
+          for (const one of list) write(one.property, one.value.trim(), own(one.property) ? one.property : firstOwn);
+          continue;
+        }
+        const dest = destOf(shorthand);
+        if (!dest) continue;
+        const next = whole ? whole.value.trim() : composed(shorthand, Object.fromEntries(list.map((one) => [one.property, one.value.trim()])));
+        preview ??= { property: shorthand, value: next, at: shorthand };
+        if (next || declaredIn(shorthand, dest)) writes.push({ dest, property: shorthand, value: next, remove: !next });
+        for (const one of longhands) if (declaredIn(one, dest)) writes.push({ dest, property: one, value: '', remove: true });
+      }
+      return { writes, preview };
+    };
+    return {
+      preview: (changes) => {
+        const { preview } = plan(changes);
+        if (!preview) return;
+        const spec = specOf(preview.at);
+        previewChosen(host, specOf(preview.property), rowPlace(spec, host, rowIdOf(scope, preview.at, el)).picked, preview.value);
+      },
+      commit: (changes) => {
+        const { writes } = plan(changes);
+        this.editor.cancelPreview();
+        if (!writes.length) return;
+        const named = writes.find((one) => !one.remove) ?? writes[0]!;
+        this.editor.writeDeclarationsTo(writes, `${named.remove ? 'Remove' : 'Set'} ${named.property}`, el);
+      },
+    };
   }
 
   /** The ancestors capping the element's width or height: why a size set on it is not what it gets. */

@@ -11,6 +11,8 @@ export interface FlexPart {
   value: string;
   /** What the browser uses, set or not. */
   computed: string;
+  /** Declared through this shorthand, which the editor does not take apart (grid-template). */
+  via?: string;
 }
 
 /** The container's parts: what `display: flex` arranges the children by. */
@@ -63,7 +65,7 @@ const JUSTIFY_PIC: Record<string, SVGTemplateResult> = {
 };
 const line = (d: string, dashed = false): SVGTemplateResult =>
   svg`<path d=${d} stroke="currentColor" stroke-width="1.5" opacity=${dashed ? '1' : '.5'} stroke-dasharray=${dashed ? '2 2' : 'none'}></path>`;
-const ALIGN_PIC: Record<string, SVGTemplateResult> = {
+export const ALIGN_PIC: Record<string, SVGTemplateResult> = {
   'flex-start': svg`${line('M3 3h18')}${bar(5, 4, 8)}${bar(10, 4, 12)}${bar(15, 4, 6)}`,
   center: svg`${line('M3 12h18')}${bar(5, 8, 8)}${bar(10, 6, 12)}${bar(15, 9, 6)}`,
   'flex-end': svg`${line('M3 21h18')}${bar(5, 12, 8)}${bar(10, 8, 12)}${bar(15, 14, 6)}`,

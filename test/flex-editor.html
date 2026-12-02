@@ -220,17 +220,10 @@
           bothShorthandsAreRows: rowsOf('flex', 'flex').includes('flex-flow') && rowsOf('flex', 'flex').includes('flex'),
         };
 
-        /* ---- A grid item: its cell properties are in Grid ---- */
+        /* ---- A grid item: its properties are in Grid (test/grid-editor.html), not Flex ---- */
         progress.textContent = 'grid';
         await select('cell');
-        await open('grid');
-        results.grid = {
-          aGridItemHasAGridCard: Boolean(card('grid')) && !card('flex'),
-          withItsOwnRows: ['grid-column', 'grid-row', 'justify-self', 'align-self', 'order']
-            .every((one) => rowsOf('grid', 'grid-item').includes(one)),
-          underASubHeaderNamingItsParent: Boolean(card('grid')?.querySelector('[data-item-of="grid"]')),
-          andNoContainerRowsForABlock: rowsOf('grid', 'grid').length === 0,
-        };
+        results.grid = { aGridItemHasAGridCardAndNoFlexCard: Boolean(card('grid')) && !card('flex') };
 
         /* ---- A block in a block: no Flex or Grid card ---- */
         await select('progress');

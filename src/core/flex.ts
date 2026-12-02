@@ -29,7 +29,7 @@ export const FLEX_INITIAL: FlexParts = { grow: '0', shrink: '1', basis: 'auto' }
 const NUMBER = /^[+]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 
 /** Split on whitespace outside parentheses, so `calc(100% - 2px)` stays one token. */
-function tokens(value: string): string[] {
+export function tokens(value: string): string[] {
   const out: string[] = [];
   let depth = 0;
   let current = '';

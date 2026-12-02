@@ -112,6 +112,7 @@ export const FIXTURES = [
   { page: 'test/styles-ladder.html', budget: 60000, weight: 10000 },
   { page: 'test/styles-cards.html', budget: 60000, weight: 13800 },
   { page: 'test/flex-editor.html', budget: 40000, weight: 4000 },
+  { page: 'test/grid-editor.html', budget: 60000, weight: 6000 },
   { page: 'test/styles-save.html', budget: 90000, weight: 3100 },
   { page: 'test/styles-preview.html', budget: 60000, weight: 6800 },
   { page: 'test/styles-sources.html', budget: 90000, weight: 58900 },

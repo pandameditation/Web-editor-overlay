@@ -293,9 +293,12 @@
           await closeCard('flex');
           api.select(target);
           await settle(150);
-          // A block in a grid: no Flex card, and Grid holds only its own cell rows.
-          results.cards.aGridItemHasNoFlexCardAndOnlyItsCellRows = !card('flex') && Boolean(card('grid')) &&
-            !card('grid').querySelector('[data-declarations="grid"]');
+          // A block in a grid: no Flex card, and Grid holds only its own half, as an item.
+          await openCard('grid');
+          const halves = card('grid')?.querySelector('heo-grid-editor')?.shadowRoot;
+          results.cards.aGridItemHasNoFlexCardAndOnlyItsItemHalf = !card('flex') && Boolean(halves?.querySelector('[data-half="item"]')) &&
+            !halves?.querySelector('[data-half="container"]');
+          await closeCard('grid');
         }
         progress.textContent = 'switch: applied';
         {

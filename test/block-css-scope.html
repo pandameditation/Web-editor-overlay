@@ -672,7 +672,8 @@
           count(written4, BLOCK_REGION[0]) === 0 &&
           (dsRegion === null || !dsRegion.includes('data-heo-block')) &&
           count(written5, BLOCK_REGION[0]) === 1 && count(written5, 'id="heo-block-styles"') === 1 &&
-          region(written5, ...BLOCK_REGION).includes('outline: rgb(0, 0, 255) solid 2px');
+          // Either order: Chrome 158 wrote the colour first, Chrome 159 writes the shorthand's own order.
+          /outline: (rgb\(0, 0, 255\) solid 2px|2px solid rgb\(0, 0, 255\))/.test(region(written5, ...BLOCK_REGION));
       });
 
       step('patch: emptying');

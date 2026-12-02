@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>The Grid card: the grid editor, its shorthands, and an item's own placement</title>
+  <!--
+    #bare is a grid with nothing but display set, so every write lands in its style attribute.
+    #pi writes justify-items as a longhand. #named names its lines; #tpl writes grid-template.
+    #g is a three-column grid from a rule; #c2 its second child, #c4 a grid inside it.
+  -->
+  <style id="site">
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: 600px; }
+  </style>
+</head>
+
+<body>
+  <div id="bare" style="display: grid"><span>b1</span><span>b2</span></div>
+  <div id="pi" style="display: grid; justify-items: center"><span>p1</span></div>
+  <div id="named" style="display: grid; grid-template-columns: [a] 1fr [b] 2fr"><span>n1</span></div>
+  <div id="tpl" style="display: grid; grid-template: auto / 1fr 1fr"><span>t1</span></div>
+  <div class="grid" id="g">
+    <div id="c1">1</div>
+    <div id="c2">2</div>
+    <div id="c3">3</div>
+    <div id="c4" style="display: grid"><span>4a</span></div>
+  </div>
+  <pre id="progress">start</pre>
+  <pre id="out">pending</pre>
+  <script src="settle.js"></script>
+  <script src="../dist/html-editor-overlay.iife.js"></script>
+  <script>
+    (async () => {
+      const results = {};
+      const errors = [];
+      addEventListener('error', (event) => errors.push('error: ' + event.message));
+      addEventListener('unhandledrejection', (event) => errors.push('rejection: ' + String(event.reason)));
+      const progress = document.getElementById('progress');
+      const deep = (selector, root = document) => {
+        const direct = root.querySelector?.(selector);
+        if (direct) return direct;
+        for (const el of root.querySelectorAll?.('*') ?? []) {
+          if (!el.shadowRoot) continue;
+          const found = deep(selector, el.shadowRoot);
+          if (found) return found;
+        }
+        return null;
+      };
+      const $ = (id) => document.getElementById(id);
+      const styleOf = (id) => $(id).getAttribute('style') || '';
+      const cs = (id) => getComputedStyle($(id));
+      try {
+        const api = window.HtmlEditorOverlay.mount({ theme: 'dark', presets: false, detectScriptContent: false });
+        const engine = api.engine;
+        api.setEditing(true);
+        await engine.whenReady();
+        engine.setDockTab('styles');
+        // Re-queried every time: the panel re-renders on every store change.
+        const root = () => deep('heo-styles-panel').shadowRoot;
+        const settle = () => HeoSettle.quiet(80);
+        const card = (id) => root().querySelector(`.cards-view heo-section[data-card="${id}"]`);
+        const open = async (id) => {
+          const one = card(id);
+          if (one && !one.open) one.shadowRoot.querySelector('.tile')?.click();
+          await settle();
+        };
+        const ed = () => card('grid')?.querySelector('heo-grid-editor')?.shadowRoot;
+        const half = (name) => ed()?.querySelector(`[data-half="${name}"]`);
+        const done = async () => {
+          await settle();
+          engine.history.sealStep();
+        };
+        const click = async (selector) => {
+          ed().querySelector(selector).click();
+          await done();
+        };
+        const pick = (control, value) => click(`[data-control="${control}"] button[data-value="${value}"]`);
+        const pressed = (control) => ed()?.querySelector(`[data-control="${control}"] button[aria-pressed="true"]`)?.dataset.value ?? null;
+        const type = async (id, text) => {
+          const input = ed().querySelector(`heo-value-field[data-property="${id}"]`).shadowRoot.querySelector('input[type=text]');
+          input.focus();
+          input.value = text;
+          input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          await HeoSettle.quiet(30);
+          input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true }));
+          await done();
+        };
+        const rows = () => Array.from(card('grid')?.querySelectorAll('[data-declarations="grid"] .row[data-property]') ?? []).map((row) => row.dataset.property);
+        const select = async (id) => {
+          api.select($(id));
+          await settle();
+          await open('grid');
+        };
+
+        /* ---- A grid box: its tracks ---- */
+        progress.textContent = 'tracks';
+        await select('bare');
+        results.tracks = {
+          aGridInABlockHasTheContainerHalfOnly: Boolean(half('container')) && !half('item'),
+          itDrawsItself: Boolean(ed()?.querySelector('[data-map="self"] .cell')),
+          theTrackListsAreRows: rows().includes('grid-template-columns') && rows().includes('grid-template-rows'),
+        };
+        let depth = engine.history.size;
+        await click('[data-stepper="grid-template-columns"] button[aria-label="One more column"]');
+        // From none, the one column the grid draws plus one: a first press does not collapse it to one.
+        results.tracks.addingAColumnWritesARepeat = $('bare').style.gridTemplateColumns === 'repeat(2, 1fr)';
+        results.tracks.asOneUndoStep = engine.history.size === depth + 1;
+        await type('grid-template-columns:0', '200px');
+        results.tracks.aTracksSizeRewritesTheList = $('bare').style.gridTemplateColumns === '200px 1fr';
+        await click('[data-stepper="grid-template-columns"] button[aria-label="One column fewer"]');
+        results.tracks.removingDropsTheLast = $('bare').style.gridTemplateColumns === '200px';
+        await click('[data-tracks="grid-template-columns"] [data-mode="fit"]');
+        results.tracks.asManyAsFitIsAutoFit = /^repeat\(auto-fit, minmax\(200px, 1fr\)\)$/.test($('bare').style.gridTemplateColumns);
+        await type('track-min', '150px');
+        results.tracks.itsMinimumIsEdited = /minmax\(150px, 1fr\)/.test($('bare').style.gridTemplateColumns);
+        await click('[data-stepper="grid-template-rows"] button[aria-label="One more row"]');
+        results.tracks.addingARowWritesAutoRows = /^repeat\(\d+, auto\)$/.test($('bare').style.gridTemplateRows);
+        await click('[data-tracks="grid-template-rows"] [data-clear]');
+        results.tracks.clearingRowsRemovesThem = !/grid-template-rows/.test(styleOf('bare'));
+
+        /* ---- How children fill it ---- */
+        progress.textContent = 'flow';
+        await pick('grid-auto-flow', 'column');
+        results.flow = { columnByColumn: $('bare').style.gridAutoFlow === 'column' };
+        ed().querySelector('[data-control="dense"]').click();
+        await done();
+        results.flow.fillHolesAddsDense = /column dense/.test($('bare').style.gridAutoFlow);
+
+        /* ---- The pairs: written as their shorthands ---- */
+        progress.textContent = 'pairs';
+        depth = engine.history.size;
+        await pick('justify-items', 'center');
+        results.pairs = {
+          justifyItemsIsWrittenAsPlaceItems: /place-items/.test(styleOf('bare')) && !/justify-items/.test(styleOf('bare')) &&
+            cs('bare').justifyItems === 'center',
+          asOneUndoStep: engine.history.size === depth + 1,
+          andShowsAsPicked: pressed('justify-items') === 'center',
+        };
+        await pick('align-items', 'end');
+        results.pairs.theOtherPartJoinsIt = cs('bare').alignItems === 'end' && cs('bare').justifyItems === 'center' &&
+          !/align-items/.test(styleOf('bare'));
+        await click('[data-clear="justify-items"]');
+        // Clearing one part keeps the other: place-items: end alone would have set both to end.
+        results.pairs.clearingOnePartKeepsTheOther = cs('bare').alignItems === 'end' && cs('bare').justifyItems !== 'end' &&
+          cs('bare').justifyItems !== 'center';
+        await type('row-gap', '10px');
+        await type('column-gap', '20px');
+        results.pairs.theGapsAreOneGap = cs('bare').rowGap === '10px' && cs('bare').columnGap === '20px' &&
+          /(^|;)\s*gap:/.test(styleOf('bare')) && !/(row|column)-gap/.test(styleOf('bare'));
+        results.pairs.theShorthandsAreRowsAndTheirPartsAreNot = rows().includes('gap') && rows().includes('place-items') &&
+          !rows().includes('row-gap') && !rows().includes('justify-items');
+
+        /* ---- Longhands stay longhands ---- */
+        progress.textContent = 'longhands';
+        await select('pi');
+        await pick('align-items', 'end');
+        results.longhands = {
+          aPartBesideADeclaredLonghandIsALonghand: /align-items:\s*end/.test(styleOf('pi')) && /justify-items:\s*center/.test(styleOf('pi')) &&
+            !/place-items/.test(styleOf('pi')),
+          theDeclaredLonghandsAreRows: rows().includes('justify-items') && rows().includes('align-items'),
+        };
+
+        /* ---- What the editor does not take apart ---- */
+        progress.textContent = 'kept';
+        await select('named');
+        results.kept = {
+          namedLinesAreLeftToTheirRow: /names its lines/.test(ed()?.querySelector('[data-tracks="grid-template-columns"]')?.textContent ?? '') &&
+            !ed()?.querySelector('[data-stepper="grid-template-columns"]'),
+        };
+        await select('tpl');
+        results.kept.gridTemplateIsLeftToItsRow =
+          /Written in grid-template/.test(ed()?.querySelector('[data-tracks="grid-template-columns"]')?.textContent ?? '') &&
+          rows().includes('grid-template');
+
+        /* ---- An item: its cell, on a map of its parent ---- */
+        progress.textContent = 'item';
+        await select('c2');
+        const me = () => ed()?.querySelector('[data-map="parent"] [data-me]')?.getAttribute('style') ?? '';
+        results.item = {
+          aGridItemHasTheItemHalfOnly: Boolean(half('item')) && !half('container'),
+          theMapHasTheParentsCells: ed()?.querySelectorAll('[data-map="parent"] button.cell').length === 6,
+          // Auto-placed, so grid-column says auto: where it is comes from measuring it.
+          itIsDrawnWhereItIs: /grid-column:2 \/ span 1/.test(me()) && /grid-row:1 \/ span 1/.test(me()),
+          inItsParentHasNoRowsOfTheElements: !Array.from(card('child')?.querySelectorAll('.row[data-property]') ?? [])
+            .some((row) => !row.closest('.onparent')),
+        };
+        depth = engine.history.size;
+        await click('[data-map="parent"] button[data-cell="0,1"]');
+        results.item.pickingACellPlacesItThere = cs('c2').gridColumnStart === '1' && cs('c2').gridRowStart === '2';
+        results.item.inOneUndoStep = engine.history.size === depth + 1;
+        results.item.andTheMapFollows = /grid-column:1 \/ span 1/.test(me()) && /grid-row:2 \/ span 1/.test(me());
+        await click('[data-stepper="grid-column"] button[aria-label="Span one more column"]');
+        results.item.spanningWritesASpan = $('c2').style.gridColumn.replace(/\s+/g, ' ') === '1 / span 2';
+        await click('[data-placement="grid-column"] [data-act="full"]');
+        results.item.fullWidthIsOneToMinusOne = cs('c2').gridColumnStart === '1' && cs('c2').gridColumnEnd === '-1';
+        await type('grid-row:start', '3');
+        results.item.aStartLineIsTyped = cs('c2').gridRowStart === '3';
+        await click('[data-clear="placement"]');
+        results.item.clearingThePlacementRemovesBoth = !/grid-(column|row)/.test(styleOf('c2'));
+        await pick('justify-self', 'center');
+        results.item.justifySelfIsWrittenAsPlaceSelf = cs('c2').justifySelf === 'center' && /place-self/.test(styleOf('c2')) &&
+          !/justify-self/.test(styleOf('c2'));
+        await type('order', '2');
+        results.item.orderIsWritten = $('c2').style.order === '2';
+        results.item.itsShorthandsAreRows = ['grid-column', 'grid-row', 'place-self', 'order'].every((one) => rows().includes(one));
+
+        /* ---- A grid in a grid: both halves ---- */
+        await select('c4');
+        results.both = { aGridThatIsAnItemHasBothHalves: Boolean(half('container')) && Boolean(half('item')) };
+      } catch (error) {
+        errors.push('exception: ' + String(error && error.stack || error));
+      }
+      results.errors = { none: errors.length === 0, list: errors.join(' | ') || 'none' };
+      const failed = Object.entries(results)
+        .filter(([, group]) => group && typeof group === 'object')
+        .filter(([, group]) => Object.values(group).some((value) => value === false))
+        .map(([name]) => name);
+      results.failed = failed;
+      results.ok = failed.length === 0;
+      document.getElementById('out').textContent = 'RESULTS:' + JSON.stringify(results, null, 2) + ':END';
+    })();
+  </script>
+</body>
+
+</html>
