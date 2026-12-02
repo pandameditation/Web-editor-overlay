@@ -1,6 +1,7 @@
 import { css, html, LitElement, nothing, svg, type TemplateResult } from 'lit';
-import { customElement, property } from 'lit/decorators.js';
-import { composePlacement, composeTracks, parseTracks, type GridPlacement, type Tracks } from '../../core/grid.js';
+import { customElement, property, state } from 'lit/decorators.js';
+import { enterModal, exitModal } from '../../core/modal.js';
+import { composePlacement, composeTracks, parsePlacement, parseTracks, splitGridLine, type GridPlacement, type Tracks } from '../../core/grid.js';
 import { icon } from '../icons.js';
 import { baseStyles } from '../theme.js';
 import { ALIGN_PIC, type FlexFieldSpec, type FlexPart } from './flex-editor.js';
@@ -45,7 +46,18 @@ export interface GridItemView {
   parentColumns: number[];
   parentRows: number[];
   at: GridCell | null;
+  /** Where the parent's other children are, drawn on the map so the empty cells read as empty. */
+  others: GridCell[];
+  /**
+   * The parent's grid as it is meant to be: its declared columns (or the ones it has now, when it
+   * declares none), and its declared rows, or null when it declares none and grows rows as needed.
+   * A placement past these makes the browser add tracks, which changes every row or column.
+   */
+  explicitColumns: number;
+  explicitRows: number | null;
   parentLabel: string;
+  /** The element, as the panel names it: the large map's title. */
+  label: string;
 }
 
 export interface GridChange {
@@ -75,6 +87,10 @@ const PIC_OF: Record<string, string> = { start: 'flex-start', end: 'flex-end', c
 
 /** At most this many tracks are drawn in a map; a grid of more reads as noise in 300px. */
 const MAP_MAX = 12;
+/** More tracks than this either way, and the map offers a larger view: cells get too small to aim at. */
+const MAP_EXPAND = 5;
+
+const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 /** The keyword a computed value is drawn as: grid's normal stretches, and flex-start is start. */
 function drawnAs(value: string, fallback: string): string {
@@ -291,36 +307,148 @@ export class HeoGridEditor extends LitElement {
         font: 10px var(--heo-mono);
         color: var(--heo-text-dim);
       }
-      /* The map: the grid drawn as its tracks, in proportion. */
+      /*
+       * The map: the grid drawn as its tracks, columns in proportion, each at least a target's size
+       * (an empty track is 0px wide on the page and was a hairline here). Under the cells, the other
+       * children, so an empty cell reads as one; over them, the element.
+       */
       .map {
         display: grid;
         gap: 3px;
-        height: 64px;
+        align-content: start;
         padding: 4px;
         border: 1px dashed var(--heo-line-strong);
         border-radius: var(--heo-r-sm);
         background: var(--heo-sunken);
       }
       .map .cell {
+        z-index: 1;
         min-width: 0;
         min-height: 0;
         padding: 0;
-        border: 0;
+        border: 1px dashed color-mix(in oklab, var(--heo-text) 22%, transparent);
         border-radius: 3px;
-        background: color-mix(in oklab, var(--heo-text) 16%, transparent);
+        background: transparent;
+        color: var(--heo-text-faint);
+        font-size: 10px;
+      }
+      .map span.cell {
+        border-style: solid;
+        background: color-mix(in oklab, var(--heo-text) 12%, transparent);
       }
       .map button.cell {
         cursor: pointer;
       }
-      .map button.cell:hover {
+      .map button.cell:hover,
+      .map button.cell:focus-visible {
+        border-style: solid;
+        border-color: var(--heo-accent);
         background: color-mix(in oklab, var(--heo-accent) 30%, transparent);
+        outline: none;
+      }
+      /* One track past the grid on each axis, to place the element in a new row or column. */
+      .map .cell.ghost {
+        border-color: color-mix(in oklab, var(--heo-accent) 35%, transparent);
+        color: var(--heo-accent-text);
+      }
+      .map .other {
+        border-radius: 3px;
+        background: color-mix(in oklab, var(--heo-text) 18%, transparent);
+        pointer-events: none;
       }
       .map .me {
-        z-index: 1;
+        z-index: 2;
         border-radius: 3px;
         background: var(--heo-accent);
         box-shadow: 0 0 0 1px var(--heo-accent-line);
         pointer-events: none;
+      }
+      .map.large {
+        gap: 4px;
+        padding: 6px;
+      }
+      .map.large .cell {
+        font-size: 11px;
+      }
+      /* A placement past the grid, held until it is confirmed. */
+      .warn {
+        display: grid;
+        gap: 8px;
+        padding: 9px 10px;
+        border: 1px solid color-mix(in oklab, var(--heo-warn) 55%, transparent);
+        border-radius: var(--heo-r-sm);
+        background: color-mix(in oklab, var(--heo-warn) 10%, transparent);
+        color: var(--heo-text);
+        font-size: 11px;
+        line-height: 1.45;
+      }
+      .warn .msg {
+        display: flex;
+        align-items: flex-start;
+        gap: 7px;
+      }
+      .warn .msg svg {
+        flex: none;
+        margin-top: 2px;
+        color: var(--heo-warn);
+      }
+      .warn .acts {
+        display: flex;
+        gap: 6px;
+      }
+      .warn button {
+        height: 24px;
+        padding: 0 10px;
+        border: 1px solid var(--heo-line-strong);
+        border-radius: var(--heo-r-sm);
+        background: var(--heo-raised);
+        color: var(--heo-text);
+        font-size: 11px;
+        cursor: pointer;
+      }
+      .warn button.go {
+        border-color: color-mix(in oklab, var(--heo-warn) 60%, transparent);
+      }
+      /* The larger map: a dialog, the top layer being the only way out of the dock (the code editor's). */
+      dialog.modal {
+        width: min(960px, 92vw);
+        max-width: none;
+        max-height: 88vh;
+        padding: 0;
+        border: 1px solid var(--heo-line-strong);
+        border-radius: var(--heo-r-lg);
+        background: var(--heo-bg);
+        color: var(--heo-text);
+        overflow: hidden;
+      }
+      dialog.modal::backdrop {
+        background: oklch(12% 0.01 265 / 62%);
+        backdrop-filter: blur(3px);
+      }
+      dialog.modal[open] {
+        display: flex;
+        flex-direction: column;
+      }
+      dialog.modal > header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 11px 13px;
+        border-bottom: 1px solid var(--heo-line);
+        font-size: 12px;
+      }
+      dialog.modal > header .title {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+      dialog.modal > header code {
+        font: 11px var(--heo-mono);
+      }
+      dialog.modal .body {
+        display: grid;
+        gap: 10px;
+        padding: 13px;
+        overflow: auto;
       }
     `,
   ];
@@ -329,6 +457,30 @@ export class HeoGridEditor extends LitElement {
   @property({ attribute: false }) item: GridItemView | null = null;
   /** Keyed by property: grid-auto-rows, row-gap, column-gap, order, and a track's size (grid-template-columns). */
   @property({ attribute: false }) fields: Record<string, FlexFieldSpec> = {};
+
+  /** The parent's map in the larger view. */
+  @state() private expanded = false;
+  /** A placement past the parent's grid, waiting for "Place it anyway". */
+  @state() private pending: { changes: GridChange[]; message: string } | null = null;
+
+  override willUpdate(changed: Map<string, unknown>): void {
+    // Another element, or none: what was asked about the last one is no longer the question.
+    if (changed.has('item') && !this.item) {
+      this.pending = null;
+      this.#collapse();
+    }
+  }
+
+  override updated(): void {
+    // showModal, not the open attribute: only the top layer gets out of the dock, which clips.
+    const dialog = this.renderRoot.querySelector<HTMLDialogElement>('dialog.modal');
+    if (this.expanded && dialog && !dialog.open) dialog.showModal();
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#collapse();
+  }
 
   override render(): TemplateResult {
     const both = Boolean(this.container && this.item);
@@ -477,21 +629,31 @@ export class HeoGridEditor extends LitElement {
     // A cell picked keeps the spans the item has now; a full row stays full.
     const place = (column: number, row: number): void => {
       const col = view.column;
-      this.#emit('grid-change', [
+      this.#place([
         { property: 'grid-column', value: col?.full ? '1 / -1' : composePlacement({ start: column + 1, span: col?.span ?? at?.columnSpan ?? 1, full: false }) },
         { property: 'grid-row', value: composePlacement({ start: row + 1, span: view.row?.span ?? at?.rowSpan ?? 1, full: false }) },
       ]);
     };
+    const big = view.parentColumns.length > MAP_EXPAND || view.parentRows.length > MAP_EXPAND;
     return html`<div class="half" data-half="item">
       <p class="sub">${icon('moveOut', 11)} ${both ? 'Itself, in' : 'In'} its grid parent, <b>${view.parentLabel}</b></p>
+      ${this.expanded ? nothing : this.#renderWarning()}
       <div>
         <div class="lab">
           Its cell: pick one on the map
           ${placed ? this.#clear('placement', 'its placement', [{ property: 'grid-column', value: '' }, { property: 'grid-row', value: '' }]) : nothing}
+          ${big
+            ? html`<button class="icon-btn" type="button" data-act="expand-map"
+                title="Pick its cell on a larger map" aria-label="Pick its cell on a larger map"
+                @click=${this.#expand}>${icon('expand', 10)}</button>`
+            : nothing}
         </div>
-        ${this.#map(view.parentColumns, view.parentRows, at, place)}
-        <p class="hint">${placed ? 'Placed where you said.' : 'Not placed: it takes the next free cell, in order.'}</p>
+        ${this.#map(view.parentColumns, view.parentRows, at, { pick: place, others: view.others })}
+        <p class="hint">${placed ? 'Placed where you said.' : 'Not placed: it takes the next free cell, in order.'}${big && view.parentColumns.length > MAP_MAX
+          ? ` The map shows the first ${MAP_MAX} columns: the larger map has them all.`
+          : ''}</p>
       </div>
+      ${this.expanded ? this.#renderLargeMap(view, place) : nothing}
       ${this.#renderPlacement('grid-column', 'Column', view.column, view.columnText, columns, true)}
       ${this.#renderPlacement('grid-row', 'Row', view.row, view.rowText, view.parentRows.length, false)}
       ${this.#pairSegments('justify-self', 'In its cell, across', view.justifySelf, SELF_ALIGN, true)}
@@ -518,13 +680,13 @@ export class HeoGridEditor extends LitElement {
         <p class="hint">Placed by name, <code>${property}: ${text}</code>: edit it in its row below.</p>
       </div>`;
     }
-    const write = (next: GridPlacement): void => this.#emit('grid-change', [{ property, value: composePlacement(next) }]);
+    const write = (next: GridPlacement): void => this.#place([{ property, value: composePlacement(next) }]);
     const span = placement.full ? Math.max(1, tracks) : placement.span;
     return html`<div data-placement=${property}>
       ${head}
       <div class="line">
-        <span class="lab" style="margin:0">From line</span>
-        <span style="width:64px">${this.#field(`${property}:start`, 'number', { value: placement.start === null || placement.full ? '' : String(placement.start), computed: '' }, `${label} start line`, (value) => {
+        <span class="lab" style="margin:0">From ${columns ? 'column' : 'row'}</span>
+        <span style="width:84px">${this.#field(`${property}:start`, 'number', { value: placement.start === null || placement.full ? '' : String(placement.start), computed: '' }, `From ${columns ? 'column' : 'row'}`, (value) => {
           const start = Number.parseInt(value, 10);
           return [{ property, value: composePlacement({ start: Number.isFinite(start) && start > 0 ? start : null, span: placement.span, full: false }) }];
         }, '', 'auto')}</span>
@@ -548,30 +710,152 @@ export class HeoGridEditor extends LitElement {
   /* ---- Shared pieces ---------------------------------------------------- */
 
   /**
-   * The grid drawn as its tracks, in proportion, at most MAP_MAX each way. With `pick`, every cell
-   * is a button that places the item there, and the item is drawn over the cells it covers.
+   * The grid drawn as its tracks, columns in proportion, at most MAP_MAX each way inline (all of
+   * them in the larger view). With a pick, every cell is a button that places the item there, one
+   * more row and column past the grid are drawn to place it in a new one, the other children are
+   * drawn under the cells, and the item over the cells it covers.
    */
-  #map(columns: number[], rows: number[], at: GridCell | null, pick?: (column: number, row: number) => void): TemplateResult {
-    const cols = (columns.length ? columns : [1]).slice(0, MAP_MAX);
-    const rws = (rows.length ? rows : [1]).slice(0, MAP_MAX);
-    const fr = (sizes: number[]): string => sizes.map((size) => `${Math.max(0.2, size)}fr`).join(' ');
+  #map(
+    columns: number[],
+    rows: number[],
+    at: GridCell | null,
+    options: { pick?: (column: number, row: number) => void; others?: GridCell[]; large?: boolean } = {},
+  ): TemplateResult {
+    const { pick, others = [], large = false } = options;
+    const cap = large ? Infinity : MAP_MAX;
+    const cols = (columns.length ? columns : [1]).slice(0, cap);
+    const rws = (rows.length ? rows : [1]).slice(0, cap);
+    const ghost = pick ? 1 : 0;
+    // A target's size at least, whatever the track's: 0px tracks are where an item is most often put.
+    const min = large ? 44 : 18;
+    const columnsTemplate = [...cols.map((size) => `minmax(${min}px, ${Math.max(0.2, size)}fr)`), ...(ghost ? [`${min}px`] : [])].join(' ');
+    const rowsTemplate = `repeat(${rws.length + ghost}, ${large ? 36 : 18}px)`;
     const cells: TemplateResult[] = [];
-    for (let row = 0; row < rws.length; row++) {
-      for (let column = 0; column < cols.length; column++) {
+    for (let row = 0; row < rws.length + ghost; row++) {
+      for (let column = 0; column < cols.length + ghost; column++) {
         const where = `grid-column:${column + 1};grid-row:${row + 1}`;
+        const isGhost = column === cols.length || row === rws.length;
+        // The ghost track is the next one; cut short by the cap, it is past the drawn ones, so not offered.
+        if (isGhost && ((column === cols.length && cols.length < columns.length) || (row === rws.length && rws.length < rows.length))) continue;
+        const name = column === cols.length && row === rws.length
+          ? `a new column and a new row (${column + 1}, ${row + 1})`
+          : column === cols.length ? `a new column ${column + 1}, row ${row + 1}`
+            : row === rws.length ? `column ${column + 1}, a new row ${row + 1}` : `column ${column + 1}, row ${row + 1}`;
         cells.push(pick
-          ? html`<button type="button" class="cell" style=${where} data-cell=${`${column},${row}`}
-              aria-label=${`Place it in column ${column + 1}, row ${row + 1}`} title=${`Column ${column + 1}, row ${row + 1}`}
-              @click=${() => pick(column, row)}></button>`
+          ? html`<button type="button" class=${isGhost ? 'cell ghost' : 'cell'} style=${where} data-cell=${`${column},${row}`}
+              aria-label=${`Place it in ${name}`} title=${`Place it in ${name}`}
+              @click=${() => pick(column, row)}>${isGhost ? '+' : nothing}</button>`
           : html`<span class="cell" style=${where}></span>`);
       }
     }
-    const me = at && at.column < cols.length && at.row < rws.length
-      ? html`<span class="me" data-me style=${`grid-column:${at.column + 1} / span ${Math.min(at.columnSpan, cols.length - at.column)};grid-row:${at.row + 1} / span ${Math.min(at.rowSpan, rws.length - at.row)}`}></span>`
-      : nothing;
-    return html`<div class="map" data-map=${pick ? 'parent' : 'self'} aria-label=${pick ? 'Its parent grid' : 'This grid'}
+    const area = (one: GridCell): string => {
+      const columnSpan = Math.min(one.columnSpan, cols.length - one.column);
+      const rowSpan = Math.min(one.rowSpan, rws.length - one.row);
+      return `grid-column:${one.column + 1} / span ${columnSpan};grid-row:${one.row + 1} / span ${rowSpan}`;
+    };
+    const inside = (one: GridCell): boolean => one.column < cols.length && one.row < rws.length;
+    const me = at && inside(at) ? html`<span class="me" data-me style=${area(at)}></span>` : nothing;
+    return html`<div class=${large ? 'map large' : 'map'} data-map=${pick ? (large ? 'large' : 'parent') : 'self'}
+      aria-label=${pick ? 'Its parent grid' : 'This grid'}
       role=${pick ? 'group' : 'img'}
-      style=${`grid-template-columns:${fr(cols)};grid-template-rows:${fr(rws)}`}>${cells}${me}</div>`;
+      style=${`grid-template-columns:${columnsTemplate};grid-template-rows:${rowsTemplate}${large ? `;min-width:${(cols.length + ghost) * (min + 4)}px` : ''}`}>
+      ${others.filter(inside).map((one) => html`<span class="other" style=${area(one)}></span>`)}${cells}${me}
+    </div>`;
+  }
+
+  /** The parent's map at a size where any cell can be aimed at, all its tracks, in a dialog. */
+  #renderLargeMap(view: GridItemView, place: (column: number, row: number) => void): TemplateResult {
+    const at = view.at;
+    return html`<dialog
+      class="modal"
+      aria-label=${`Place ${view.label} in its grid`}
+      @cancel=${(event: Event) => {
+        event.preventDefault();
+        this.#collapse();
+      }}
+      @close=${() => this.#collapse()}
+    >
+      <header>
+        ${icon('grid', 13)}
+        <span class="title">Place <code>${view.label}</code> in <code>${view.parentLabel}</code>,
+          ${plural(view.parentColumns.length, 'column')} by ${plural(view.parentRows.length, 'row')}</span>
+        <button class="icon-btn" type="button" data-act="close-map" title="Back to the panel" aria-label="Back to the panel"
+          @click=${() => this.#collapse()}>${icon('close', 11)}</button>
+      </header>
+      <div class="body">
+        ${this.#renderWarning()}
+        ${this.#map(view.parentColumns, view.parentRows, at, { pick: place, others: view.others, large: true })}
+        <p class="hint">${at
+          ? `Now in column ${at.column + 1}, row ${at.row + 1}${at.columnSpan > 1 || at.rowSpan > 1 ? `, spanning ${at.columnSpan} by ${at.rowSpan}` : ''}. `
+          : ''}Pick a cell to move it there: it keeps its span. The shaded cells hold the other children; + adds a row or a column.</p>
+      </div>
+    </dialog>`;
+  }
+
+  #expand(): void {
+    if (this.expanded) return;
+    this.expanded = true;
+    enterModal(this);
+  }
+
+  #collapse(): void {
+    if (!this.expanded) return;
+    const dialog = this.renderRoot?.querySelector<HTMLDialogElement>('dialog.modal');
+    if (dialog?.open) dialog.close();
+    this.expanded = false;
+    exitModal(this);
+  }
+
+  /**
+   * Place the item, or first ask: a placement ending past the parent's grid makes the browser add
+   * columns (or rows, where the parent declares them), which every other row or column gets too.
+   * That changes the whole grid for one item, so it waits for "Place it anyway".
+   */
+  #place(changes: GridChange[]): void {
+    const view = this.item;
+    const past: string[] = [];
+    for (const change of changes) {
+      const columns = change.property === 'grid-column';
+      const limit = columns ? view?.explicitColumns ?? null : view?.explicitRows ?? null;
+      if (!limit || (change.property !== 'grid-column' && change.property !== 'grid-row')) continue;
+      const { start, end } = splitGridLine(change.value || 'auto');
+      const placement = parsePlacement(start, end);
+      if (!placement || placement.full || placement.start === null) continue;
+      const last = placement.start + placement.span - 1;
+      if (last <= limit) continue;
+      const what = columns ? 'column' : 'row';
+      past.push(placement.span > 1
+        ? `It would span to ${what} ${last}, past the ${limit} ${what}s ${view!.parentLabel} ${columns ? 'has' : 'declares'}.`
+        : `${what === 'column' ? 'Column' : 'Row'} ${last} is past the ${limit} ${what}s ${view!.parentLabel} ${columns ? 'has' : 'declares'}.`);
+    }
+    if (!past.length) {
+      this.pending = null;
+      this.#emit('grid-change', changes);
+      return;
+    }
+    // What was being typed (a start line) previews on the page: it goes back until confirmed.
+    this.dispatchEvent(new CustomEvent('grid-revert', { bubbles: true, composed: true }));
+    this.pending = {
+      changes,
+      message: `${past.join(' ')} The grid adds tracks to fit it, and every other ${changes.some((one) => one.property === 'grid-column') ? 'row gets the new columns' : 'column gets the new rows'}, which changes the layout of all its children.`,
+    };
+  }
+
+  #renderWarning(): TemplateResult | typeof nothing {
+    const pending = this.pending;
+    if (!pending) return nothing;
+    return html`<div class="warn" role="alert" data-warning="past-grid">
+      <span class="msg">${icon('alert', 12)}<span>${pending.message}</span></span>
+      <span class="acts">
+        <button type="button" class="go" data-act="place-anyway" @click=${() => {
+          this.pending = null;
+          this.#emit('grid-change', pending.changes);
+        }}>Place it anyway</button>
+        <button type="button" data-act="cancel-place" @click=${() => {
+          this.pending = null;
+        }}>Cancel</button>
+      </span>
+    </div>`;
   }
 
   /** An alignment as pictures, the part of a pair it is (the panel writes the pair's shorthand). */
@@ -639,7 +923,12 @@ export class HeoGridEditor extends LitElement {
       .suggestions=${this.fields[specOf]?.suggestions ?? []}
       placeholder=${placeholder}
       @value-input=${(event: CustomEvent<{ value: string }>) => this.#emit('grid-input', changes(event.detail.value))}
-      @value-change=${(event: CustomEvent<{ value: string }>) => this.#emit('grid-change', changes(event.detail.value))}
+      @value-change=${(event: CustomEvent<{ value: string }>) => {
+        const next = changes(event.detail.value);
+        // A placement typed goes through the same question as one picked on the map.
+        if (next.some((one) => one.property === 'grid-column' || one.property === 'grid-row')) this.#place(next);
+        else this.#emit('grid-change', next);
+      }}
       @value-revert=${() => this.dispatchEvent(new CustomEvent('grid-revert', { bubbles: true, composed: true }))}
     ></heo-value-field>`;
   }

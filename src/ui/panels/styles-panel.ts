@@ -21,7 +21,7 @@ import {
   type SizeConstraint,
 } from '../../core/css.js';
 import { normalizeProperty, propertyIsKnown } from '../../core/declarations.js';
-import { labelFor, selectableParent } from '../../core/dom.js';
+import { isOverlayNode, labelFor, selectableParent } from '../../core/dom.js';
 import { listen, unlisten } from '../../core/shield.js';
 import { resolvesOffsets } from '../../core/transform.js';
 import { normalizeClassName, simpleClassName } from '../../core/classes.js';
@@ -101,7 +101,7 @@ import type { FlexContainerView, FlexFieldSpec, FlexItemView, FlexPart } from '.
 import { composeFlex, composeFlexFlow, parseFlex, parseFlexFlow, tokens } from '../../core/flex.js';
 import '../controls/grid-editor.js';
 import type { GridCell, GridChange, GridContainerView, GridItemView } from '../controls/grid-editor.js';
-import { composePair, parsePlacement, splitGridLine, type GridPlacement } from '../../core/grid.js';
+import { composePair, parsePlacement, parseTracks, splitGridLine, type GridPlacement } from '../../core/grid.js';
 import '../controls/border-editor.js';
 import type { BorderFieldSpec, EdgeView, LineView } from '../controls/border-editor.js';
 import {
@@ -261,6 +261,41 @@ const GRID_ITEM_PROPERTIES = [
   'align-self',
   'order',
 ];
+
+/**
+ * The children a grid places: its element children through display: contents wrappers, less the
+ * ones it does not lay out (display: none, absolutely or fixed positioned).
+ */
+function gridChildrenOf(grid: HTMLElement): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  for (const child of Array.from(grid.children)) {
+    if (!(child instanceof HTMLElement) || isOverlayNode(child)) continue;
+    const style = getComputedStyle(child);
+    if (style.display === 'contents') out.push(...gridChildrenOf(child));
+    else if (style.display !== 'none' && !/^(?:absolute|fixed)$/.test(style.position)) out.push(child);
+  }
+  return out;
+}
+
+/**
+ * The grid a parent means to have, which a placement past should be asked about: the columns it
+ * declares (as many as it has now when it declares none, or as many as fit, or by name), and the
+ * rows it declares, or null when it declares none and makes rows as its children need them.
+ */
+function explicitGridOf(model: ElementModel, style: CSSStyleDeclaration): { explicitColumns: number; explicitRows: number | null } {
+  const count = (property: string): number | null => {
+    const winner = model.cascade(property).applying[0];
+    if (!winner || winner.via) return null;
+    const tracks = parseTracks(winner.value);
+    return tracks.mode === 'list' && tracks.tracks.length ? tracks.tracks.length : null;
+  };
+  const drawn = (text: string): number => text.split(/\s+/).filter((one) => Number.isFinite(Number.parseFloat(one))).length;
+  const rowsDeclared = model.cascade('grid-template-rows').applying[0];
+  return {
+    explicitColumns: count('grid-template-columns') ?? drawn(style.gridTemplateColumns),
+    explicitRows: rowsDeclared ? count('grid-template-rows') ?? drawn(style.gridTemplateRows) : null,
+  };
+}
 
 /**
  * Where an element is in its grid parent, as track indexes, measured on the page: the parent's
@@ -2417,7 +2452,10 @@ export class HeoStylesPanel extends HeoElement {
         parentColumns: sizes(parentStyle.gridTemplateColumns),
         parentRows: sizes(parentStyle.gridTemplateRows),
         at: gridCellOf(el, layoutParent!),
+        others: gridChildrenOf(layoutParent!).filter((one) => one !== el).flatMap((one) => gridCellOf(one, layoutParent!) ?? []),
+        ...explicitGridOf(this.editor.elementModel(layoutParent!), parentStyle),
         parentLabel: labelFor(layoutParent!),
+        label: labelFor(el),
       };
     }
 
