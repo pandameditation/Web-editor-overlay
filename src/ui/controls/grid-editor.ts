@@ -23,6 +23,8 @@ export interface GridContainerView {
   columnGap: FlexPart;
 }
 
+export type GridAxis = 'column' | 'row';
+
 /** Where the item is in its parent's grid, as track indexes from 0, measured on the page. */
 export interface GridCell {
   column: number;
@@ -55,6 +57,16 @@ export interface GridItemView {
    */
   explicitColumns: number;
   explicitRows: number | null;
+  /**
+   * The parent's track lists as it declares them ('' when not; via when a grid-template or grid
+   * shorthand writes them), so a placement past its grid can add the tracks it needs instead.
+   */
+  parentTracks: { columns: FlexPart; rows: FlexPart };
+  /**
+   * The other selected elements in the same grid parent, measured as `at` is: drawn as selected on
+   * the map, and moved with the item when a cell is picked, keeping where they are from it.
+   */
+  group: GridCell[];
   parentLabel: string;
   /** The element, as the panel names it: the large map's title. */
   label: string;
@@ -112,7 +124,11 @@ function drawnAs(value: string, fallback: string): string {
  *
  * Fires grid-input (typing, to preview) with { changes: [one] }, grid-change with { changes },
  * which may hold two (a cell picked on the map places the column and the row in one step), and
- * grid-revert when typing is cancelled.
+ * grid-revert when typing is cancelled. A placement past the parent's grid, with its tracks added
+ * to the parent first, is grid-grow with { parent, changes }: the parent's track lists and the
+ * item's placement, written as one step. A bar on a map fires grid-select-track with
+ * { of: 'self' | 'parent', axis, index }. A cell picked with others selected (the view's group)
+ * moves them all: grid-change and grid-grow then carry `group`, one change list per member.
  */
 @customElement('heo-grid-editor')
 export class HeoGridEditor extends LitElement {
@@ -369,6 +385,41 @@ export class HeoGridEditor extends LitElement {
         border-color: color-mix(in oklab, var(--heo-accent) 35%, transparent);
         color: var(--heo-accent-text);
       }
+      /* A bar over a column or beside a row: selects every element in it. */
+      .map .head {
+        z-index: 1;
+        min-width: 0;
+        min-height: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 3px;
+        background: color-mix(in oklab, var(--heo-text) 10%, transparent);
+        cursor: pointer;
+      }
+      .map .head:hover,
+      .map .head:focus-visible {
+        background: var(--heo-accent);
+        outline: none;
+      }
+      /* The other selected elements: the selection's ring, a lighter fill than the item's. */
+      .map .me.also {
+        background: color-mix(in oklab, var(--heo-accent) 32%, transparent);
+        box-shadow: inset 0 0 0 2px var(--heo-accent);
+      }
+      .map .head[aria-pressed='true'] {
+        background: var(--heo-accent);
+      }
+      /* Where the selection would go, under the pointer: outlined, the item filled. */
+      .map .drop {
+        z-index: 3;
+        border-radius: 3px;
+        box-shadow: inset 0 0 0 2px var(--heo-accent-text);
+        background: color-mix(in oklab, var(--heo-accent-text) 14%, transparent);
+        pointer-events: none;
+      }
+      .map .drop.main {
+        background: color-mix(in oklab, var(--heo-accent-text) 55%, transparent);
+      }
       .map .other {
         border-radius: 3px;
         background: color-mix(in oklab, var(--heo-text) 18%, transparent);
@@ -378,7 +429,7 @@ export class HeoGridEditor extends LitElement {
         z-index: 2;
         border-radius: 3px;
         background: var(--heo-accent);
-        box-shadow: 0 0 0 1px var(--heo-accent-line);
+        box-shadow: inset 0 0 0 2px var(--heo-accent-text);
         pointer-events: none;
       }
       /* A map cut short, with the edge that opens the rest. */
@@ -448,6 +499,7 @@ export class HeoGridEditor extends LitElement {
       }
       .warn .acts {
         display: flex;
+        flex-wrap: wrap;
         gap: 6px;
       }
       .warn button {
@@ -515,12 +567,20 @@ export class HeoGridEditor extends LitElement {
   /** The parent's map in the larger view. */
   @state() private expanded = false;
   /** A placement past the parent's grid, waiting for "Place it anyway". */
-  @state() private pending: { changes: GridChange[]; message: string } | null = null;
+  @state() private pending: {
+    changes: GridChange[];
+    group: GridChange[][];
+    message: string;
+    grow: { parent: GridChange[]; label: string } | null;
+  } | null = null;
+  /** The parent map's cell under the pointer (or focused): where the selection would go is drawn. */
+  @state() private hover: { column: number; row: number } | null = null;
 
   override willUpdate(changed: Map<string, unknown>): void {
     // Another element, or none: what was asked about the last one is no longer the question.
     if (changed.has('item') && !this.item) {
       this.pending = null;
+      this.hover = null;
       this.#collapse();
     }
   }
@@ -552,7 +612,13 @@ export class HeoGridEditor extends LitElement {
     const along = /\bcolumn\b/.test(flow) ? 'column' : 'row';
     return html`<div class="half" data-half="container">
       ${both ? html`<p class="sub">${icon('grid', 11)} Its children</p>` : nothing}
-      ${this.#map(view.columnSizes, view.rowSizes, null)}
+      ${this.#map(view.columnSizes, view.rowSizes, null, {
+        grow: {
+          column: this.#addTrack('grid-template-columns', view.columns, view.columnSizes.length, true),
+          row: this.#addTrack('grid-template-rows', view.rows, view.rowSizes.length, false),
+        },
+        select: (axis, index) => this.#selectTrack('self', axis, index),
+      })}
       ${this.#renderTracks('grid-template-columns', 'Columns', view.columns, view.columnSizes.length, true)}
       ${this.#renderTracks('grid-template-rows', 'Rows', view.rows, view.rowSizes.length, false)}
       <div>
@@ -596,6 +662,21 @@ export class HeoGridEditor extends LitElement {
   }
 
   /**
+   * One more track on a list the editor can count (not as many as fit, named lines, or a shorthand):
+   * the last one's size again. From none, as many as the grid draws now plus one, so a first press
+   * does not collapse it. Null where the list is not the editor's to grow.
+   */
+  #addTrack(property: string, part: FlexPart, drawn: number, columns: boolean): (() => void) | null {
+    if (part.via) return null;
+    const tracks = parseTracks(part.value);
+    if (tracks.mode !== 'list') return null;
+    const list = tracks.tracks;
+    const size = list[list.length - 1] ?? (columns ? '1fr' : 'auto');
+    const base = list.length ? list : Array.from({ length: Math.max(0, drawn) }, () => size);
+    return () => this.#emit('grid-change', [{ property, value: composeTracks({ mode: 'list', tracks: [...base, size] }) }]);
+  }
+
+  /**
    * One track list: how many (a stepper) and each one's size, or for columns "as many as fit" at a
    * minimum width. Written whole, as repeat(n, size) when every track is one size.
    */
@@ -624,14 +705,8 @@ export class HeoGridEditor extends LitElement {
     // Nothing declared: the tracks the grid makes on its own are what the stepper starts from.
     const count = fit ? 0 : list.length;
     const step = (by: number): void => {
-      if (by < 0) {
-        write({ mode: 'list', tracks: list.slice(0, -1) });
-        return;
-      }
-      const size = list[list.length - 1] ?? (columns ? '1fr' : 'auto');
-      // From none, as many as there are now plus one, so a first press does not collapse the grid.
-      const base = list.length ? list : Array.from({ length: Math.max(0, drawn) }, () => size);
-      write({ mode: 'list', tracks: [...base, size] });
+      if (by < 0) write({ mode: 'list', tracks: list.slice(0, -1) });
+      else this.#addTrack(property, part, drawn, columns)?.();
     };
     return html`<div data-tracks=${property}>
       ${head}
@@ -680,13 +755,34 @@ export class HeoGridEditor extends LitElement {
     const columns = view.parentColumns.length;
     const placed = Boolean(view.columnText || view.rowText);
     const at = view.at;
+    const col = view.column;
     // A cell picked keeps the spans the item has now; a full row stays full.
+    const span = { column: col?.full ? Math.max(1, columns) : col?.span ?? at?.columnSpan ?? 1, row: view.row?.span ?? at?.rowSpan ?? 1 };
+    const group = at ? view.group : [];
+    /*
+     * Where the item and the others selected go when the item goes to (column, row): all moved by
+     * the same offset, so a column moved stays a column, each in its own row. Never before the
+     * first line: the offset stops where the first of them would reach it. The item first.
+     */
+    const layout = (column: number, row: number): GridCell[] => {
+      const from = at ?? { column, row, columnSpan: span.column, rowSpan: span.row };
+      const all = [from, ...group];
+      const byColumn = Math.max(column - from.column, -Math.min(...all.map((one) => one.column)));
+      const byRow = Math.max(row - from.row, -Math.min(...all.map((one) => one.row)));
+      return all.map((one, index) => ({
+        column: index === 0 && col?.full ? 0 : one.column + byColumn,
+        row: one.row + byRow,
+        columnSpan: index ? one.columnSpan : span.column,
+        rowSpan: index ? one.rowSpan : span.row,
+      }));
+    };
+    const changesFor = (one: GridCell, full = false): GridChange[] => [
+      { property: 'grid-column', value: full ? '1 / -1' : composePlacement({ start: one.column + 1, span: one.columnSpan, full: false }) },
+      { property: 'grid-row', value: composePlacement({ start: one.row + 1, span: one.rowSpan, full: false }) },
+    ];
     const place = (column: number, row: number): void => {
-      const col = view.column;
-      this.#place([
-        { property: 'grid-column', value: col?.full ? '1 / -1' : composePlacement({ start: column + 1, span: col?.span ?? at?.columnSpan ?? 1, full: false }) },
-        { property: 'grid-row', value: composePlacement({ start: row + 1, span: view.row?.span ?? at?.rowSpan ?? 1, full: false }) },
-      ]);
+      const [me, ...rest] = layout(column, row);
+      this.#place(changesFor(me!, Boolean(col?.full)), rest.map((one) => changesFor(one)));
     };
     const big = view.parentColumns.length > MAP_EXPAND || view.parentRows.length > MAP_EXPAND;
     return html`<div class="half" data-half="item">
@@ -702,7 +798,7 @@ export class HeoGridEditor extends LitElement {
       ${this.expanded ? nothing : this.#renderWarning()}
       <div>
         <div class="lab">
-          Its cell: pick one on the map
+          ${group.length ? `Their cells: pick where it goes, ${group.length === 1 ? 'the other follows' : `the other ${group.length} follow`}` : 'Its cell: pick one on the map'}
           ${placed ? this.#clear('placement', 'its placement', [{ property: 'grid-column', value: '' }, { property: 'grid-row', value: '' }]) : nothing}
           ${big
             ? html`<button class="icon-btn" type="button" data-act="expand-map"
@@ -710,10 +806,13 @@ export class HeoGridEditor extends LitElement {
                 @click=${this.#expand}>${icon('expand', 10)}</button>`
             : nothing}
         </div>
-        ${this.#cutMap(view, at, place)}
-        <p class="hint">${placed ? 'Placed where you said.' : 'Not placed: it takes the next free cell, in order.'}</p>
+        ${this.#cutMap(view, at, place, layout)}
+        <p class="hint">${group.length
+          ? `${plural(group.length + 1, 'element')} selected here: they move together, each keeping its place from the others.`
+          : placed ? 'Placed where you said.' : 'Not placed: it takes the next free cell, in order.'}
+          The bars over the columns and beside the rows select every element in one.</p>
       </div>
-      ${this.expanded ? this.#renderLargeMap(view, place) : nothing}
+      ${this.expanded ? this.#renderLargeMap(view, place, layout) : nothing}
       ${this.#renderPlacement('grid-column', 'Column', view.column, view.columnText, columns, true)}
       ${this.#renderPlacement('grid-row', 'Row', view.row, view.rowText, view.parentRows.length, false)}
       ${this.#pairSegments('justify-self', 'In its cell, across', view.justifySelf, SELF_ALIGN, true)}
@@ -725,6 +824,10 @@ export class HeoGridEditor extends LitElement {
         </div>
       </div>
     </div>`;
+  }
+
+  #selectTrack(of: 'self' | 'parent', axis: GridAxis, index: number): void {
+    this.dispatchEvent(new CustomEvent('grid-select-track', { detail: { of, axis, index }, bubbles: true, composed: true }));
   }
 
   /** One axis of the item's placement: where it starts, and how many tracks it spans. */
@@ -773,53 +876,120 @@ export class HeoGridEditor extends LitElement {
    * The grid drawn as its tracks, columns in proportion, at most MAP_MAX each way inline (all of
    * them in the larger view). With a pick, every cell is a button that places the item there, one
    * more row and column past the grid are drawn to place it in a new one, the other children are
-   * drawn under the cells, and the item over the cells it covers.
+   * drawn under the cells, and the item over the cells it covers. With a select, a thin bar over
+   * each column and beside each row selects every element in it.
    */
   #map(
     columns: number[],
     rows: number[],
     at: GridCell | null,
-    options: { pick?: (column: number, row: number) => void; others?: GridCell[]; large?: boolean } = {},
+    options: {
+      pick?: (column: number, row: number) => void;
+      others?: GridCell[];
+      large?: boolean;
+      /** The box's own map: a strip past its last column and its last row that adds one. */
+      grow?: { column: (() => void) | null; row: (() => void) | null };
+      select?: (axis: GridAxis, index: number) => void;
+      /** The other selected elements, drawn as selected. */
+      selected?: GridCell[];
+      /** Where the item and the selected go for a cell: drawn while that cell is hovered. */
+      drop?: (column: number, row: number) => GridCell[];
+    } = {},
   ): TemplateResult {
-    const { pick, others = [], large = false } = options;
+    const { pick, others = [], large = false, grow, select, selected = [], drop } = options;
     const cap = large ? Infinity : MAP_MAX;
     const cols = (columns.length ? columns : [1]).slice(0, cap);
     const rws = (rows.length ? rows : [1]).slice(0, cap);
     // One more track past the grid, on each axis that is drawn whole: past a cut there is no next one.
-    const ghostColumn = pick && cols.length === Math.max(1, columns.length) ? 1 : 0;
-    const ghostRow = pick && rws.length === Math.max(1, rows.length) ? 1 : 0;
+    const ghostColumn = (pick || grow?.column) && cols.length === Math.max(1, columns.length) ? 1 : 0;
+    const ghostRow = (pick || grow?.row) && rws.length === Math.max(1, rows.length) ? 1 : 0;
+    // The bars take the first row and column of the drawing: every track is one further along.
+    const o = select ? 1 : 0;
+    const bar = large ? 14 : 10;
     // A target's size at least, whatever the track's: 0px tracks are where an item is most often put.
     const min = large ? 44 : 18;
-    const columnsTemplate = [...cols.map((size) => `minmax(${min}px, ${Math.max(0.2, size)}fr)`), ...(ghostColumn ? [`${min}px`] : [])].join(' ');
-    const rowsTemplate = `repeat(${rws.length + ghostRow}, ${large ? 36 : 18}px)`;
+    const columnsTemplate = [
+      ...(o ? [`${bar}px`] : []),
+      ...cols.map((size) => `minmax(${min}px, ${Math.max(0.2, size)}fr)`),
+      ...(ghostColumn ? [`${min}px`] : []),
+    ].join(' ');
+    const rowsTemplate = `${o ? `${bar}px ` : ''}repeat(${rws.length + ghostRow}, ${large ? 36 : 18}px)`;
     const cells: TemplateResult[] = [];
-    for (let row = 0; row < rws.length + ghostRow; row++) {
+    // A track reads as selected when the selection covers it and nothing else in it is left out.
+    const mine = [...(at ? [at] : []), ...selected];
+    const covered = (list: GridCell[], axis: GridAxis, index: number): boolean => list.some((one) => axis === 'column'
+      ? one.column <= index && index < one.column + one.columnSpan
+      : one.row <= index && index < one.row + one.rowSpan);
+    const whole = (axis: GridAxis, index: number): boolean => covered(mine, axis, index) && !covered(others, axis, index);
+    if (select) {
+      cols.forEach((_, column) => cells.push(html`<button type="button" class="head" data-select="column,${column}"
+        aria-pressed=${String(whole('column', column))}
+        style=${`grid-column:${column + 1 + o};grid-row:1`}
+        aria-label=${`Select every element in column ${column + 1}`} title=${`Select every element in column ${column + 1}`}
+        @click=${() => select('column', column)}></button>`));
+      rws.forEach((_, row) => cells.push(html`<button type="button" class="head" data-select="row,${row}"
+        aria-pressed=${String(whole('row', row))}
+        style=${`grid-column:1;grid-row:${row + 1 + o}`}
+        aria-label=${`Select every element in row ${row + 1}`} title=${`Select every element in row ${row + 1}`}
+        @click=${() => select('row', row)}></button>`));
+    }
+    if (!pick) {
+      for (let row = 0; row < rws.length; row++) {
+        for (let column = 0; column < cols.length; column++) cells.push(html`<span class="cell" style=${`grid-column:${column + 1 + o};grid-row:${row + 1 + o}`}></span>`);
+      }
+      // One strip per axis, the whole track long: what it adds is a track, not a cell.
+      if (ghostColumn) {
+        cells.push(html`<button type="button" class="cell ghost" data-grow="column" style=${`grid-column:${cols.length + 1 + o};grid-row:${1 + o} / span ${rws.length}`}
+          aria-label="Add a column" title="Add a column" @click=${() => grow!.column!()}>+</button>`);
+      }
+      if (ghostRow) {
+        cells.push(html`<button type="button" class="cell ghost" data-grow="row" style=${`grid-column:${1 + o} / span ${cols.length};grid-row:${rws.length + 1 + o}`}
+          aria-label="Add a row" title="Add a row" @click=${() => grow!.row!()}>+</button>`);
+      }
+    }
+    for (let row = 0; pick && row < rws.length + ghostRow; row++) {
       for (let column = 0; column < cols.length + ghostColumn; column++) {
-        const where = `grid-column:${column + 1};grid-row:${row + 1}`;
+        const where = `grid-column:${column + 1 + o};grid-row:${row + 1 + o}`;
         const isGhost = column === cols.length || row === rws.length;
         const name = column === cols.length && row === rws.length
           ? `a new column and a new row (${column + 1}, ${row + 1})`
           : column === cols.length ? `a new column ${column + 1}, row ${row + 1}`
             : row === rws.length ? `column ${column + 1}, a new row ${row + 1}` : `column ${column + 1}, row ${row + 1}`;
-        cells.push(pick
-          ? html`<button type="button" class=${isGhost ? 'cell ghost' : 'cell'} style=${where} data-cell=${`${column},${row}`}
-              aria-label=${`Place it in ${name}`} title=${`Place it in ${name}`}
-              @click=${() => pick(column, row)}>${isGhost ? '+' : nothing}</button>`
-          : html`<span class="cell" style=${where}></span>`);
+        cells.push(html`<button type="button" class=${isGhost ? 'cell ghost' : 'cell'} style=${where} data-cell=${`${column},${row}`}
+          aria-label=${`Place it in ${name}`} title=${`Place it in ${name}`}
+          @pointerenter=${() => (this.hover = { column, row })}
+          @focus=${() => (this.hover = { column, row })}
+          @blur=${() => (this.hover = null)}
+          @click=${() => pick(column, row)}>${isGhost ? '+' : nothing}</button>`);
       }
     }
     const area = (one: GridCell): string => {
       const columnSpan = Math.min(one.columnSpan, cols.length - one.column);
       const rowSpan = Math.min(one.rowSpan, rws.length - one.row);
-      return `grid-column:${one.column + 1} / span ${columnSpan};grid-row:${one.row + 1} / span ${rowSpan}`;
+      return `grid-column:${one.column + 1 + o} / span ${columnSpan};grid-row:${one.row + 1 + o} / span ${rowSpan}`;
     };
     const inside = (one: GridCell): boolean => one.column < cols.length && one.row < rws.length;
     const me = at && inside(at) ? html`<span class="me" data-me style=${area(at)}></span>` : nothing;
+    const also = selected.filter(inside).map((one) => html`<span class="me also" data-also style=${area(one)}></span>`);
+    // Up to the new track past the grid, which a drop can land in.
+    const dropArea = (one: GridCell): string | null => {
+      const columnsDrawn = cols.length + ghostColumn;
+      const rowsDrawn = rws.length + ghostRow;
+      if (one.column >= columnsDrawn || one.row >= rowsDrawn) return null;
+      return `grid-column:${one.column + 1 + o} / span ${Math.min(one.columnSpan, columnsDrawn - one.column)};` +
+        `grid-row:${one.row + 1 + o} / span ${Math.min(one.rowSpan, rowsDrawn - one.row)}`;
+    };
+    const drops = pick && drop && this.hover ? drop(this.hover.column, this.hover.row) : [];
+    const dropped = drops.flatMap((one, index) => {
+      const where = dropArea(one);
+      return where ? [html`<span class=${index ? 'drop' : 'drop main'} data-drop=${index ? 'other' : 'main'} style=${where}></span>`] : [];
+    });
     return html`<div class=${large ? 'map large' : 'map'} data-map=${pick ? (large ? 'large' : 'parent') : 'self'}
       aria-label=${pick ? 'Its parent grid' : 'This grid'}
-      role=${pick ? 'group' : 'img'}
-      style=${`grid-template-columns:${columnsTemplate};grid-template-rows:${rowsTemplate}${large ? `;min-width:${(cols.length + ghostColumn) * (min + 4)}px` : ''}`}>
-      ${others.filter(inside).map((one) => html`<span class="other" style=${area(one)}></span>`)}${cells}${me}
+      role=${pick || ghostColumn || ghostRow || select ? 'group' : 'img'}
+      style=${`grid-template-columns:${columnsTemplate};grid-template-rows:${rowsTemplate}${large ? `;min-width:${(cols.length + ghostColumn) * (min + 4) + (o ? bar + 4 : 0)}px` : ''}`}
+      @pointerleave=${() => (this.hover = null)}>
+      ${others.filter(inside).map((one) => html`<span class="other" style=${area(one)}></span>`)}${cells}${also}${me}${dropped}
     </div>`;
   }
 
@@ -828,10 +998,16 @@ export class HeoGridEditor extends LitElement {
    * edge, the bottom for rows and the right for columns, saying how many more there are and opening
    * the larger map. A note under the map said so before, and read as the whole grid being shown.
    */
-  #cutMap(view: GridItemView, at: GridCell | null, place: (column: number, row: number) => void): TemplateResult {
+  #cutMap(view: GridItemView, at: GridCell | null, place: (column: number, row: number) => void, layout: (column: number, row: number) => GridCell[]): TemplateResult {
     const moreColumns = Math.max(0, view.parentColumns.length - MAP_MAX);
     const moreRows = Math.max(0, view.parentRows.length - MAP_MAX);
-    const map = this.#map(view.parentColumns, view.parentRows, at, { pick: place, others: view.others });
+    const map = this.#map(view.parentColumns, view.parentRows, at, {
+      pick: place,
+      others: view.others,
+      selected: at ? view.group : [],
+      drop: layout,
+      select: (axis, index) => this.#selectTrack('parent', axis, index),
+    });
     if (!moreColumns && !moreRows) return map;
     const edge = (axis: 'columns' | 'rows', more: number): TemplateResult => html`<button
       type="button"
@@ -849,7 +1025,7 @@ export class HeoGridEditor extends LitElement {
   }
 
   /** The parent's map at a size where any cell can be aimed at, all its tracks, in a dialog. */
-  #renderLargeMap(view: GridItemView, place: (column: number, row: number) => void): TemplateResult {
+  #renderLargeMap(view: GridItemView, place: (column: number, row: number) => void, layout: (column: number, row: number) => GridCell[]): TemplateResult {
     const at = view.at;
     return html`<dialog
       class="modal"
@@ -869,7 +1045,14 @@ export class HeoGridEditor extends LitElement {
       </header>
       <div class="body">
         ${this.#renderWarning()}
-        ${this.#map(view.parentColumns, view.parentRows, at, { pick: place, others: view.others, large: true })}
+        ${this.#map(view.parentColumns, view.parentRows, at, {
+          pick: place,
+          others: view.others,
+          selected: at ? view.group : [],
+          drop: layout,
+          large: true,
+          select: (axis, index) => this.#selectTrack('parent', axis, index),
+        })}
         <p class="hint">${at
           ? `Now in column ${at.column + 1}, row ${at.row + 1}${at.columnSpan > 1 || at.rowSpan > 1 ? `, spanning ${at.columnSpan} by ${at.rowSpan}` : ''}. `
           : ''}Pick a cell to move it there: it keeps its span. The shaded cells hold the other children; + adds a row or a column.</p>
@@ -896,34 +1079,63 @@ export class HeoGridEditor extends LitElement {
    * columns (or rows, where the parent declares them), which every other row or column gets too.
    * That changes the whole grid for one item, so it waits for "Place it anyway".
    */
-  #place(changes: GridChange[]): void {
+  #place(changes: GridChange[], group: GridChange[][] = []): void {
     const view = this.item;
     const past: string[] = [];
-    for (const change of changes) {
-      const columns = change.property === 'grid-column';
+    // The tracks the parent would need, per list, for "Add a column": null once one cannot be grown.
+    let grow: GridChange[] | null = [];
+    const added: string[] = [];
+    let pastColumns = false;
+    for (const columns of [true, false]) {
+      const property = columns ? 'grid-column' : 'grid-row';
       const limit = columns ? view?.explicitColumns ?? null : view?.explicitRows ?? null;
-      if (!limit || (change.property !== 'grid-column' && change.property !== 'grid-row')) continue;
-      const { start, end } = splitGridLine(change.value || 'auto');
-      const placement = parsePlacement(start, end);
-      if (!placement || placement.full || placement.start === null) continue;
-      const last = placement.start + placement.span - 1;
-      if (last <= limit) continue;
+      if (!limit) continue;
+      // The furthest the item, or any element moved with it, reaches on this axis.
+      let far: { last: number; span: number } | null = null;
+      for (const change of [changes, ...group].flat()) {
+        if (change.property !== property) continue;
+        const { start, end } = splitGridLine(change.value || 'auto');
+        const placement = parsePlacement(start, end);
+        if (!placement || placement.full || placement.start === null) continue;
+        const last = placement.start + placement.span - 1;
+        if (!far || last > far.last) far = { last, span: placement.span };
+      }
+      if (!far || far.last <= limit) continue;
+      const last = far.last;
       const what = columns ? 'column' : 'row';
-      past.push(placement.span > 1
-        ? `It would span to ${what} ${last}, past the ${limit} ${what}s ${view!.parentLabel} ${columns ? 'has' : 'declares'}.`
+      if (columns) pastColumns = true;
+      const part = columns ? view!.parentTracks.columns : view!.parentTracks.rows;
+      const tracks = part.via ? null : parseTracks(part.value);
+      if (grow && tracks?.mode === 'list') {
+        const size = tracks.tracks[tracks.tracks.length - 1] ?? (columns ? '1fr' : 'auto');
+        const next = tracks.tracks.length ? [...tracks.tracks] : Array.from({ length: limit }, () => size);
+        while (next.length < last) next.push(size);
+        grow.push({ property: `grid-template-${what}s`, value: composeTracks({ mode: 'list', tracks: next }) });
+        added.push(plural(last - limit, what));
+      } else grow = null;
+      const who = group.length ? 'They' : 'It';
+      past.push(far.span > 1 || group.length
+        ? `${who} would ${far.span > 1 ? 'span' : 'reach'} to ${what} ${last}, past the ${limit} ${what}s ${view!.parentLabel} ${columns ? 'has' : 'declares'}.`
         : `${what === 'column' ? 'Column' : 'Row'} ${last} is past the ${limit} ${what}s ${view!.parentLabel} ${columns ? 'has' : 'declares'}.`);
     }
     if (!past.length) {
       this.pending = null;
-      this.#emit('grid-change', changes);
+      this.#emitPlace(changes, group);
       return;
     }
     // What was being typed (a start line) previews on the page: it goes back until confirmed.
     this.dispatchEvent(new CustomEvent('grid-revert', { bubbles: true, composed: true }));
     this.pending = {
       changes,
-      message: `${past.join(' ')} The grid adds tracks to fit it, and every other ${changes.some((one) => one.property === 'grid-column') ? 'row gets the new columns' : 'column gets the new rows'}, which changes the layout of all its children.`,
+      group,
+      grow: grow?.length ? { parent: grow, label: `Add ${added.join(' and ')} to ${view!.parentLabel}` } : null,
+      message: `${past.join(' ')} The grid adds tracks to fit ${group.length ? 'them' : 'it'}, and every other ${pastColumns ? 'row gets the new columns' : 'column gets the new rows'}, which changes the layout of all its children.`,
     };
+  }
+
+  /** A placement: the item's changes, and one list per other selected element moved with it. */
+  #emitPlace(changes: GridChange[], group: GridChange[][]): void {
+    this.dispatchEvent(new CustomEvent('grid-change', { detail: { changes, group }, bubbles: true, composed: true }));
   }
 
   #renderWarning(): TemplateResult | typeof nothing {
@@ -932,10 +1144,22 @@ export class HeoGridEditor extends LitElement {
     return html`<div class="warn" role="alert" data-warning="past-grid">
       <span class="msg">${icon('alert', 12)}<span>${pending.message}</span></span>
       <span class="acts">
-        <button type="button" class="go" data-act="place-anyway" @click=${() => {
+        ${pending.grow
+          ? html`<button type="button" class="go" data-act="add-tracks"
+              title="Declare the new tracks on the parent, then place it in them: one step"
+              @click=${() => {
+                this.pending = null;
+                this.dispatchEvent(new CustomEvent('grid-grow', {
+                  detail: { parent: pending.grow!.parent, changes: pending.changes, group: pending.group, label: pending.grow!.label },
+                  bubbles: true,
+                  composed: true,
+                }));
+              }}>${pending.grow.label}</button>`
+          : nothing}
+        <button type="button" class=${pending.grow ? '' : 'go'} data-act="place-anyway" @click=${() => {
           this.pending = null;
-          this.#emit('grid-change', pending.changes);
-        }}>Place it anyway</button>
+          this.#emitPlace(pending.changes, pending.group);
+        }}>Place ${pending.group.length ? 'them' : 'it'} anyway</button>
         <button type="button" data-act="cancel-place" @click=${() => {
           this.pending = null;
         }}>Cancel</button>

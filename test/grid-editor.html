@@ -9,9 +9,12 @@
     #pi writes justify-items as a longhand. #named names its lines; #tpl writes grid-template.
     #g is a three-column grid from a rule; #c2 its second child, #c4 a grid inside it.
     #wide declares seven auto columns and has two children, so five of its columns are 0px wide.
+    #grow is a two-column grid from a rule (.two); #gi its first child, #fx a flex box in it.
+    #fit has as many columns as fit, which the editor does not count.
   -->
   <style id="site">
     .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: 600px; }
+    .two { display: grid; grid-template-columns: 1fr 1fr; width: 400px; }
   </style>
 </head>
 
@@ -32,6 +35,19 @@
   <div id="wide" style="display: grid; grid-template-columns: repeat(7, auto); width: 600px">
     <div id="w1">w1</div>
     <div id="w2">w2</div>
+  </div>
+  <div class="two" id="grow">
+    <div id="gi">gi</div>
+    <div id="fx" style="display: flex"><span>f1</span><span>f2</span></div>
+  </div>
+  <div id="sq" style="display: grid; grid-template-columns: 100px 100px"><span>s1</span></div>
+  <div id="fit" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); width: 300px"><div id="fi">fi</div></div>
+  <div id="tg" style="display: grid; grid-template-columns: repeat(3, 60px)">
+    <div id="p1">p1</div><div id="p2">p2</div><div id="p3">p3</div>
+    <div id="p4">p4</div><div id="p5">p5</div><div id="p6">p6</div>
+  </div>
+  <div id="pl" style="display: grid; grid-template-columns: 1fr 1fr; width: 200px">
+    <div id="q1">q1</div><div id="q2" style="grid-column: 1">q2</div>
   </div>
   <pre id="progress">start</pre>
   <pre id="out">pending</pre>
@@ -200,7 +216,8 @@
             /From row/.test(ed()?.querySelector('[data-placement="grid-row"]')?.textContent ?? ''),
           aSmallGridHasNoLargerMap: !ed()?.querySelector('[data-act="expand-map"]'),
           // Auto-placed, so grid-column says auto: where it is comes from measuring it.
-          itIsDrawnWhereItIs: /grid-column:2 \/ span 1/.test(me()) && /grid-row:1 \/ span 1/.test(me()),
+          // One further along each way: the select bars are the drawing's first row and column.
+          itIsDrawnWhereItIs: /grid-column:3 \/ span 1/.test(me()) && /grid-row:2 \/ span 1/.test(me()),
           inItsParentHasNoRowsOfTheElements: !Array.from(card('child')?.querySelectorAll('.row[data-property]') ?? [])
             .some((row) => !row.closest('.onparent')),
         };
@@ -208,7 +225,7 @@
         await click('[data-map="parent"] button[data-cell="0,1"]');
         results.item.pickingACellPlacesItThere = cs('c2').gridColumnStart === '1' && cs('c2').gridRowStart === '2';
         results.item.inOneUndoStep = engine.history.size === depth + 1;
-        results.item.andTheMapFollows = /grid-column:1 \/ span 1/.test(me()) && /grid-row:2 \/ span 1/.test(me());
+        results.item.andTheMapFollows = /grid-column:2 \/ span 1/.test(me()) && /grid-row:3 \/ span 1/.test(me());
         await click('[data-stepper="grid-column"] button[aria-label="Span one more column"]');
         results.item.spanningWritesASpan = $('c2').style.gridColumn.replace(/\s+/g, ' ') === '1 / span 2';
         await click('[data-placement="grid-column"] [data-act="full"]');
@@ -264,7 +281,7 @@
         await done();
         results.large.pickingInItPlaces = cs('w2').gridColumnStart === '6';
         results.large.andItStaysOpen = Boolean(dialog()?.open) &&
-          /grid-column:6 \/ span 1/.test(dialog()?.querySelector('[data-me]')?.getAttribute('style') ?? '');
+          /grid-column:7 \/ span 1/.test(dialog()?.querySelector('[data-me]')?.getAttribute('style') ?? '');
         dialog().querySelector('[data-map="large"] button[data-cell="7,0"]').click();
         await settle();
         results.large.theWarningIsInTheLargerMapToo = Boolean(dialog()?.querySelector('[data-warning="past-grid"]')) &&
@@ -293,7 +310,7 @@
             ed().querySelector('[data-map="parent"]').getBoundingClientRect().bottom - 1,
           andNoColumnEdge: !more('columns'),
           // No empty band under the twelfth row: the new-row track is not drawn past a cut.
-          withNoEmptyRowUnderIt: ed().querySelector('[data-map="parent"]').getBoundingClientRect().height <= 12 * 18 + 11 * 3 + 10,
+          withNoEmptyRowUnderIt: ed().querySelector('[data-map="parent"]').getBoundingClientRect().height <= 10 + 3 + 12 * 18 + 11 * 3 + 10,
           theEdgeSaysRows: /\+3 rows/.test(more('rows')?.textContent ?? ''),
         };
         await click('[data-act="more-rows"]');
@@ -304,6 +321,146 @@
         await select('b1');
         results.cut.fifteenColumnsHaveTheEdgeOnTheRight = /\+3/.test(more('columns')?.textContent ?? '') && !more('rows') &&
           more('columns').getBoundingClientRect().left >= ed().querySelector('[data-map="parent"]').getBoundingClientRect().right - 1;
+
+        /* ---- The box's own map adds a column or a row ---- */
+        progress.textContent = 'grow-self';
+        await select('sq');
+        const strip = (axis) => ed()?.querySelector(`[data-half="container"] [data-map="self"] button[data-grow="${axis}"]`);
+        results.growSelf = { itsMapHasAStripPerAxis: Boolean(strip('column')) && Boolean(strip('row')) };
+        depth = engine.history.size;
+        strip('column').click();
+        await done();
+        // The last size again, as the stepper's +: 100px, not 1fr.
+        results.growSelf.theColumnStripAddsOneLikeTheLast = $('sq').style.gridTemplateColumns === 'repeat(3, 100px)';
+        results.growSelf.asOneStep = engine.history.size === depth + 1;
+        strip('row').click();
+        await done();
+        // No rows declared: the one it draws plus one, so the first press does not collapse it.
+        results.growSelf.theRowStripStartsFromTheRowsItDraws = $('sq').style.gridTemplateRows === 'repeat(2, auto)';
+        await select('fit');
+        results.growSelf.asManyAsFitHasNoColumnStrip = !strip('column') && Boolean(strip('row'));
+
+        /* ---- An item placed past its parent's grid can add the tracks to it ---- */
+        progress.textContent = 'grow-parent';
+        await select('gi');
+        await click('[data-map="parent"] button[data-cell="2,0"]');
+        const add = () => ed()?.querySelector('[data-warning="past-grid"] [data-act="add-tracks"]');
+        results.growParent = {
+          aNewColumnOffersToAddIt: /Add 1 column to div#grow/.test(add()?.textContent ?? ''),
+          andPlaceItAnywayStays: Boolean(ed()?.querySelector('[data-act="place-anyway"]')),
+          withNothingWrittenYet: !$('grow').getAttribute('style') && cs('gi').gridColumnStart === 'auto',
+        };
+        depth = engine.history.size;
+        const rule = Array.from(document.getElementById('site').sheet.cssRules).find((one) => one.selectorText === '.two');
+        add().click();
+        await done();
+        results.growParent.theParentGetsTheColumnWhereItDeclaresThem = rule.style.gridTemplateColumns.replace(/\s+/g, ' ') === 'repeat(3, 1fr)' &&
+          !$('grow').style.gridTemplateColumns;
+        results.growParent.andTheItemIsPlacedInIt = cs('gi').gridColumnStart === '3' && cs('gi').gridRowStart === '1';
+        results.growParent.inOneUndoStep = engine.history.size === depth + 1;
+        results.growParent.theWarningIsGone = !ed()?.querySelector('[data-warning="past-grid"]');
+        engine.undo();
+        await settle();
+        results.growParent.oneUndoTakesBothBack = rule.style.gridTemplateColumns.replace(/\s+/g, ' ') === '1fr 1fr' &&
+          cs('gi').gridColumnStart === 'auto';
+        // Span past the grid by two: both columns at once.
+        await select('gi');
+        await click('[data-map="parent"] button[data-cell="1,0"]');
+        await click('[data-stepper="grid-column"] button[aria-label="Span one more column"]');
+        results.growParent.aSpanPastItAddsWhatItNeeds = /Add 1 column/.test(add()?.textContent ?? '');
+        await click('[data-act="cancel-place"]');
+        await select('fi');
+        await click('[data-map="parent"] button[data-cell="3,0"]');
+        results.growParent.aParentOfAsManyAsFitOnlyAsks = Boolean(ed()?.querySelector('[data-warning="past-grid"]')) && !add();
+        await click('[data-act="cancel-place"]');
+
+        /* ---- A whole row or column, selected from a map, and shown as selected ---- */
+        progress.textContent = 'tracks-select';
+        const ids = () => engine.selection.map((one) => one.id).join(',');
+        const pmap = () => ed()?.querySelector('[data-map="parent"]');
+        const bar = (axis, index) => pmap()?.querySelector(`[data-select="${axis},${index}"]`);
+        const placeOf = (id) => `${cs(id).gridColumnStart}/${cs(id).gridRowStart}`;
+        await select('p2');
+        results.trackSelect = {
+          // Asked to go: the per-track Select all / Duplicate / Paste beside buttons.
+          noTrackButtonsInTheCard: !ed()?.querySelector('[data-track]') && !/Duplicate|Paste beside/.test(ed()?.textContent ?? ''),
+          aSingleItemPressesNoBar: !pmap().querySelector('[data-select][aria-pressed="true"]'),
+        };
+        // From the box's own map: the bar beside its second row.
+        await select('tg');
+        ed().querySelector('[data-map="self"] [data-select="row,1"]').click();
+        await settle();
+        results.trackSelect.theBarBesideARowOnTheBoxsMapSelectsIt = ids() === 'p4,p5,p6';
+        // From the parent's map in an item's card: the bar over its third column.
+        await select('p1');
+        bar('column', 2).click();
+        await settle();
+        await open('grid');
+        results.trackSelect.theBarOverAColumnOnTheParentsMapSelectsIt = ids() === 'p3,p6';
+        results.trackSelect.theColumnIsDrawnAsSelected = pmap()?.querySelectorAll('[data-me]').length === 1 &&
+          pmap()?.querySelectorAll('[data-also]').length === 1 && /grid-column:4 \/ span 1;grid-row:3/.test(pmap().querySelector('[data-also]').getAttribute('style'));
+        results.trackSelect.andItsBarIsPressed = bar('column', 2)?.getAttribute('aria-pressed') === 'true' &&
+          bar('column', 1)?.getAttribute('aria-pressed') === 'false' && bar('row', 0)?.getAttribute('aria-pressed') === 'false';
+        // The selection ring: a 2px inset accent, on the item and on the others.
+        results.trackSelect.theSelectedCellsHaveAThickerRing = /0px 0px 0px 2px inset/.test(getComputedStyle(pmap().querySelector('[data-also]')).boxShadow) &&
+          /0px 0px 0px 2px inset/.test(getComputedStyle(pmap().querySelector('[data-me]')).boxShadow);
+
+        /* ---- Picked by hand, two items show on the map, preview where they go, and move together ---- */
+        progress.textContent = 'tracks-group';
+        api.select($('p1'));
+        engine.toggleSelection($('p4'));
+        await settle();
+        await open('grid');
+        results.group = {
+          aShiftPickedPairIsDrawnAsSelected: pmap()?.querySelectorAll('[data-also]').length === 1 &&
+            /grid-column:2 \/ span 1;grid-row:3/.test(pmap().querySelector('[data-also]').getAttribute('style')),
+          theirColumnReadsAsSelected: bar('column', 0)?.getAttribute('aria-pressed') === 'true',
+        };
+        const cell = (at) => pmap().querySelector(`button[data-cell="${at}"]`);
+        cell('2,0').dispatchEvent(new PointerEvent('pointerenter'));
+        await settle();
+        const drops = () => Array.from(pmap()?.querySelectorAll('[data-drop]') ?? []);
+        results.group.hoveringACellPreviewsBoth = drops().length === 2 &&
+          drops()[0].dataset.drop === 'main' && /grid-column:4 \/ span 1;grid-row:2/.test(drops()[0].getAttribute('style')) &&
+          drops()[1].dataset.drop === 'other' && /grid-column:4 \/ span 1;grid-row:3/.test(drops()[1].getAttribute('style'));
+        results.group.theMainOneIsFilled = getComputedStyle(drops()[0]).backgroundColor !== getComputedStyle(drops()[1]).backgroundColor;
+        pmap().dispatchEvent(new PointerEvent('pointerleave'));
+        await settle();
+        results.group.leavingTheMapClearsIt = drops().length === 0;
+        depth = engine.history.size;
+        await click('[data-map="parent"] button[data-cell="2,0"]');
+        // Kept a column: one above the other, not both in the picked cell.
+        results.group.pickingACellMovesBothKeepingTheirRows = placeOf('p1') === '3/1' && placeOf('p4') === '3/2';
+        results.group.inOneUndoStep = engine.history.size === depth + 1;
+        engine.undo();
+        await settle();
+        results.group.oneUndoPutsBothBack = !$('p1').getAttribute('style') && !$('p4').getAttribute('style');
+        // Past the grid, for any of them: asked first, and the tracks offered cover the furthest.
+        api.select($('p1'));
+        engine.toggleSelection($('p2'));
+        await settle();
+        await open('grid');
+        await click('[data-map="parent"] button[data-cell="2,0"]');
+        results.group.pastTheGridForTheOtherAsksFirst = /They would reach to column 4/.test(ed()?.querySelector('[data-warning="past-grid"]')?.textContent ?? '') &&
+          /Add 1 column/.test(ed()?.querySelector('[data-act="add-tracks"]')?.textContent ?? '') && !$('p1').getAttribute('style');
+        await click('[data-act="cancel-place"]');
+        // Never before the first line: p2 the item, p1 left of it; picked at column 1, p1 cannot go to 0.
+        api.select($('p2'));
+        engine.toggleSelection($('p1'));
+        await settle();
+        await open('grid');
+        await click('[data-map="parent"] button[data-cell="0,1"]');
+        results.group.theOffsetStopsAtTheFirstLine = placeOf('p1') === '1/2' && placeOf('p2') === '2/2';
+        engine.undo();
+        await settle();
+
+        /* ---- A flex box in a grid: the Flex card and the Grid card ---- */
+        progress.textContent = 'flex-in-grid';
+        api.select($('fx'));
+        await settle();
+        results.flexInGrid = { bothCardsShow: Boolean(card('flex')) && Boolean(card('grid')) };
+        await open('grid');
+        results.flexInGrid.theGridCardHasItsCell = Boolean(half('item')) && !half('container');
 
         /* ---- A grid in a grid: both halves ---- */
         await select('c4');

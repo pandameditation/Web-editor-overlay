@@ -4577,6 +4577,30 @@ export class EditorEngine {
    * built, then wound back, and committed as one command that replays them in order.
    */
   #asOneEntry(label: string, run: () => void): void {
+    // Inside another batch, its writes are already that batch's: one more layer would end it early.
+    if (this.#batching) {
+      run();
+      return;
+    }
+    this.#batching = true;
+    try {
+      this.#collectAsOne(label, run);
+    } finally {
+      this.#batching = false;
+    }
+  }
+
+  #batching = false;
+
+  /**
+   * Several writes, to any elements, as one undo entry: the Grid card adds a parent's tracks and
+   * places the item in them, and one undo takes both back.
+   */
+  asOneEntry(label: string, run: () => void): void {
+    this.#asOneEntry(label, run);
+  }
+
+  #collectAsOne(label: string, run: () => void): void {
     const commands: Command[] = [];
     const history = this.history;
     const commit = (command: Command): boolean => {
@@ -6529,12 +6553,7 @@ export class EditorEngine {
       this.duplicate(roots[0]);
       return;
     }
-    const runs: HTMLElement[][] = [];
-    for (const root of roots) {
-      const run = runs.at(-1);
-      if (run && run.at(-1)!.nextElementSibling === root) run.push(root);
-      else runs.push([root]);
-    }
+    const runs = this.#runsOf(roots);
     const copies = runs.map((run) => run.map((el) => copyOfElement(el)));
     const command = insertNodeRuns(
       runs.map((run, i) => ({ reference: run.at(-1)!, nodes: copies[i] })),
@@ -6550,6 +6569,27 @@ export class EditorEngine {
       label: 'Undo',
       run: () => this.undo(),
     });
+  }
+
+  /** Elements in runs of next element siblings, in document order (the shape a duplicate keeps). */
+  #runsOf(roots: readonly HTMLElement[]): HTMLElement[][] {
+    const runs: HTMLElement[][] = [];
+    for (const root of roots) {
+      const run = runs.at(-1);
+      if (run && run.at(-1)!.nextElementSibling === root) run.push(root);
+      else runs.push([root]);
+    }
+    return runs;
+  }
+
+  /**
+   * Select these elements, all of them, the first as the primary (the Grid card selects a row or
+   * a column of a grid this way). Only selectable, changeable elements join a set of several.
+   */
+  selectElements(els: readonly HTMLElement[]): void {
+    const nodes = inDocumentOrder([...new Set(els)].filter((el) => el.isConnected && isSelectable(el)));
+    if (!nodes.length) return;
+    this.#selectNodes(nodes);
   }
 
   /**

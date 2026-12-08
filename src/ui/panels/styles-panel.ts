@@ -100,7 +100,7 @@ import '../controls/flex-editor.js';
 import type { FlexContainerView, FlexFieldSpec, FlexItemView, FlexPart } from '../controls/flex-editor.js';
 import { composeFlex, composeFlexFlow, parseFlex, parseFlexFlow, tokens } from '../../core/flex.js';
 import '../controls/grid-editor.js';
-import type { GridCell, GridChange, GridContainerView, GridItemView } from '../controls/grid-editor.js';
+import type { GridAxis, GridCell, GridChange, GridContainerView, GridItemView } from '../controls/grid-editor.js';
 import { composePair, parsePlacement, parseTracks, splitGridLine, type GridPlacement } from '../../core/grid.js';
 import '../controls/border-editor.js';
 import type { BorderFieldSpec, EdgeView, LineView } from '../controls/border-editor.js';
@@ -327,6 +327,24 @@ function gridCellOf(el: HTMLElement, parent: HTMLElement): GridCell | null {
   const y = along(rows, Number.parseFloat(style.rowGap) || 0, top, me.top, me.bottom);
   return x && y ? { column: x[0], columnSpan: x[1], row: y[0], rowSpan: y[1] } : null;
 }
+/** The elements a grid has in one column or row, measured: what a bar on its map selects. */
+function gridTrackMembers(grid: HTMLElement, axis: GridAxis, index: number): HTMLElement[] {
+  return gridChildrenOf(grid).filter((child) => {
+    const cell = gridCellOf(child, grid);
+    if (!cell) return false;
+    const start = axis === 'column' ? cell.column : cell.row;
+    const span = axis === 'column' ? cell.columnSpan : cell.rowSpan;
+    return start <= index && index < start + span;
+  });
+}
+
+/** Where a grid's own declaration of a property is written: where it declares it, else its style attribute. */
+function gridDeclarationDest(grid: HTMLElement, model: ElementModel, property: string): AddDestination {
+  const winner = model.cascade(property).applying[0];
+  const target: WriteTarget = winner && !winner.via ? targetOf(winner, grid) : { kind: 'inline', element: grid };
+  return { kind: 'target', target };
+}
+
 const isFlexDisplay = (display: string): boolean => /\bflex\b|inline-flex/.test(display);
 const isGridDisplay = (display: string): boolean => /\bgrid\b|inline-grid/.test(display);
 const OFFSET_PROPERTIES = ['top', 'right', 'bottom', 'left'];
@@ -2409,9 +2427,9 @@ export class HeoStylesPanel extends HeoElement {
       part(property, declared(property, shorthand, (value) => pairOf(value)[index]));
     const sizes = (text: string): number[] => text.split(/\s+/).map((one) => Number.parseFloat(one)).filter((one) => Number.isFinite(one));
     /** A track list as declared; through grid-template or grid, the shorthand's name, to say so. */
-    const tracksPart = (property: string): FlexPart => {
-      const winner = model.cascade(property, ctx).applying[0];
-      const computedText = computed.getPropertyValue(property).trim();
+    const tracksPart = (property: string, of = model, style = computed, at: typeof ctx | undefined = ctx): FlexPart => {
+      const winner = of.cascade(property, at).applying[0];
+      const computedText = style.getPropertyValue(property).trim();
       if (!winner) return { value: '', computed: computedText };
       return winner.via ? { value: '', computed: computedText, via: winner.via } : { value: winner.value, computed: computedText };
     };
@@ -2431,6 +2449,19 @@ export class HeoStylesPanel extends HeoElement {
       }
       : null;
     let itemView: GridItemView | null = null;
+    const parentModel = item ? this.editor.elementModel(layoutParent!) : null;
+    // The others selected in the same grid, measured: drawn as selected, and moved with the item.
+    const groupMembers: HTMLElement[] = [];
+    const groupCells: GridCell[] = [];
+    if (item) {
+      for (const member of this.editor.selection) {
+        if (member === el || layoutParentOf(member) !== layoutParent) continue;
+        const cell = gridCellOf(member, layoutParent!);
+        if (!cell) continue;
+        groupMembers.push(member);
+        groupCells.push(cell);
+      }
+    }
     if (item) {
       const parentStyle = getComputedStyle(layoutParent!);
       const axis = (name: 'column' | 'row'): { placement: GridPlacement | null; text: string } => {
@@ -2454,8 +2485,15 @@ export class HeoStylesPanel extends HeoElement {
         parentColumns: sizes(parentStyle.gridTemplateColumns),
         parentRows: sizes(parentStyle.gridTemplateRows),
         at: gridCellOf(el, layoutParent!),
-        others: gridChildrenOf(layoutParent!).filter((one) => one !== el).flatMap((one) => gridCellOf(one, layoutParent!) ?? []),
-        ...explicitGridOf(this.editor.elementModel(layoutParent!), parentStyle),
+        others: gridChildrenOf(layoutParent!).filter((one) => one !== el && !groupMembers.includes(one))
+          .flatMap((one) => gridCellOf(one, layoutParent!) ?? []),
+        ...explicitGridOf(parentModel!, parentStyle),
+        // Read as explicitGridOf reads them, at the base: the parent is not the scope being edited.
+        parentTracks: {
+          columns: tracksPart('grid-template-columns', parentModel!, parentStyle, undefined),
+          rows: tracksPart('grid-template-rows', parentModel!, parentStyle, undefined),
+        },
+        group: groupCells,
         parentLabel: labelFor(layoutParent!),
         label: labelFor(el),
       };
@@ -2516,15 +2554,57 @@ export class HeoStylesPanel extends HeoElement {
         : []),
     ].filter((property) => hits.includes(property));
 
-    type Changes = CustomEvent<{ changes: GridChange[] }>;
+    type Changes = CustomEvent<{ changes: GridChange[]; group?: GridChange[][] }>;
+    /*
+     * A placement: the item's through the card's own writes (its scope), and each other selected
+     * element's where that element declares its placement, else its style attribute. With the
+     * parent's new tracks first when there are any. One undo step for all of it.
+     */
+    const placeAll = (changes: GridChange[], group: GridChange[][] = [], label?: string, first?: () => void): void => {
+      if (!group.length && !first) {
+        edits.commit(changes);
+        return;
+      }
+      const named = label ?? `Move ${group.length + 1} elements in ${labelFor(layoutParent!)}`;
+      this.editor.asOneEntry(named, () => {
+        first?.();
+        edits.commit(changes);
+        group.forEach((list, index) => {
+          const member = groupMembers[index];
+          if (!member?.isConnected) return;
+          const model = this.editor.elementModel(member);
+          this.editor.writeDeclarationsTo(
+            list.map(({ property, value }) => ({ dest: gridDeclarationDest(member, model, property), property, value })),
+            named,
+            member,
+          );
+        });
+      });
+    };
     return html`
       <heo-grid-editor
         .container=${containerView}
         .item=${itemView}
         .fields=${fields}
         @grid-input=${(event: Changes) => edits.preview(event.detail.changes)}
-        @grid-change=${(event: Changes) => edits.commit(event.detail.changes)}
+        @grid-change=${(event: Changes) => placeAll(event.detail.changes, event.detail.group)}
         @grid-revert=${() => this.editor.cancelPreview()}
+        @grid-grow=${(event: CustomEvent<{ parent: GridChange[]; changes: GridChange[]; group: GridChange[][]; label: string }>) => {
+          const parent = layoutParent;
+          if (!parent || !parentModel) return;
+          /*
+           * The parent's tracks go where it declares them, or in its style attribute when it
+           * declares none; then the item is placed as any pick is. One undo step for both, so an
+           * undo does not leave the item past a grid that no longer has its column.
+           */
+          const writes = event.detail.parent.map(({ property, value }) => ({ dest: gridDeclarationDest(parent, parentModel, property), property, value }));
+          placeAll(event.detail.changes, event.detail.group, event.detail.label, () => this.editor.writeDeclarationsTo(writes, event.detail.label, parent));
+        }}
+        @grid-select-track=${(event: CustomEvent<{ of: 'self' | 'parent'; axis: GridAxis; index: number }>) => {
+          const grid = event.detail.of === 'self' ? el : layoutParent;
+          if (!grid) return;
+          this.editor.selectElements(gridTrackMembers(grid, event.detail.axis, event.detail.index));
+        }}
         @select-parent=${() => layoutParent && this.editor.select(layoutParent)}
         @hover-parent=${(event: CustomEvent<{ on: boolean }>) => this.editor.hover(event.detail.on ? layoutParent : null)}
       ></heo-grid-editor>

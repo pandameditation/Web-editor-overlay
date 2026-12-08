@@ -2853,6 +2853,23 @@
       await wait(160);
       check('includeAllClearsEveryDrop', () =>
         changeRows().every((row) => !row.classList.contains('dropped')));
+      // The 16px box was the only target: the row's text toggles it too, as a label would.
+      saveDialog().shadowRoot.querySelectorAll('.tabs .tab')[0].dispatchEvent(
+        new MouseEvent('click', { bubbles: true, composed: true }));
+      await wait(160);
+      changeRows()[0].querySelector('.summary').dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+      await wait(160);
+      check('clickingTheRowsTextDropsIt', () =>
+        changeRows()[0].classList.contains('dropped') && changeRows()[0].querySelector('.pick').getAttribute('aria-checked') === 'false');
+      changeRows()[0].querySelector('.kind').dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+      await wait(160);
+      check('andClickingItAgainPutsItBack', () => !changeRows()[0].classList.contains('dropped'));
+      // The box itself still toggles once, not twice (its click bubbling to the row).
+      changeRows()[0].querySelector('.pick').dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+      await wait(160);
+      check('theBoxStillTogglesOnce', () => changeRows()[0].classList.contains('dropped'));
+      engine.includeAllChanges();
+      await wait(160);
 
       engine.closeSavePreview();
       await wait(200);

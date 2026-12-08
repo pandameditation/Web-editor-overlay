@@ -189,8 +189,13 @@ export class HeoSaveDialog extends HeoElement {
         border-color: var(--heo-accent);
         background: var(--heo-accent);
       }
-      .change .pick:hover {
+      .change .pick:hover,
+      .change:hover .pick {
         border-color: var(--heo-accent);
+      }
+      /* The whole row toggles, as a label does: the 16px box was the only target. */
+      .change {
+        cursor: pointer;
       }
       .change .pick:focus-visible {
         outline: 2px solid var(--heo-focus-ring);
@@ -2484,7 +2489,18 @@ export class HeoSaveDialog extends HeoElement {
         <h3>${icon(file === 'Matched by selector' ? 'search' : 'code', 12)} ${file}</h3>
         ${entries.map((record) => {
         const included = !excluded.has(record.id);
-        return html`<div class=${`change${included ? '' : ' dropped'}`}>
+        return html`<div
+            class=${`change${included ? '' : ' dropped'}`}
+            data-change=${record.id}
+            @click=${(event: MouseEvent) => {
+              // The box handles its own click; a drag that selected text (to copy a value) is not a toggle.
+              if ((event.target as Element).closest('.pick')) return;
+              const root = this.renderRoot as ShadowRoot & { getSelection?: () => Selection | null };
+              const selection = root.getSelection?.() ?? getSelection();
+              if (selection && !selection.isCollapsed && selection.toString().trim()) return;
+              this.editor.setChangeIncluded(record.id, !included);
+            }}
+          >
             <button
               class="pick"
               type="button"

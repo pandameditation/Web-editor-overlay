@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PROTOTYPE: where a multi-selection's change is written</title>
+  <!--
+    PROTOTYPE, throwaway. Three variants of the modal that asks where a change to several selected
+    elements goes (a group move in the Grid card writes grid-column, grid-row per element; a
+    place-self picked writes one value on all). Switch variants with the bottom bar or the arrow
+    keys, and the case with the chips at the top. Static: nothing here is wired to the engine.
+
+    The page in the story: a grid div#tg; selected div#p1 (.card), div#p4 (.card .featured),
+    div#p7 (no class). .card styles 6 elements, 3 of them not selected. .card.featured declares
+    place-self: start, so .card loses to it on #p4.
+  -->
+  <style>
+    :root {
+      --heo-accent: #6366f1;
+      --heo-accent-ink: #fff;
+      --heo-accent-soft: color-mix(in oklab, var(--heo-accent) 18%, transparent);
+      --heo-accent-line: color-mix(in oklab, var(--heo-accent) 55%, transparent);
+      --heo-bg: oklch(19% 0.014 265);
+      --heo-raised: oklch(23.5% 0.016 265);
+      --heo-sunken: oklch(16% 0.012 265);
+      --heo-hover: oklch(28% 0.018 265);
+      --heo-text: oklch(96% 0.005 265);
+      --heo-text-dim: oklch(74% 0.012 265);
+      --heo-text-faint: oklch(68% 0.014 265);
+      --heo-line: oklch(100% 0 0 / 9%);
+      --heo-line-strong: oklch(100% 0 0 / 16%);
+      --heo-focus-ring: color-mix(in oklab, var(--heo-accent) 60%, white);
+      --heo-accent-text: var(--heo-focus-ring);
+      --heo-success: oklch(74% 0.15 155);
+      --heo-warn: oklch(80% 0.14 85);
+      --heo-shared: oklch(76% 0.13 55);
+      --heo-size: oklch(84% 0.12 150);
+      --heo-size-bg: oklch(30% 0.06 150);
+      --heo-r-sm: 7px;
+      --heo-r-md: 10px;
+      --heo-r-lg: 14px;
+      --heo-shadow-lg: 0 24px 60px -12px oklch(0% 0 0 / 60%), 0 6px 16px oklch(0% 0 0 / 30%);
+      --heo-font: 'Inter var', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+      --heo-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: #f4f5f8;
+      color: var(--heo-text);
+      font: 12px var(--heo-font);
+    }
+    /* The page behind, and the dialog's backdrop (the large grid map's). */
+    .page {
+      position: fixed;
+      inset: 0;
+      padding: 40px;
+      color: #222;
+      font: 14px system-ui;
+    }
+    .page .tg { display: grid; grid-template-columns: repeat(3, 120px); gap: 8px; }
+    .page .tg div { padding: 18px; border-radius: 8px; background: #fff; box-shadow: 0 1px 2px #0002; }
+    .page .tg div.sel { outline: 2px solid var(--heo-accent); }
+    .backdrop {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 24px 24px 80px;
+      background: oklch(12% 0.01 265 / 62%);
+      backdrop-filter: blur(3px);
+      overflow: auto;
+    }
+    .case {
+      position: fixed;
+      top: 14px;
+      left: 50%;
+      translate: -50% 0;
+      z-index: 5;
+      display: flex;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 99px;
+      background: #111;
+      box-shadow: 0 4px 14px #0006;
+    }
+    .case button {
+      height: 26px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 99px;
+      background: transparent;
+      color: #ccc;
+      font: 11px var(--heo-font);
+      cursor: pointer;
+    }
+    .case button[aria-pressed='true'] { background: #fff; color: #111; }
+
+    /* ---- HEO dialog shell (the large map's dialog.modal) ---- */
+    .dlg {
+      display: flex;
+      flex-direction: column;
+      max-height: calc(100vh - 110px);
+      border: 1px solid var(--heo-line-strong);
+      border-radius: var(--heo-r-lg);
+      background: var(--heo-bg);
+      box-shadow: var(--heo-shadow-lg);
+      overflow: hidden;
+    }
+    .dlg > header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 13px;
+      border-bottom: 1px solid var(--heo-line);
+      font-size: 12px;
+    }
+    .dlg > header .title { flex: 1 1 auto; min-width: 0; font-weight: 600; }
+    .dlg > header .title .sub { display: block; margin-top: 2px; color: var(--heo-text-dim); font-weight: 400; font-size: 11px; }
+    .dlg .body { display: grid; gap: 12px; padding: 13px; overflow: auto; }
+    .dlg > footer {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 13px;
+      border-top: 1px solid var(--heo-line);
+      background: var(--heo-sunken);
+    }
+    .dlg > footer .grow { flex: 1 1 auto; }
+    code, .mono { font-family: var(--heo-mono); font-size: 11px; }
+    .icon-btn {
+      display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0;
+      border: 0; border-radius: 5px; background: transparent; color: var(--heo-text-dim); cursor: pointer;
+    }
+    .icon-btn:hover { background: var(--heo-hover); color: var(--heo-text); }
+    .btn {
+      height: 28px; padding: 0 12px; border: 1px solid var(--heo-line-strong); border-radius: var(--heo-r-sm);
+      background: var(--heo-raised); color: var(--heo-text); font: 12px var(--heo-font); cursor: pointer;
+    }
+    .btn.primary { border-color: transparent; background: var(--heo-accent); color: var(--heo-accent-ink); font-weight: 600; }
+    .btn:disabled { border-style: dashed; background: transparent; color: var(--heo-text-dim); cursor: not-allowed; }
+    .check { display: inline-flex; align-items: center; gap: 6px; color: var(--heo-text-dim); font-size: 11px; cursor: pointer; }
+    .check input { accent-color: var(--heo-accent); margin: 0; }
+    .lab {
+      margin: 0 0 6px; color: var(--heo-text-dim); font-size: 9.5px; font-weight: 600;
+      letter-spacing: 0.04em; text-transform: uppercase; display: flex; justify-content: space-between;
+    }
+    .hint { margin: 0; color: var(--heo-text-faint); font-size: 10.5px; line-height: 1.45; }
+
+    /* The change being placed: the elements and what each gets. */
+    .what {
+      display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center;
+      padding: 8px 10px; border-radius: var(--heo-r-sm); background: var(--heo-sunken);
+      box-shadow: inset 0 0 0 1px var(--heo-line);
+    }
+    .what .el {
+      display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px;
+      border-radius: 99px; background: var(--heo-raised); box-shadow: inset 0 0 0 1px var(--heo-line);
+      font-family: var(--heo-mono); font-size: 10.5px;
+    }
+    .what .el i { font-style: normal; color: var(--heo-accent-text); }
+    .scope {
+      display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px;
+      border-radius: 99px; background: var(--heo-size-bg); color: var(--heo-size); font-size: 10.5px; font-weight: 600;
+    }
+
+    /* ---- The ladder's look (ladder.ts), widened ---- */
+    .uses {
+      flex: 0 0 auto; padding: 0 5px; border-radius: 99px; font: 600 9.5px var(--heo-mono); line-height: 15px;
+    }
+    .uses.one { background: color-mix(in oklab, var(--heo-success) 20%, var(--heo-raised)); color: var(--heo-success); }
+    .uses.many { background: color-mix(in oklab, var(--heo-shared) 20%, var(--heo-raised)); color: var(--heo-shared); }
+    .uses.none { background: color-mix(in oklab, var(--heo-text-dim) 16%, var(--heo-raised)); color: var(--heo-text-dim); }
+    .ladder { display: grid; gap: 3px; }
+    .lr {
+      display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 8px;
+      width: 100%; min-height: 34px; padding: 5px 9px; border: 0; border-radius: var(--heo-r-sm);
+      background: transparent; box-shadow: inset 0 0 0 1px var(--heo-line); color: var(--heo-text);
+      font: inherit; text-align: left; cursor: pointer;
+    }
+    .lr:hover { background: var(--heo-hover); }
+    .lr .rd { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--heo-text-dim); }
+    .lr[aria-checked='true'] {
+      border-radius: var(--heo-r-sm) var(--heo-r-sm) 0 0; background: var(--heo-accent-soft);
+      box-shadow: inset 0 0 0 1px var(--heo-accent-line);
+    }
+    .lr[aria-checked='true'] .rd { box-shadow: inset 0 0 0 3.5px var(--heo-accent-text); }
+    .lr[aria-disabled='true'] { cursor: not-allowed; opacity: 0.55; }
+    .lr[aria-disabled='true']:hover { background: transparent; }
+    .lr .nm { display: flex; align-items: center; gap: 6px; min-width: 0; font: 11px var(--heo-mono); }
+    .lr .nm .pl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .lr .nm .kind { color: var(--heo-text-dim); font: 10.5px var(--heo-font); }
+    .lr .on { display: flex; align-items: center; gap: 6px; color: var(--heo-text-dim); font-size: 10.5px; white-space: nowrap; }
+    .cover { display: inline-flex; gap: 2px; }
+    .cover b { width: 8px; height: 8px; border-radius: 2px; background: var(--heo-line-strong); }
+    .cover b.has { background: var(--heo-accent-text); }
+    .open {
+      display: grid; gap: 7px; margin: -3px 0 2px; padding: 8px 10px 9px 31px;
+      border-radius: 0 0 var(--heo-r-sm) var(--heo-r-sm);
+      background: color-mix(in oklab, var(--heo-accent) 9%, var(--heo-sunken));
+      box-shadow: inset 0 0 0 1px var(--heo-accent-line);
+    }
+    .res { margin: 0; color: var(--heo-text-dim); font-size: 10.5px; line-height: 1.5; }
+    .res .ok { color: var(--heo-success); }
+    .res .ko { color: var(--heo-warn); }
+    .res .sh { color: var(--heo-shared); }
+    .res b { color: var(--heo-text); font: 500 10.5px var(--heo-mono); }
+    .why { color: var(--heo-text-faint); font-size: 10.5px; }
+    .field {
+      display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px;
+      border: 1px solid var(--heo-line-strong); border-radius: var(--heo-r-sm); background: var(--heo-sunken);
+      font: 11px var(--heo-mono); color: var(--heo-text);
+    }
+    .field .dot { color: var(--heo-accent-text); }
+    .field .ph { color: var(--heo-text-faint); }
+    .link { padding: 0; border: 0; background: none; color: var(--heo-accent-text); font: inherit; text-decoration: underline; cursor: pointer; }
+
+    /* ---- B: the per-element table ---- */
+    .two { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 14px; align-items: start; }
+    table.per { width: 100%; border-collapse: collapse; font-size: 11px; }
+    table.per th {
+      padding: 0 8px 6px; color: var(--heo-text-dim); font-size: 9.5px; font-weight: 600;
+      letter-spacing: 0.04em; text-align: left; text-transform: uppercase;
+    }
+    table.per td { padding: 7px 8px; border-top: 1px solid var(--heo-line); vertical-align: top; }
+    table.per td.v { font-family: var(--heo-mono); }
+    table.per .old { color: var(--heo-text-faint); text-decoration: line-through; }
+    .tag { display: inline-block; padding: 0 6px; border-radius: 99px; font-size: 10px; line-height: 16px; white-space: nowrap; }
+    .tag.ok { background: color-mix(in oklab, var(--heo-success) 18%, transparent); color: var(--heo-success); }
+    .tag.ko { background: color-mix(in oklab, var(--heo-warn) 18%, transparent); color: var(--heo-warn); }
+    .tag.add { background: var(--heo-accent-soft); color: var(--heo-accent-text); }
+    .others {
+      margin-top: 8px; padding: 8px 10px; border-radius: var(--heo-r-sm);
+      background: color-mix(in oklab, var(--heo-shared) 9%, transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--heo-shared) 40%, transparent);
+      color: var(--heo-text); font-size: 11px; line-height: 1.45;
+    }
+
+    /* ---- C: three answers as tiles, then the one picked ---- */
+    .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .tile {
+      display: grid; gap: 6px; align-content: start; min-height: 112px; padding: 11px;
+      border: 0; border-radius: var(--heo-r-md); background: var(--heo-raised);
+      box-shadow: inset 0 0 0 1px var(--heo-line); color: var(--heo-text); font: inherit; text-align: left; cursor: pointer;
+    }
+    .tile:hover { background: var(--heo-hover); }
+    .tile[aria-checked='true'] { background: var(--heo-accent-soft); box-shadow: inset 0 0 0 1.5px var(--heo-accent); }
+    .tile[aria-disabled='true'] { opacity: 0.55; cursor: not-allowed; }
+    .tile .t { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 12px; }
+    .tile .d { color: var(--heo-text-dim); font-size: 10.5px; line-height: 1.45; }
+    .tile .art { height: 30px; display: flex; gap: 3px; align-items: flex-end; }
+    .tile .art span { flex: 1; border-radius: 3px; background: var(--heo-line-strong); }
+    .tile .art span.a { background: var(--heo-accent); }
+    .detail {
+      display: grid; gap: 8px; padding: 11px; border-radius: var(--heo-r-md);
+      background: var(--heo-sunken); box-shadow: inset 0 0 0 1px var(--heo-line);
+    }
+    .opts { display: grid; gap: 3px; }
+
+    /* ---- Prototype switcher (not part of the design) ---- */
+    .switcher {
+      position: fixed; left: 50%; bottom: 16px; translate: -50% 0; z-index: 10;
+      display: flex; align-items: center; gap: 6px; padding: 5px; border-radius: 99px;
+      background: #fff; color: #111; box-shadow: 0 6px 24px #0007; font: 600 12px system-ui;
+    }
+    .switcher button { width: 30px; height: 30px; border: 0; border-radius: 50%; background: #eee; cursor: pointer; font-size: 14px; }
+    .switcher span { min-width: 280px; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="tg">
+      <div class="sel">p1 .card</div><div>p2 .card</div><div>p3 .card</div>
+      <div class="sel">p4 .card .featured</div><div>p5 .card</div><div>p6</div>
+      <div class="sel">p7</div><div>p8 .card</div>
+    </div>
+  </div>
+  <div class="case" role="group" aria-label="Case">
+    <button type="button" data-case="move">Move 3 in the grid (a value each)</button>
+    <button type="button" data-case="self">place-self: center (one value for all)</button>
+  </div>
+  <div class="backdrop"><div id="root"></div></div>
+  <div class="switcher">
+    <button type="button" id="prev" aria-label="Previous variant">←</button>
+    <span id="label"></span>
+    <button type="button" id="next" aria-label="Next variant">→</button>
+  </div>
+
+  <script>
+    const EL = [
+      { id: 'div#p1', classes: ['card'], cell: 'column 1, row 1', move: '3 / 1' },
+      { id: 'div#p4', classes: ['card', 'featured'], cell: 'column 1, row 2', move: '3 / 2' },
+      { id: 'div#p7', classes: [], cell: 'column 1, row 3', move: '3 / 3' },
+    ];
+    const params = new URLSearchParams(location.search);
+    const state = {
+      variant: params.get('variant') ?? 'A',
+      kase: params.get('case') ?? 'move',
+      pick: null,
+      addMissing: true,
+      newName: '',
+      remember: false,
+    };
+    const VARIANTS = { A: 'A — The ladder, widened', B: 'B — Places, and each element', C: 'C — Three answers, then where' };
+    const uses = (n) => `<span class="uses ${n === 0 ? 'none' : n === 1 ? 'one' : 'many'}" title="Styling ${n} on this page">${n}×</span>`;
+    const cover = (has) => `<span class="cover" aria-hidden="true">${EL.map((one, i) => `<b class="${has[i] ? 'has' : ''}"></b>`).join('')}</span>`;
+    const perValue = () => state.kase === 'move';
+
+    /*
+     * The places a change to the three can go, as the dialog lists them. A shared class holds one
+     * value, so it is offered for place-self and refused for a move, where each gets its own cell.
+     */
+    function places() {
+      const per = perValue();
+      const shared = per ? 'Each one goes to its own cell, and a class holds one value: all 3 would land in column 3, row 1.' : null;
+      return [
+        {
+          key: 'inline', label: 'style attribute', kind: 'inline, on each', reach: 1, has: [1, 1, 1],
+          result: `<span class="ok">Applies on all 3</span> · only these elements`,
+          rows: EL.map((one) => ({ where: 'style attribute', tag: 'ok', note: 'applies' })),
+        },
+        {
+          key: 'own', label: '.p1-own · .p4-own · .p7-own', kind: 'a class of each one’s own', reach: 1, has: [0, 0, 0],
+          result: `<span class="ok">Applies on all 3</span> · a new class each, added to it · only these elements`,
+          rows: EL.map((one) => ({ where: `.${one.id.slice(5)}-own`, tag: 'add', note: 'new class, added' })),
+        },
+        {
+          key: 'card', label: '.card', kind: 'a class 2 of them have', reach: 6, has: [1, 1, 0], disabled: shared,
+          result: `<span class="ok">Applies on <b>div#p1</b></span>, <span class="ko">hidden on <b>div#p4</b> by <b>.card.featured</b></span> · <span class="sh">changes 3 elements not selected</span>`,
+          missing: 1,
+          rows: [
+            { where: '.card', tag: 'ok', note: 'applies' },
+            { where: '.card', tag: 'ko', note: 'hidden by .card.featured' },
+            { where: '.card', tag: 'add', note: state.addMissing ? 'class added, applies' : 'not changed' },
+          ],
+        },
+        {
+          key: 'featured', label: '.card.featured', kind: 'a rule 1 of them matches', reach: 1, has: [0, 1, 0], disabled: shared ?? 'Only div#p4 has .featured, and the rule needs .card too: div#p7 would need both.',
+          result: '', rows: [],
+        },
+        {
+          key: 'new', label: '', kind: 'a new class, added to all 3', reach: 0, has: [0, 0, 0], disabled: shared, isNew: true,
+          result: `<span class="ok">Applies on all 3</span> · added to each · only these elements`,
+          rows: EL.map(() => ({ where: `.${state.newName || 'grid-item'}`, tag: 'add', note: 'class added, applies' })),
+        },
+      ];
+    }
+    const picked = () => {
+      const list = places();
+      const ok = list.filter((one) => !one.disabled);
+      return list.find((one) => one.key === state.pick && !one.disabled) ?? ok[0];
+    };
+
+    function whatLine() {
+      const chips = EL.map((one) => perValue()
+        ? `<span class="el">${one.id} <i>→ ${one.move}</i></span>`
+        : `<span class="el">${one.id}</span>`).join('');
+      const change = perValue()
+        ? `<code>grid-column</code>, <code>grid-row</code>, a value each:`
+        : `<code>place-self: center</code> on`;
+      return `<div class="what">${change} ${chips} <span style="flex:1"></span><span class="scope" title="The condition picked in the size strip">Base · every width</span></div>`;
+    }
+    function header(sub) {
+      return `<header>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        <span class="title">Where should this change go?<span class="sub">${sub}</span></span>
+        <button class="icon-btn" type="button" aria-label="Cancel" title="Cancel (Esc)">✕</button>
+      </header>`;
+    }
+    function footer() {
+      const one = picked();
+      const n = one.key === 'card' && !state.addMissing ? 2 : 3;
+      return `<footer>
+        <label class="check"><input type="checkbox" ${state.remember ? 'checked' : ''} data-remember />Use it for this selection without asking</label>
+        <span class="grow"></span>
+        <button class="btn" type="button">Cancel</button>
+        <button class="btn primary" type="button">Apply to ${n} elements</button>
+      </footer>`;
+    }
+    function newField() {
+      return `<div class="field"><span class="dot">.</span>${state.newName ? state.newName : '<span class="ph">name it, or leave it to the editor</span>'}</div>`;
+    }
+    function addMissing(one) {
+      return one.missing
+        ? `<label class="check"><input type="checkbox" data-add ${state.addMissing ? 'checked' : ''} />Add <code>.card</code> to the ${one.missing} without it, <code>div#p7</code></label>`
+        : '';
+    }
+    function rungExtras(one) {
+      if (one.key === 'card') return `${addMissing(one)}<p class="res">${one.result}</p>
+        <p class="res"><span class="ko">Fix for div#p4:</span> write it in <b>.card.featured</b> too, or pick <b>a new class</b>.</p>`;
+      if (one.isNew) return `${newField()}<p class="res">${one.result}</p>`;
+      return `<p class="res">${one.result}</p>`;
+    }
+
+    /* ---- A: the cascade popover's ladder, at the dialog's width ---- */
+    function variantA() {
+      const list = places();
+      const on = picked();
+      const rung = (one) => {
+        const checked = one.key === on.key;
+        const name = one.isNew ? '<span class="pl">new class</span>' : `<span class="pl">${one.label}</span>`;
+        return `<button type="button" role="radio" class="lr" data-place="${one.key}" aria-checked="${checked}" ${one.disabled ? 'aria-disabled="true"' : ''} title="${one.disabled ?? ''}">
+            <span class="rd"></span>
+            <span class="nm">${name}${one.reach ? uses(one.reach) : ''}<span class="kind">${one.kind}</span></span>
+            <span class="on">${cover(one.has)} ${one.has.filter(Boolean).length} of 3 have it</span>
+          </button>
+          ${checked ? `<div class="open">${rungExtras(one)}</div>` : ''}
+          ${one.disabled && one.key === 'card' ? `<p class="why" style="margin:0 0 2px 31px">${one.disabled}</p>` : ''}`;
+      };
+      return `<div class="dlg" style="width:min(600px, 94vw)">
+        ${header('3 selected in div#tg. Picked here, it is used for each of them.')}
+        <div class="body">
+          ${whatLine()}
+          <div>
+            <p class="lab"><span>Places</span><span>the selection has it</span></p>
+            <div class="ladder" role="radiogroup" aria-label="Where the change is written">${list.map(rung).join('')}</div>
+          </div>
+        </div>
+        ${footer()}
+      </div>`;
+    }
+
+    /* ---- B: places on the left, what each element gets on the right ---- */
+    function variantB() {
+      const list = places();
+      const on = picked();
+      const rung = (one) => {
+        const checked = one.key === on.key;
+        return `<button type="button" role="radio" class="lr" data-place="${one.key}" aria-checked="${checked}" ${one.disabled ? 'aria-disabled="true"' : ''} title="${one.disabled ?? ''}">
+            <span class="rd"></span>
+            <span class="nm" style="flex-direction:column;align-items:flex-start;gap:1px"><span style="display:flex;gap:6px;align-items:center"><span class="pl">${one.isNew ? 'new class' : one.label}</span>${one.reach ? uses(one.reach) : ''}</span><span class="kind">${one.kind}</span></span>
+            <span class="on">${cover(one.has)}</span>
+          </button>
+          ${checked && (one.isNew || one.missing) ? `<div class="open">${one.isNew ? newField() : addMissing(one)}</div>` : ''}`;
+      };
+      const rows = on.rows.map((row, i) => {
+        const one = EL[i];
+        const value = perValue() ? one.move : 'center';
+        const before = perValue() ? one.cell.replace('column ', '').replace(', row ', ' / ') : 'auto';
+        return `<tr>
+          <td class="mono">${one.id}</td>
+          <td class="v"><span class="old">${before}</span> → ${value}</td>
+          <td class="mono">${row.where}</td>
+          <td><span class="tag ${row.tag}">${row.note}</span></td>
+        </tr>`;
+      }).join('');
+      const disabledNote = list.filter((one) => one.disabled && one.key !== 'featured').length && perValue()
+        ? `<p class="why" style="margin:6px 2px 0">Shared classes are off: ${list.find((one) => one.key === 'card').disabled}</p>` : '';
+      return `<div class="dlg" style="width:min(860px, 94vw)">
+        ${header('3 selected in div#tg')}
+        <div class="body">
+          ${whatLine()}
+          <div class="two">
+            <div>
+              <p class="lab"><span>Write it in</span></p>
+              <div class="ladder" role="radiogroup">${list.map(rung).join('')}</div>
+              ${disabledNote}
+            </div>
+            <div>
+              <p class="lab"><span>Each element</span></p>
+              <table class="per">
+                <thead><tr><th>Element</th><th>Value</th><th>Written in</th><th>Result</th></tr></thead>
+                <tbody>${rows}</tbody>
+              </table>
+              ${on.key === 'card' ? `<div class="others"><b>.card</b> also styles <b>div#p2</b>, <b>div#p3</b>, <b>div#p5</b>, which are not selected: they get <code>place-self: center</code> too.</div>` : ''}
+            </div>
+          </div>
+        </div>
+        ${footer()}
+      </div>`;
+    }
+
+    /* ---- C: the decision first (each its own, one shared class, where it is now), then the place ---- */
+    function variantC() {
+      const list = places();
+      const on = picked();
+      const group = (key) => ({ inline: 'each', own: 'each', card: 'shared', featured: 'shared', new: 'shared' })[key];
+      const g = group(on.key);
+      const sharedOff = perValue();
+      const tile = (key, title, desc, art, disabled) => `<button type="button" role="radio" class="tile" data-group="${key}" aria-checked="${g === key}" ${disabled ? 'aria-disabled="true"' : ''} title="${disabled ?? ''}">
+          <span class="art" aria-hidden="true">${art}</span>
+          <span class="t">${title}</span>
+          <span class="d">${disabled ?? desc}</span>
+        </button>`;
+      const opts = list.filter((one) => group(one.key) === g && !one.disabled).map((one) => {
+        const checked = one.key === on.key;
+        return `<button type="button" role="radio" class="lr" data-place="${one.key}" aria-checked="${checked}">
+            <span class="rd"></span>
+            <span class="nm"><span class="pl">${one.isNew ? 'a new class' : one.label}</span>${one.reach ? uses(one.reach) : ''}<span class="kind">${one.kind}</span></span>
+            <span class="on">${cover(one.has)}</span>
+          </button>
+          ${checked ? `<div class="open">${rungExtras(one)}</div>` : ''}`;
+      }).join('');
+      return `<div class="dlg" style="width:min(720px, 94vw)">
+        ${header('3 selected in div#tg')}
+        <div class="body">
+          ${whatLine()}
+          <div class="tiles" role="radiogroup" aria-label="How the change is shared">
+            ${tile('each', 'On each element', 'Its own style attribute, or a class of its own. Nothing else on the page changes.', '<span class="a" style="height:60%"></span><span class="a" style="height:90%"></span><span class="a" style="height:40%"></span>')}
+            ${tile('shared', 'In one class', 'An existing class, or a new one, added to those without it. Change it once later, for all.', '<span class="a" style="height:70%"></span><span class="a" style="height:70%"></span><span class="a" style="height:70%"></span>', sharedOff ? 'Each goes to its own cell: one class holds one value.' : null)}
+            ${tile('now', 'Where each has it now', 'Each one’s value goes where it is declared today. None of the 3 declares it yet.', '<span style="height:50%"></span><span style="height:50%"></span><span style="height:50%"></span>', 'None of the 3 declares it yet.')}
+          </div>
+          <div class="detail">
+            <p class="lab" style="margin:0"><span>${g === 'each' ? 'On each, in' : 'Which class'}</span></p>
+            <div class="opts" role="radiogroup">${opts}</div>
+          </div>
+        </div>
+        ${footer()}
+      </div>`;
+    }
+
+    function render() {
+      const keys = Object.keys(VARIANTS);
+      if (!keys.includes(state.variant)) state.variant = 'A';
+      document.getElementById('root').innerHTML = ({ A: variantA, B: variantB, C: variantC })[state.variant]();
+      document.getElementById('label').textContent = VARIANTS[state.variant];
+      for (const one of document.querySelectorAll('[data-case]')) one.setAttribute('aria-pressed', String(one.dataset.case === state.kase));
+      const url = new URL(location.href);
+      url.searchParams.set('variant', state.variant);
+      url.searchParams.set('case', state.kase);
+      history.replaceState(null, '', url);
+    }
+    const cycle = (by) => {
+      const keys = Object.keys(VARIANTS);
+      state.variant = keys[(keys.indexOf(state.variant) + by + keys.length) % keys.length];
+      render();
+    };
+    document.getElementById('prev').onclick = () => cycle(-1);
+    document.getElementById('next').onclick = () => cycle(1);
+    addEventListener('keydown', (event) => {
+      if (event.target.closest?.('input, textarea, [contenteditable]')) return;
+      if (event.key === 'ArrowLeft') cycle(-1);
+      if (event.key === 'ArrowRight') cycle(1);
+    });
+    document.addEventListener('click', (event) => {
+      const kase = event.target.closest('[data-case]');
+      if (kase) { state.kase = kase.dataset.case; state.pick = null; render(); return; }
+      const place = event.target.closest('[data-place]');
+      if (place && place.getAttribute('aria-disabled') !== 'true') { state.pick = place.dataset.place; render(); return; }
+      const group = event.target.closest('[data-group]');
+      if (group && group.getAttribute('aria-disabled') !== 'true') {
+        state.pick = { each: 'inline', shared: 'card' }[group.dataset.group];
+        render();
+        return;
+      }
+      if (event.target.matches('[data-add]')) { state.addMissing = event.target.checked; render(); }
+      if (event.target.matches('[data-remember]')) state.remember = event.target.checked;
+    });
+    render();
+  </script>
+</body>
+</html>
