@@ -51,6 +51,7 @@ export const FIXTURES = [
   { page: 'test/popover-settle.html', budget: 60000, weight: 12800 },
   { page: 'test/reveal.html', budget: 60000, weight: 12400 },
   { page: 'test/arrow-nav.html', budget: 30000, weight: 7200 },
+  { page: 'test/layers-multi-select.html', budget: 30000, weight: 3500 },
   { page: 'test/dimensional.html', budget: 60000, weight: 13300 },
   { page: 'test/search-field.html', budget: 60000, weight: 11500 },
 

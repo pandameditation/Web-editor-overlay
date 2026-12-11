@@ -2192,6 +2192,30 @@ export class EditorEngine {
     this.#setSelection(selected, [...members, el]);
   }
 
+  /**
+   * Replace the selection with a set of elements (the Layers panel's Shift+click range).
+   *
+   * The same rules as growing one at a time with `toggleSelection`: members that cannot be
+   * selected or cannot change are left out, since a group never holds them, and a set that ends
+   * up with one element is a plain `select`. `primary` is kept when it survives; otherwise the
+   * first member in document order takes over.
+   */
+  selectMany(members: readonly HTMLElement[], primary: HTMLElement | null = null): void {
+    if (members.length === 0) {
+      this.select(null);
+      return;
+    }
+    const usable = [...new Set(members)].filter((el) => el.isConnected && isSelectable(el) && isMutable(el));
+    if (usable.length === 0) return;
+    if (usable.length === 1) {
+      this.select(usable[0]);
+      return;
+    }
+    // As in toggleSelection: a live edit means a set of one, so it is committed first.
+    if (this.store.value.textEditing) this.endTextEdit(true);
+    this.#setSelection(primary && usable.includes(primary) ? primary : null, usable);
+  }
+
   /** Drop every member but the primary. A no-op for a selection of 0 or 1. */
   collapseSelection(): void {
     const { selected } = this.store.value;

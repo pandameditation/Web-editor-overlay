@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Multi-selection from the Layers panel</title>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; }
+    section, p { padding: 4px; margin: 2px; }
+  </style>
+</head>
+<body>
+  <!--
+    Ctrl/Cmd+click toggles a row into the selection, Shift+click selects the rows between the
+    anchor and the clicked one, Ctrl/Cmd+Shift+click adds that range. All clicks are real input,
+    so a page-level handler that took a modified press for itself would fail these.
+  -->
+  <section id="list">
+    <p id="p1">One</p>
+    <p id="p2">Two</p>
+    <p id="p3">Three</p>
+    <p id="p4">Four</p>
+    <p id="p5">Five</p>
+  </section>
+  <pre id="progress">start</pre>
+  <pre id="out">pending</pre>
+  <script src="settle.js"></script>
+  <script src="../dist/html-editor-overlay.iife.js"></script>
+  <script>
+    (async () => {
+      const errors = [];
+      window.addEventListener('error', (e) => errors.push('error: ' + e.message));
+      window.addEventListener('unhandledrejection', (e) => errors.push('rejection: ' + e.reason));
+      const results = {};
+      const progress = (name) => { document.getElementById('progress').textContent = name; };
+      const settle = () => HeoSettle.quiet(60);
+      const byId = (id) => document.getElementById(id);
+      try {
+        const api = window.HtmlEditorOverlay.mount({ theme: 'dark' });
+        const engine = api.engine;
+        api.setEditing(true);
+        await engine.whenReady();
+        api.openPanel('tree');
+        await settle();
+
+        let seq = 0;
+        const waiting = new Map();
+        window.__heoKeysDone = (id) => { waiting.get(id)?.(); waiting.delete(id); };
+        const send = (request) => new Promise((resolve) => {
+          const id = ++seq;
+          waiting.set(id, resolve);
+          window.__heoPressKeys(JSON.stringify({ id, ...request }));
+        }).then(settle);
+        // Re-queried every time: the panel re-renders on each selection change.
+        const panelRoot = () => document.querySelector('html-editor-overlay > heo-overlay').shadowRoot
+          .querySelector('heo-dock').shadowRoot.querySelector('heo-tree-panel').shadowRoot;
+        const rowOf = (id) => Array.from(panelRoot().querySelectorAll('.row'))
+          .find((row) => row.querySelector('.id')?.textContent === '#' + id);
+        const click = async (id, mods = {}) => {
+          const row = rowOf(id);
+          if (!row) throw new Error('no row for #' + id);
+          row.scrollIntoView({ block: 'nearest' });
+          await settle();
+          const box = row.getBoundingClientRect();
+          // On the tag, clear of the twisty, which expands instead of selecting.
+          const x = box.left + 40;
+          const y = box.top + box.height / 2;
+          await send({ mouse: [{ type: 'down', x, y, ...mods }, { type: 'up', x, y, ...mods }] });
+        };
+        const ids = () => engine.selection.map((el) => el.id).join(',');
+        const primary = () => engine.store.value.selected?.id ?? null;
+        const selectedRows = () => Array.from(panelRoot().querySelectorAll('.row[aria-selected="true"]'))
+          .map((row) => row.querySelector('.id')?.textContent?.slice(1) ?? '?').join(',');
+        const mod = navigator.platform.includes('Mac') ? { meta: true } : { ctrl: true };
+
+        progress('toggle');
+        const toggle = {};
+        engine.select(byId('p1')); await settle();
+        toggle.theRowsAreDrawn = Boolean(rowOf('p1') && rowOf('p5'));
+        await click('p3', mod);
+        // The reported gap: a modified click on a row replaced the selection instead of adding.
+        toggle.aModClickAddsTheRow = ids() === 'p1,p3';
+        toggle.thePrimaryStaysTheFirstSelected = primary() === 'p1';
+        // The row highlight follows the set, not only the primary.
+        toggle.everyMemberRowIsMarkedSelected = selectedRows() === 'p1,p3';
+        toggle.theTreeSaysItIsMultiselectable =
+          panelRoot().querySelector('[role="tree"]')?.getAttribute('aria-multiselectable') === 'true';
+        await click('p3', mod);
+        toggle.aSecondModClickTakesTheRowOut = ids() === 'p1';
+        await click('p4', mod);
+        await click('p2');
+        // A plain click still means "just this one".
+        toggle.aPlainClickCollapsesToTheRow = ids() === 'p2' && primary() === 'p2';
+        results.toggle = toggle;
+
+        progress('range');
+        const range = {};
+        engine.select(null); await settle();
+        await click('p2');
+        await click('p4', { shift: true });
+        range.shiftClickSelectsEveryRowBetween = ids() === 'p2,p3,p4';
+        range.theAnchorStaysThePrimary = primary() === 'p2';
+        range.theRowsShowTheRange = selectedRows() === 'p2,p3,p4';
+        await click('p1', { shift: true });
+        // Standard lists re-draw the range from the same anchor; the old far end drops out.
+        range.aSecondShiftClickRedrawsFromTheSameAnchor = ids() === 'p1,p2';
+        await click('p5', mod);
+        await click('p5', { shift: true });
+        // A mod+click moves the anchor; nothing between p5 and itself, so the range is p5 alone.
+        range.aModClickMovesTheAnchor = ids() === 'p5';
+        await click('p1');
+        await click('p2', { shift: true });
+        await click('p4', { ...mod, shift: true });
+        // Mod+Shift adds the range from the anchor (p1) to what was already selected.
+        range.modShiftClickAddsTheRange = ids() === 'p1,p2,p3,p4';
+        results.range = range;
+
+        progress('fallbacks');
+        const fallbacks = {};
+        engine.select(null); await settle();
+        await click('p3', { shift: true });
+        // Nothing to range from: the click starts a selection, as a plain one would.
+        fallbacks.shiftClickWithNothingSelectedSelectsTheRow = ids() === 'p3';
+        engine.select(byId('p5')); await settle();
+        await click('p4', { shift: true });
+        // The anchor left by a row click is dropped once the page selected something else.
+        fallbacks.aPageSelectionBecomesTheAnchor = ids() === 'p4,p5' && primary() === 'p5';
+        // Ranges include ancestors when the tree is walked through one; the section row is one.
+        engine.select(byId('list')); await settle();
+        await click('p2', { shift: true });
+        fallbacks.aRangeCanSpanAParentRow = ids() === 'list,p1,p2' && primary() === 'list';
+        // The engine call on its own, for integrators.
+        engine.selectMany([byId('p5'), byId('p1'), byId('p5')], byId('p5')); await settle();
+        fallbacks.selectManyKeepsDocumentOrderAndThePrimary = ids() === 'p1,p5' && primary() === 'p5';
+        engine.selectMany([document.body]); await settle();
+        fallbacks.selectManyIgnoresWhatAGroupCannotHold = ids() === 'p1,p5';
+        engine.selectMany([]); await settle();
+        fallbacks.selectManyOfNothingClears = ids() === '' && primary() === null;
+        results.fallbacks = fallbacks;
+      } catch (e) {
+        errors.push('exception: ' + (e && e.message));
+      }
+      const failed = Object.entries(results)
+        .filter(([, group]) => group && typeof group === 'object')
+        .filter(([, group]) => Object.values(group).some((value) => value === false))
+        .map(([name]) => name);
+      results.failed = failed;
+      results.ok = failed.length === 0 && errors.length === 0;
+      results.__errors = errors;
+      document.getElementById('out').textContent = 'RESULTS:' + JSON.stringify(results, null, 1) + ':END';
+    })();
+  </script>
+</body>
+</html>

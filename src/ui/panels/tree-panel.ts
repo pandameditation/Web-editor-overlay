@@ -239,12 +239,22 @@ export class HeoTreePanel extends HeoElement {
   protected state = new StoreController(
     this,
     this.editor.store,
-    (s) => [s.selected, s.revision, s.geometry] as const,
+    // The set as well as the primary: a Ctrl+click that adds a member changes neither of the others.
+    (s) => [s.selected, s.selection, s.revision, s.geometry] as const,
     shallowArrayEquals,
   );
 
   @state() private query = '';
   @state() private version = 0;
+
+  /** The rows as last drawn, in order: the list a Shift+click range is taken from. */
+  #rows: Row[] = [];
+
+  /**
+   * Where a Shift+click range starts: the row last clicked without Shift. Used only while it is
+   * still selected; after a click on the page, or a removal, the range starts from the primary.
+   */
+  #anchor: HTMLElement | null = null;
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -319,12 +329,14 @@ export class HeoTreePanel extends HeoElement {
   /** Once the new selection is drawn, focus its row, so the next arrow starts from there. */
   #focusSelectedRow(): void {
     void this.updateComplete.then(() =>
-      this.renderRoot.querySelector<HTMLElement>('.row[aria-selected="true"]')?.focus({ preventScroll: true }));
+      this.renderRoot.querySelector<HTMLElement>('.row[data-primary]')?.focus({ preventScroll: true }));
   }
 
   override render(): TemplateResult {
     const selected = this.editor.selected;
     const rows = this.query.trim() ? this.#searchRows() : this.#treeRows(selected);
+    this.#rows = rows;
+    const members = new Set(this.editor.selection);
 
     return html`
       <div class="filter">
@@ -346,7 +358,7 @@ export class HeoTreePanel extends HeoElement {
 
       ${selected && !this.query ? this.#renderCrumbs(selected) : nothing}
 
-      <div class="list" role="tree">
+      <div class="list" role="tree" aria-multiselectable="true">
         ${rows.length === 0
         ? html`<div class="empty">
               ${this.query ? `Nothing matches “${this.query}”.` : 'This page has no editable elements.'}
@@ -354,7 +366,7 @@ export class HeoTreePanel extends HeoElement {
         : repeat(
           rows,
           (row) => row.el,
-          (row) => this.#renderRow(row, selected),
+          (row) => this.#renderRow(row, selected, members),
         )}
       </div>
 
@@ -422,7 +434,39 @@ export class HeoTreePanel extends HeoElement {
     </div>`;
   }
 
-  #renderRow(row: Row, selected: HTMLElement | null): TemplateResult {
+  /**
+   * The standard list gestures: a plain click selects the row alone, Ctrl+click (Cmd+click on a
+   * Mac) adds it to the selection or takes it out, Shift+click selects every row from the anchor
+   * to this one, and Ctrl+Shift+click adds that range to what is already selected. Ranges follow
+   * the rows as drawn, so a collapsed branch contributes its own row and none of its children.
+   */
+  #onRowClick(event: MouseEvent, el: HTMLElement): void {
+    const engine = this.editor;
+    const additive = event.metaKey || event.ctrlKey;
+    if (!event.shiftKey) {
+      this.#anchor = el;
+      if (additive) engine.toggleSelection(el);
+      else engine.select(el);
+      return;
+    }
+    const current = engine.selection;
+    const anchor = this.#anchor && current.includes(this.#anchor) ? this.#anchor : engine.selected;
+    const order = this.#rows.map((row) => row.el);
+    const from = anchor ? order.indexOf(anchor) : -1;
+    const to = order.indexOf(el);
+    if (from === -1 || to === -1) {
+      // Nothing to range from: the click starts the selection, as a plain one would.
+      this.#anchor = el;
+      engine.select(el);
+      return;
+    }
+    const range = order.slice(Math.min(from, to), Math.max(from, to) + 1);
+    // The primary is what the panels show; a range drawn from it should not change their subject.
+    const primary = engine.selected && (additive ? true : range.includes(engine.selected)) ? engine.selected : anchor;
+    engine.selectMany(additive ? [...current, ...range] : range, primary);
+  }
+
+  #renderRow(row: Row, selected: HTMLElement | null, members: ReadonlySet<HTMLElement>): TemplateResult {
     const el = row.el;
     const tag = el.tagName.toLowerCase();
     const isComponent = tag.includes('-');
@@ -438,13 +482,14 @@ export class HeoTreePanel extends HeoElement {
       class=${`row${hidden ? ' hidden' : ''}`}
       type="button"
       role="treeitem"
-      aria-selected=${el === selected}
+      aria-selected=${members.has(el) || el === selected}
+      ?data-primary=${el === selected}
       aria-expanded=${row.hasChildren ? row.expanded : nothing}
       style=${`padding-left:${5 + row.depth * 13}px`}
       title=${hidden ? `${describe(el)} — not visible` : describe(el)}
       @pointerenter=${() => this.editor.hover(el)}
       @pointerleave=${() => this.editor.hover(null)}
-      @click=${() => this.editor.select(el)}
+      @click=${(event: MouseEvent) => this.#onRowClick(event, el)}
       @dblclick=${() => {
         // Expand as well as edit. A double click on a row that has children is
         // just as likely to mean "show me what is in here" as "let me retype the
@@ -522,7 +567,8 @@ export class HeoTreePanel extends HeoElement {
         </button>
       </div>
       <div class="keys">
-        Shift + arrows moves the element · Enter edits text · ${modLabel()}+D duplicates · Delete
+        ${modLabel()}+click adds to the selection · Shift+click selects a range · Shift + arrows
+        moves the element · Enter edits text · ${modLabel()}+D duplicates · Delete
         removes · Alt+↑ selects the parent
       </div>
     `;
@@ -536,7 +582,7 @@ export class HeoTreePanel extends HeoElement {
 
   /** Keep the selected row visible without yanking the panel on every keystroke. */
   #scrollSelectionIntoView(): void {
-    const row = this.renderRoot.querySelector('.row[aria-selected="true"]');
+    const row = this.renderRoot.querySelector('.row[data-primary]');
     if (!(row instanceof HTMLElement)) return;
     const list = this.renderRoot.querySelector('.list');
     if (!(list instanceof HTMLElement)) return;

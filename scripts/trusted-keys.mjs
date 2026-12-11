@@ -6,7 +6,7 @@
  * calls `window.__heoKeysDone(id)`. Synthetic `KeyboardEvent`s never move focus, so this is the only
  * way a fixture can test where Tab goes.
  *
- * The same call takes `mouse`, a list of `{ type: 'down' | 'move' | 'up' | 'hover', x, y, alt? }` in viewport
+ * The same call takes `mouse`, a list of `{ type: 'down' | 'move' | 'up' | 'hover', x, y, alt?, ctrl?, meta?, shift? }` in viewport
  * pixels, sent as real left-button input. Synthetic pointer events dispatched at `window` reach a
  * listener there whatever stands in between, so a drag that real input cannot do passed anyway.
  */
@@ -50,7 +50,8 @@ export async function answerKeys(payload, send) {
       button: step.type === 'hover' ? 'none' : 'left',
       buttons: step.type === 'up' || step.type === 'hover' ? 0 : 1,
       clickCount: step.type === 'move' ? 0 : 1,
-      modifiers: step.alt ? 1 : 0,
+      // The CDP bit mask: Alt 1, Ctrl 2, Meta 4, Shift 8.
+      modifiers: (step.alt ? 1 : 0) | (step.ctrl ? 2 : 0) | (step.meta ? 4 : 0) | (step.shift ? 8 : 0),
     });
   }
   for (const chord of Array.isArray(request.keys) ? request.keys : []) {
