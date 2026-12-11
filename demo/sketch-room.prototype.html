@@ -1,0 +1,2899 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PROTOTYPE: Sketch room, free sketch on frames, the engine writes flex</title>
+  <!--
+PROTOTYPE, throwaway, not part of the overlay build. Open the file directly in a browser.
+Round 12 of the canvas (rounds 1–11: demo/canvas-compose*.prototype.html). Plan: .agents/tasks/sketch-room-2026-12-09/plan.md
+Question: how does the sketch → flex translation, and its ambiguity, surface while you sketch and when you go responsive?
+Shared engine: frames on a board, free drag / resize / snap / guides, groups (Line, Stack, Wrap, Grid, Never split),
+repeat (Columns, Row, Masonry, Bento, Carousel, List), reusable frames (My frames), HEO tree, Styles cards, real HTML + CSS.
+  A — Sketch ⇄ Responsive: one canvas, two modes; "?" pins on the drawing open the engine's questions.
+  B — Sketch + Live dock: the built block always visible under the board, at a width you drag; a queue of questions.
+  C — Stretch to test: X-ray bands on the sketch; grab a frame's stretch grip, it reflows live and springs back.
+?variant=A|B|C, ?shot=1, ?sim=drag|resize|resp|phone|pin|masonry|bento|style|code|stretch|tpl
+-->
+  <style>
+    :root {
+      --heo-accent: #6366f1;
+      --heo-accent-soft: color-mix(in oklab, var(--heo-accent) 20%, transparent);
+      --heo-bg: oklch(19% .014 265);
+      --heo-raised: oklch(23.5% .016 265);
+      --heo-sunken: oklch(15% .012 265);
+      --heo-hover: oklch(28% .018 265);
+      --heo-text: oklch(96% .005 265);
+      --heo-dim: oklch(74% .012 265);
+      --heo-faint: oklch(60% .014 265);
+      --heo-line: oklch(100% 0 0/9%);
+      --heo-line2: oklch(100% 0 0/16%);
+      --amb: oklch(80% .15 75);
+      --lay: oklch(68% .17 300);
+      --ok: oklch(76% .15 155);
+      --bad: oklch(70% .18 20);
+      --guide: #f43f5e;
+      --dist: #ec4899;
+      --heo-font: 'Inter var', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+      --heo-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+      /* the block's spacing tokens (what the engine snaps to) */
+      --space-1: 4px;
+      --space-2: 8px;
+      --space-3: 12px;
+      --space-4: 16px;
+      --space-5: 20px;
+      --space-6: 24px;
+      --space-8: 32px;
+      --space-10: 40px;
+      --space-12: 48px;
+      --space-16: 64px;
+      --space-20: 80px;
+      --space-24: 96px;
+    }
+
+    * {
+      box-sizing: border-box
+    }
+
+    html,
+    body {
+      height: 100%;
+      margin: 0
+    }
+
+    body {
+      display: grid;
+      grid-template-columns: 256px minmax(0, 1fr) 332px;
+      grid-template-rows: 46px minmax(0, 1fr);
+      background: var(--heo-bg);
+      color: var(--heo-text);
+      font: 12px/1.45 var(--heo-font);
+      overflow: hidden
+    }
+
+    button {
+      font: inherit;
+      color: inherit
+    }
+
+    code,
+    .mono {
+      font-family: var(--heo-mono);
+      font-size: 11px
+    }
+
+    /* ---- top bar ---- */
+    #top {
+      grid-column: 1/-1;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--heo-line)
+    }
+
+    #top .brand {
+      font-weight: 700;
+      font-size: 13px
+    }
+
+    #top .round {
+      border: 1px solid var(--lay);
+      color: var(--lay);
+      border-radius: 99px;
+      padding: 0 7px;
+      font: 11px var(--heo-mono)
+    }
+
+    #top .sp {
+      flex: 1
+    }
+
+    .seg {
+      display: inline-flex;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 8px;
+      background: var(--heo-sunken);
+      border: 1px solid var(--heo-line)
+    }
+
+    .seg button {
+      border: 0;
+      background: transparent;
+      padding: 4px 9px;
+      border-radius: 6px;
+      cursor: pointer;
+      color: var(--heo-dim);
+      white-space: nowrap
+    }
+
+    .seg button.on {
+      background: var(--heo-hover);
+      color: var(--heo-text);
+      box-shadow: 0 0 0 1px var(--heo-line2)
+    }
+
+    .btn {
+      border: 1px solid var(--heo-line2);
+      background: var(--heo-raised);
+      border-radius: 7px;
+      padding: 4px 9px;
+      cursor: pointer
+    }
+
+    .btn:hover {
+      background: var(--heo-hover)
+    }
+
+    .btn:disabled {
+      opacity: .4;
+      cursor: default
+    }
+
+    .btn.pri {
+      background: var(--heo-accent);
+      border-color: transparent;
+      color: #fff
+    }
+
+    .btn.sm {
+      padding: 2px 7px;
+      font-size: 11px
+    }
+
+    .ib {
+      width: 28px;
+      height: 28px;
+      display: inline-grid;
+      place-items: center;
+      padding: 0
+    }
+
+    .hint {
+      color: var(--heo-faint)
+    }
+
+    /* ---- left ---- */
+    #left {
+      overflow: auto;
+      border-right: 1px solid var(--heo-line)
+    }
+
+    .sec {
+      padding: 12px;
+      border-bottom: 1px solid var(--heo-line)
+    }
+
+    .sec h3 {
+      margin: 0 0 8px;
+      font-size: 10.5px;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: var(--heo-dim)
+    }
+
+    .sec h3 span {
+      text-transform: none;
+      letter-spacing: 0;
+      color: var(--heo-faint);
+      font-weight: 400
+    }
+
+    .lib {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 5px
+    }
+
+    .li {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 8px;
+      border: 1px solid var(--heo-line);
+      border-radius: 7px;
+      background: var(--heo-raised);
+      cursor: grab;
+      user-select: none
+    }
+
+    .li:hover {
+      border-color: var(--heo-line2);
+      background: var(--heo-hover)
+    }
+
+    .li .ico {
+      width: 16px;
+      text-align: center;
+      color: var(--heo-dim)
+    }
+
+    .myf {
+      display: flex;
+      flex-direction: column;
+      gap: 6px
+    }
+
+    .myf .li {
+      cursor: grab
+    }
+
+    .thumb {
+      width: 54px;
+      height: 40px;
+      border-radius: 5px;
+      background: #fff;
+      overflow: hidden;
+      position: relative;
+      flex: none
+    }
+
+    .thumb>* {
+      position: absolute;
+      left: 0;
+      top: 0;
+      transform-origin: 0 0;
+      pointer-events: none
+    }
+
+    .tree {
+      padding: 6px 4px 12px;
+      user-select: none
+    }
+
+    .tr {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      height: 24px;
+      padding: 0 6px 0 calc(6px + var(--d)*13px);
+      border-radius: 6px;
+      cursor: default;
+      white-space: nowrap
+    }
+
+    .tr:hover {
+      background: var(--heo-hover)
+    }
+
+    .tr.sel {
+      background: var(--heo-accent-soft);
+      box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--heo-accent) 50%, transparent)
+    }
+
+    .tr .tw {
+      width: 12px;
+      color: var(--heo-faint);
+      cursor: pointer;
+      text-align: center
+    }
+
+    .tr .ico {
+      width: 14px;
+      text-align: center;
+      color: var(--heo-dim)
+    }
+
+    .tr .nm {
+      overflow: hidden;
+      text-overflow: ellipsis
+    }
+
+    .tr .tag {
+      font: 10.5px var(--heo-mono);
+      color: var(--lay)
+    }
+
+    .tr .bd {
+      margin-left: auto;
+      font: 10px var(--heo-mono);
+      color: var(--heo-faint)
+    }
+
+    .tr .bd.amb {
+      color: var(--amb)
+    }
+
+    .tr.drop-before {
+      box-shadow: inset 0 2px 0 var(--heo-accent)
+    }
+
+    .tr.drop-after {
+      box-shadow: inset 0 -2px 0 var(--heo-accent)
+    }
+
+    .tr.drop-in {
+      background: var(--heo-accent-soft)
+    }
+
+    /* ---- stage ---- */
+    #stage {
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      background: var(--heo-sunken)
+    }
+
+    #board {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+      cursor: default;
+      background-image: radial-gradient(oklch(100% 0 0/8%) 1px, transparent 1px);
+      background-size: 20px 20px
+    }
+
+    #board.panning {
+      cursor: grabbing
+    }
+
+    #world {
+      position: absolute;
+      left: 0;
+      top: 0;
+      transform-origin: 0 0
+    }
+
+    .frame {
+      position: absolute;
+      overflow: hidden;
+      color: #151826;
+      box-shadow: 0 0 0 1px oklch(0% 0 0/35%), 0 18px 40px -18px oklch(0% 0 0/70%)
+    }
+
+    .frame.sketch::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background-image: radial-gradient(#1518261a 1px, transparent 1px);
+      background-size: 8px 8px
+    }
+
+    .frame.built {
+      background: transparent !important;
+      height: auto
+    }
+
+    .frame.drop {
+      outline: calc(2px*var(--iz)) solid var(--heo-accent);
+      outline-offset: calc(2px*var(--iz))
+    }
+
+    .flabel {
+      position: absolute;
+      display: flex;
+      align-items: center;
+      gap: calc(6px*var(--iz));
+      transform: translateY(-100%);
+      padding-bottom: calc(5px*var(--iz));
+      font-size: calc(11.5px*var(--iz));
+      color: var(--heo-dim);
+      white-space: nowrap;
+      cursor: move;
+      user-select: none
+    }
+
+    .flabel b {
+      color: var(--heo-text);
+      font-weight: 600
+    }
+
+    .flabel .chip {
+      padding: 0 calc(6px*var(--iz));
+      border-radius: 99px;
+      border: 1px solid var(--heo-line2);
+      background: var(--heo-raised);
+      cursor: pointer;
+      color: var(--heo-dim)
+    }
+
+    .flabel .chip.on {
+      background: var(--heo-accent);
+      color: #fff;
+      border-color: transparent
+    }
+
+    .flabel .chip.amb {
+      border-color: var(--amb);
+      color: var(--amb)
+    }
+
+    .flabel .chip.bad {
+      border-color: var(--bad);
+      color: var(--bad)
+    }
+
+    .n {
+      position: absolute;
+      user-select: none
+    }
+
+    .n.t-heading,
+    .n.t-text,
+    .n.t-link {
+      white-space: normal;
+      overflow-wrap: break-word
+    }
+
+    .n.t-button {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      white-space: nowrap
+    }
+
+    .n.t-image {
+      background-size: cover;
+      background-position: center
+    }
+
+    .n.t-icon {
+      display: grid;
+      place-items: center
+    }
+
+    .n.t-icon svg {
+      width: 55%;
+      height: 55%
+    }
+
+    .n.t-repeat {
+      container-type: inline-size
+    }
+
+    .n.t-instance {
+      overflow: hidden
+    }
+
+    .n.t-group {
+      outline: 1px dashed transparent
+    }
+
+    .n[contenteditable=true] {
+      outline: 2px solid var(--heo-accent);
+      cursor: text;
+      user-select: text
+    }
+
+    .n.free {
+      outline: 1px dashed #f59e0b88
+    }
+
+    .n .tplwrap {
+      position: absolute;
+      left: 0;
+      top: 0
+    }
+
+    .n.t-repeat li.tplhide {
+      visibility: hidden
+    }
+
+    /* overlay */
+    #ov {
+      position: absolute;
+      left: 0;
+      top: 0;
+      pointer-events: none
+    }
+
+    #ov>* {
+      position: absolute
+    }
+
+    .selbox {
+      outline: calc(1.5px*var(--iz)) solid var(--heo-accent)
+    }
+
+    .hovbox {
+      outline: calc(1px*var(--iz)) solid color-mix(in oklab, var(--heo-accent) 70%, transparent)
+    }
+
+    .scopebox {
+      outline: calc(1px*var(--iz)) dashed var(--heo-accent)
+    }
+
+    .anonbox {
+      outline: calc(2px*var(--iz)) solid var(--lay);
+      background: color-mix(in oklab, var(--lay) 8%, transparent)
+    }
+
+    .seltag {
+      transform: translateY(calc(4px*var(--iz)));
+      background: var(--heo-accent);
+      color: #fff;
+      font: calc(10px*var(--iz)) var(--heo-mono);
+      padding: 0 calc(5px*var(--iz));
+      border-radius: calc(3px*var(--iz));
+      white-space: nowrap
+    }
+
+    .hdl {
+      width: calc(9px*var(--iz));
+      height: calc(9px*var(--iz));
+      translate: -50% -50%;
+      background: #fff;
+      border: calc(1.5px*var(--iz)) solid var(--heo-accent);
+      border-radius: calc(2px*var(--iz));
+      pointer-events: auto
+    }
+
+    .guide, .dist {
+      background: var(--guide);
+      min-width: calc(1px * var(--iz));
+      min-height: calc(1px * var(--iz))
+    }
+
+    .dist {
+      background: var(--dist)
+    }
+
+    .distl {
+      color: #fff;
+      background: var(--dist);
+      font: calc(10px*var(--iz)) var(--heo-mono);
+      padding: 0 calc(4px*var(--iz));
+      border-radius: calc(3px*var(--iz));
+      translate: -50% -50%;
+      white-space: nowrap
+    }
+
+    .marq {
+      border: calc(1px*var(--iz)) solid var(--heo-accent);
+      background: var(--heo-accent-soft)
+    }
+
+    .pin {
+      width: calc(20px*var(--iz));
+      height: calc(20px*var(--iz));
+      translate: -50% -50%;
+      border-radius: 99px;
+      background: var(--amb);
+      color: #211a00;
+      font: 700 calc(11px*var(--iz)) var(--heo-font);
+      display: grid;
+      place-items: center;
+      pointer-events: auto;
+      cursor: pointer;
+      box-shadow: 0 0 0 calc(3px*var(--iz)) oklch(80% .15 75/30%)
+    }
+
+    .pin.open {
+      background: #fff
+    }
+
+    .band {
+      outline: calc(1px*var(--iz)) dashed var(--lay)
+    }
+
+    .band.amb {
+      outline-color: var(--amb)
+    }
+
+    .bandl {
+      transform: translateY(-100%);
+      font: 600 calc(9.5px*var(--iz)) var(--heo-mono);
+      background: var(--lay);
+      color: #fff;
+      padding: 0 calc(4px*var(--iz));
+      border-radius: calc(3px*var(--iz)) calc(3px*var(--iz)) 0 0;
+      white-space: nowrap;
+      pointer-events: auto;
+      cursor: pointer
+    }
+
+    .bandl.amb {
+      background: var(--amb);
+      color: #211a00
+    }
+
+    .vwgrip {
+      width: calc(12px*var(--iz));
+      height: calc(56px*var(--iz));
+      translate: -50% -50%;
+      border-radius: 99px;
+      background: var(--heo-accent);
+      pointer-events: auto;
+      cursor: ew-resize;
+      box-shadow: 0 0 0 calc(3px*var(--iz)) var(--heo-accent-soft)
+    }
+
+    .vwgrip.c {
+      background: var(--lay);
+      height: calc(72px*var(--iz))
+    }
+
+    .vwread {
+      translate: 0 -50%;
+      font: 600 calc(11px*var(--iz)) var(--heo-mono);
+      color: #fff;
+      background: var(--heo-accent);
+      padding: calc(2px*var(--iz)) calc(6px*var(--iz));
+      border-radius: calc(4px*var(--iz));
+      white-space: nowrap
+    }
+
+    .ruler {
+      border-left: calc(1px*var(--iz)) dashed var(--heo-faint);
+    }
+
+    .rulerl {
+      font: calc(10px*var(--iz)) var(--heo-mono);
+      color: var(--heo-faint);
+      translate: -50% 0;
+      white-space: nowrap
+    }
+
+    .ghostbuilt {
+      opacity: .6;
+      outline: calc(2px*var(--iz)) solid var(--lay)
+    }
+
+    .sk-ghost {
+      outline: calc(1px*var(--iz)) dashed #f59e0b;
+      background: #f59e0b0d
+    }
+
+    /* dock (B) */
+    #dock {
+      height: 44%;
+      border-top: 1px solid var(--heo-line2);
+      display: flex;
+      flex-direction: column;
+      background: var(--heo-bg)
+    }
+
+    #dock header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      border-bottom: 1px solid var(--heo-line)
+    }
+
+    #dock .body {
+      flex: 1;
+      overflow: auto;
+      padding: 16px;
+      background-image: radial-gradient(oklch(100% 0 0/6%) 1px, transparent 1px);
+      background-size: 16px 16px
+    }
+
+    #dock .page {
+      position: relative;
+      margin: 0 auto;
+      transform-origin: 0 0
+    }
+
+    #dock input[type=range] {
+      width: 160px
+    }
+
+    /* ---- right ---- */
+    #right {
+      overflow: auto;
+      border-left: 1px solid var(--heo-line);
+      display: flex;
+      flex-direction: column
+    }
+
+    .tabs {
+      display: flex;
+      gap: 2px;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--heo-line);
+      position: sticky;
+      top: 0;
+      background: var(--heo-bg);
+      z-index: 2
+    }
+
+    .tabs button {
+      border: 0;
+      background: none;
+      padding: 5px 10px;
+      border-radius: 6px;
+      color: var(--heo-dim);
+      cursor: pointer
+    }
+
+    .tabs button.on {
+      background: var(--heo-hover);
+      color: var(--heo-text)
+    }
+
+    .phead {
+      padding: 10px 12px 4px
+    }
+
+    .phead .t {
+      font-size: 13px;
+      font-weight: 600
+    }
+
+    .phead .s {
+      color: var(--heo-faint)
+    }
+
+    .card {
+      margin: 8px 10px;
+      border: 1px solid var(--heo-line);
+      border-radius: 10px;
+      background: var(--heo-raised)
+    }
+
+    .card>h4 {
+      margin: 0;
+      padding: 8px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      border-bottom: 1px solid var(--heo-line)
+    }
+
+    .card>h4 .r {
+      margin-left: auto;
+      font-weight: 400;
+      color: var(--heo-faint)
+    }
+
+    .card .bd {
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 8px
+    }
+
+    .row>label {
+      width: 64px;
+      flex: none;
+      color: var(--heo-dim)
+    }
+
+    .row input[type=number] {
+      width: 58px;
+      background: var(--heo-sunken);
+      border: 1px solid var(--heo-line2);
+      border-radius: 6px;
+      color: var(--heo-text);
+      padding: 3px 5px;
+      font: 11px var(--heo-mono)
+    }
+
+    .row input[type=range] {
+      flex: 1
+    }
+
+    .row input[type=color] {
+      width: 28px;
+      height: 24px;
+      border: 0;
+      padding: 0;
+      background: none
+    }
+
+    .sw {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap
+    }
+
+    .sw button {
+      width: 18px;
+      height: 18px;
+      border-radius: 5px;
+      border: 1px solid var(--heo-line2);
+      cursor: pointer;
+      padding: 0
+    }
+
+    .xy {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 5px
+    }
+
+    .xy label {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      color: var(--heo-faint);
+      font-size: 10px
+    }
+
+    .xy input {
+      width: 100%
+    }
+
+    .dec {
+      display: flex;
+      flex-direction: column;
+      gap: 5px
+    }
+
+    .dec+.dec {
+      border-top: 1px solid var(--heo-line);
+      padding-top: 8px
+    }
+
+    .dq {
+      color: var(--heo-text)
+    }
+
+    .dq .where {
+      color: var(--amb)
+    }
+
+    .opt {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 1px 8px;
+      text-align: left;
+      padding: 6px 8px;
+      border-radius: 8px;
+      border: 1px solid var(--heo-line);
+      background: var(--heo-sunken);
+      cursor: pointer
+    }
+
+    .opt:hover {
+      border-color: var(--heo-line2)
+    }
+
+    .opt.on {
+      border-color: var(--heo-accent);
+      box-shadow: 0 0 0 1px var(--heo-accent)
+    }
+
+    .opt b {
+      font-weight: 600
+    }
+
+    .opt i {
+      font-style: normal;
+      color: var(--ok);
+      font-size: 10.5px
+    }
+
+    .opt .sc {
+      font: 10.5px var(--heo-mono);
+      color: var(--heo-dim);
+      text-align: right
+    }
+
+    .opt .ph {
+      font: 10.5px var(--heo-mono);
+      text-align: right
+    }
+
+    .opt .ph.ok {
+      color: var(--ok)
+    }
+
+    .opt .ph.bad {
+      color: var(--bad)
+    }
+
+    .opt code {
+      grid-column: 1/-1;
+      color: var(--heo-faint);
+      white-space: pre-wrap
+    }
+
+    .struct {
+      font: 11px var(--heo-mono);
+      line-height: 1.7
+    }
+
+    .struct div {
+      padding-left: calc(var(--d)*12px);
+      cursor: default;
+      border-radius: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis
+    }
+
+    .struct div:hover {
+      background: var(--heo-hover)
+    }
+
+    .struct .k {
+      color: var(--lay)
+    }
+
+    .struct .a {
+      color: var(--amb)
+    }
+
+    pre.code {
+      margin: 0;
+      padding: 10px;
+      background: var(--heo-sunken);
+      border-radius: 8px;
+      overflow: auto;
+      max-height: 420px;
+      font: 10.5px/1.55 var(--heo-mono);
+      color: var(--heo-dim);
+      white-space: pre
+    }
+
+    pre.code .t {
+      color: #93c5fd
+    }
+
+    pre.code .p {
+      color: #c4b5fd
+    }
+
+    pre.code .v {
+      color: #86efac
+    }
+
+    .kbd {
+      font: 10.5px var(--heo-mono);
+      padding: 0 4px;
+      border: 1px solid var(--heo-line2);
+      border-radius: 4px;
+      color: var(--heo-dim)
+    }
+
+    .card .bd.keys {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 4px 10px;
+      color: var(--heo-dim)
+    }
+
+    /* popover (A) */
+    #pop {
+      position: fixed;
+      z-index: 20;
+      width: 330px;
+      max-height: 70vh;
+      overflow: auto;
+      background: var(--heo-bg);
+      border: 1px solid var(--heo-line2);
+      border-radius: 12px;
+      box-shadow: 0 24px 60px -12px #000a;
+      padding: 10px;
+      display: none
+    }
+
+    #pop.show {
+      display: flex;
+      flex-direction: column;
+      gap: 8px
+    }
+
+    #pop .ph1 {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600
+    }
+
+    #ghost {
+      position: fixed;
+      z-index: 30;
+      pointer-events: none;
+      padding: 5px 9px;
+      border-radius: 7px;
+      background: var(--heo-accent);
+      color: #fff;
+      display: none;
+      box-shadow: 0 8px 20px #0008
+    }
+
+    #toast {
+      position: fixed;
+      left: 270px;
+      bottom: 64px;
+      z-index: 25;
+      background: #111;
+      color: #eee;
+      border: 1px solid var(--heo-line2);
+      padding: 6px 10px;
+      border-radius: 8px;
+      opacity: 0;
+      transition: opacity .2s;
+      pointer-events: none
+    }
+
+    #toast.show {
+      opacity: 1
+    }
+
+    #measure {
+      position: absolute;
+      left: -30000px;
+      top: 0;
+      visibility: hidden
+    }
+
+    /* switcher (not part of the design) */
+    .switcher {
+      position: fixed;
+      left: 50%;
+      bottom: 14px;
+      translate: -50% 0;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 99px;
+      background: #0b0b10;
+      border: 1px solid #ffffff2a;
+      box-shadow: 0 10px 30px #000a
+    }
+
+    .switcher button {
+      width: 30px;
+      height: 30px;
+      border-radius: 99px;
+      border: 0;
+      background: #ffffff14;
+      color: #fff;
+      cursor: pointer
+    }
+
+    .switcher span {
+      padding: 0 12px;
+      font-weight: 600;
+      color: #fff;
+      white-space: nowrap
+    }
+  </style>
+</head>
+
+<body>
+  <header id="top"></header>
+  <aside id="left">
+    <div class="sec">
+      <h3>Primitives <span>· drag onto a frame</span></h3>
+      <div class="lib" id="lib"></div>
+    </div>
+    <div class="sec">
+      <h3>My frames <span>· reusable, drop like a primitive</span></h3>
+      <div class="myf" id="myf"></div>
+    </div>
+    <div class="sec" style="padding-bottom:0">
+      <h3>Layers <span>· DOM order, later is in front</span></h3>
+    </div>
+    <div class="tree" id="tree"></div>
+  </aside>
+  <main id="stage">
+    <div id="board">
+      <div id="world">
+        <div id="frames"></div>
+        <div id="ov"></div>
+      </div>
+    </div>
+  </main>
+  <aside id="right"></aside>
+  <div id="pop"></div>
+  <div id="ghost"></div>
+  <div id="toast"></div>
+  <div id="measure"></div>
+  <div class="switcher"><button type="button" id="prev" aria-label="Previous variant">←</button><span
+      id="vlabel"></span><button type="button" id="next" aria-label="Next variant">→</button></div>
+  <pre id="out" hidden></pre>
+  <script>
+    'use strict';
+    /* ================= 1. state, primitives, seed ================= */
+    const $ = (id) => document.getElementById(id);
+    const params = new URLSearchParams(location.search);
+    const VARIANTS = { A: 'A · Sketch ⇄ Responsive', B: 'B · Sketch + Live dock', C: 'C · Stretch to test' };
+    const S = {
+      nodes: {}, frames: [], choices: {}, vw: {},
+      sel: [], scope: null, anon: null, hover: null,
+      variant: VARIANTS[params.get('variant')] ? params.get('variant') : 'A',
+      mode: 'sketch', tab: 'layout', zoom: 0.62, panX: 30, panY: 50,
+      xray: true, ghost: true, over: null, preview: null, stretch: null, pinned: {},
+      guides: [], dists: [], marq: null, dropFrame: null, pop: null, dockFrame: null, collapsed: {},
+    };
+    const PAST = [], FUT = [];
+    let UID = 1, GN = 0, VER = 0;
+    const N = (id) => S.nodes[id];
+    const CONT = new Set(['frame', 'group', 'repeat']);
+    const TEXTY = new Set(['heading', 'text', 'link']);
+    const AUTOH = new Set(['heading', 'text', 'link', 'repeat', 'instance']);
+    const RATIO = new Set(['image', 'icon', 'ellipse']);
+    const IMG = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c7d2fe"/><stop offset="1" stop-color="#f5d0fe"/></linearGradient></defs><rect width="400" height="300" fill="url(#g)"/><circle cx="300" cy="80" r="28" fill="#fff" fill-opacity=".75"/><path d="M0 300 L120 150 L200 240 L270 170 L400 300Z" fill="#818cf8" fill-opacity=".8"/></svg>');
+    const ICONS = {
+      spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></svg>',
+      bolt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>',
+      heart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-8-5.3-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 5.7-8 11-8 11z"/></svg>',
+      star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1 6.2L12 17.4l-5.5 2.9 1-6.2L3 9.7l6.2-.9z"/></svg>',
+      check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>',
+    };
+    const DEF = {
+      frame: { name: 'Frame', w: 360, h: 480, style: { fill: '#ffffff' } },
+      group: { name: 'Group', w: 0, h: 0, style: {} },
+      repeat: { name: 'Repeat', w: 600, h: 300, style: {} },
+      instance: { name: 'Instance', w: 280, h: 200, style: {} },
+      rect: { name: 'Rectangle', w: 200, h: 120, style: { fill: '#eceef6', radius: 12 } },
+      ellipse: { name: 'Ellipse', w: 72, h: 72, style: { fill: '#c7cbe0' } },
+      line: { name: 'Divider', w: 240, h: 1, style: { fill: '#dfe2ec' } },
+      heading: { name: 'Heading', w: 320, h: 40, text: 'A clear heading', style: { fs: 32, fw: 700, color: '#151826', lh: 1.15 } },
+      text: { name: 'Text', w: 260, h: 44, text: 'Body text that wraps at the width you draw it.', style: { fs: 15, color: '#4b5163', lh: 1.5 } },
+      link: { name: 'Link', w: 110, h: 20, text: 'Learn more →', style: { fs: 14, fw: 600, color: '#4f46e5', lh: 1.4 } },
+      button: { name: 'Button', w: 140, h: 44, text: 'Get started', style: { fill: '#4f46e5', color: '#ffffff', radius: 10, fs: 14, fw: 600 } },
+      image: { name: 'Image', w: 240, h: 160, style: { radius: 10, hue: 0 } },
+      icon: { name: 'Icon', w: 40, h: 40, style: { color: '#4f46e5', icon: 'spark', fill: '#eef0ff', radius: 10 } },
+    };
+    const LIB = [
+      ['frame', '▢', 'Frame'], ['rect', '■', 'Rectangle'], ['ellipse', '●', 'Ellipse'], ['line', '—', 'Divider'],
+      ['heading', 'H', 'Heading'], ['text', '¶', 'Text'], ['link', '→', 'Link'], ['button', '⬭', 'Button'],
+      ['image', '▣', 'Image'], ['icon', '✦', 'Icon (svg)'],
+    ];
+    const TICON = { frame: '▢', group: '⊞', repeat: '⧉', instance: '◇', rect: '■', ellipse: '●', line: '—', heading: 'H', text: '¶', link: '→', button: '⬭', image: '▣', icon: '✦' };
+
+    function mk(type, o = {}) {
+      const d = DEF[type];
+      const n = { id: type.slice(0, 2) + UID++, type, name: d.name, parent: null, x: 0, y: 0, w: d.w, h: d.h, text: d.text, size: 'auto', free: false, ...o };
+      n.style = { ...d.style, ...(o.style || {}) };
+      if (CONT.has(type)) n.children = [];
+      if (type === 'group') n.layout = { arrange: 'auto', keep: false, ...(o.layout || {}) };
+      if (type === 'repeat') n.rep = { count: 6, layout: 'columns', gap: 24, ...(o.rep || {}) };
+      S.nodes[n.id] = n;
+      return n;
+    }
+    function put(n, pid, idx) { n.parent = pid; const p = N(pid); if (idx == null) p.children.push(n.id); else p.children.splice(idx, 0, n.id); return n; }
+    function detach(id) { const n = N(id); const p = N(n.parent); if (p) p.children.splice(p.children.indexOf(id), 1); n.parent = null; }
+    function removeDeep(id) {
+      const n = N(id); if (!n) return;
+      if (n.parent) detach(id); else S.frames = S.frames.filter((f) => f !== id);
+      const kill = (k) => { const m = N(k); (m.children || []).forEach(kill); delete S.nodes[k]; };
+      kill(id);
+    }
+    const frameOf = (id) => { let n = N(id); while (n && n.type !== 'frame') n = N(n.parent); return n; };
+    function abs(id) { let n = N(id), x = 0, y = 0; while (n) { x += n.x; y += n.y; n = N(n.parent); } return { x, y }; }
+    const isAnc = (a, b) => { let n = N(b); while (n) { if (n.id === a) return true; n = N(n.parent); } return false; };
+    const slug = (s) => (s || 'x').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
+    const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor((s.length - 1) / 2)] : 0; };
+    const spread = (a) => (a.length ? Math.max(...a) - Math.min(...a) : 0);
+    const TOK = [4, 8, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96];
+    const TOKN = { 4: 1, 8: 2, 12: 3, 16: 4, 20: 5, 24: 6, 32: 8, 40: 10, 48: 12, 64: 16, 80: 20, 96: 24 };
+    const snapTok = (v) => (v <= 2 ? 0 : TOK.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a)));
+    const sp = (v) => (v === 0 ? '0' : TOKN[v] ? `var(--space-${TOKN[v]})` : `${Math.round(v)}px`);
+
+    function seed() {
+      let cur;
+      const P = (type, o) => put(mk(type, o), cur.id);
+      const navLink = { fs: 14, fw: 500, color: '#4b5163', lh: 1.4 };
+      // Hero
+      const hero = mk('frame', { name: 'Hero', x: 0, y: 0, w: 960, h: 460 }); S.frames.push(hero.id); cur = hero;
+      P('heading', { name: 'Logo', text: 'Northwind', x: 40, y: 28, w: 130, style: { fs: 20, fw: 800, lh: 1.2, color: '#151826' } });
+      P('link', { name: 'Product', text: 'Product', x: 520, y: 32, w: 66, style: navLink });
+      P('link', { name: 'Pricing', text: 'Pricing', x: 602, y: 32, w: 56, style: navLink });
+      P('link', { name: 'Docs', text: 'Docs', x: 674, y: 32, w: 42, style: navLink });
+      P('button', { name: 'Sign in', text: 'Sign in', x: 800, y: 22, w: 120, h: 40, style: { fill: '#151826' } });
+      P('heading', { name: 'Headline', text: 'Sketch it. Ship clean flex.', x: 40, y: 118, w: 430, style: { fs: 46, fw: 800, lh: 1.1 } });
+      P('text', { name: 'Lede', text: 'Drop shapes, text and images anywhere. The engine reads your sketch and writes the rows, stacks and grids that hold up on every screen.', x: 40, y: 248, w: 400 });
+      P('button', { name: 'Start free', text: 'Start free', x: 40, y: 344, w: 140, h: 46 });
+      P('button', { name: 'See demo', text: 'See demo', x: 196, y: 344, w: 120, h: 46, style: { fill: '#eef0f7', color: '#151826' } });
+      P('image', { name: 'Hero image', x: 520, y: 104, w: 400, h: 300, style: { radius: 16 } });
+      P('button', { name: 'Badge', text: 'New', x: 840, y: 120, w: 64, h: 28, style: { fill: '#ffffff', color: '#4f46e5', radius: 99, fs: 12, fw: 700 } });
+      // Feature card (reusable)
+      const card = mk('frame', { name: 'Feature card', x: 1040, y: 0, w: 272, h: 240, comp: true, style: { fill: '#ffffff', border: '#e3e6ef', radius: 16 } }); S.frames.push(card.id); cur = card;
+      P('icon', { name: 'Icon', x: 24, y: 24 });
+      P('heading', { name: 'Title', text: 'Fast by default', x: 24, y: 84, w: 224, style: { fs: 19, fw: 700, lh: 1.25 } });
+      P('text', { name: 'Body', text: 'Every layout the engine writes is plain flex. No runtime.', x: 24, y: 120, w: 224, style: { fs: 14 } });
+      P('link', { name: 'More', x: 24, y: 184 });
+      // Stats
+      const stats = mk('frame', { name: 'Stats', x: 1040, y: 330, w: 560, h: 340, style: { fill: '#f6f7fb' } }); S.frames.push(stats.id); cur = stats;
+      P('heading', { name: 'Stats title', text: 'By the numbers', x: 32, y: 28, w: 300, style: { fs: 24, fw: 700, lh: 1.2 } });
+      [['99.9%', 'Uptime, last 12 months'], ['12k', 'Teams sketching'], ['4.9★', 'Average review'], ['38ms', 'Median build']].forEach(([v, l], i) => {
+        const x = 32 + (i % 2) * 256, y = 84 + Math.floor(i / 2) * 120;
+        P('rect', { name: 'Stat ' + (i + 1), x, y, w: 240, h: 104, style: { fill: '#ffffff', radius: 12 } });
+        P('heading', { name: 'Value ' + (i + 1), text: v, x: x + 20, y: y + 18, w: 160, style: { fs: 30, fw: 800, lh: 1.2 } });
+        P('text', { name: 'Label ' + (i + 1), text: l, x: x + 20, y: y + 62, w: 200, style: { fs: 13 } });
+      });
+      // Features: repeat of the Feature card
+      const feats = mk('frame', { name: 'Features', x: 0, y: 540, w: 960, h: 700, style: { fill: '#ffffff' } }); S.frames.push(feats.id); cur = feats;
+      P('heading', { name: 'Features title', text: 'Everything you need to sketch', x: 230, y: 48, w: 500, style: { fs: 34, fw: 800, lh: 1.15, align: 'center' } });
+      P('text', { name: 'Features lede', text: 'Reusable frames, repeated groups and nested containers.', x: 230, y: 100, w: 500, style: { align: 'center' } });
+      const rep = P('repeat', { name: 'Feature list', x: 40, y: 164, w: 880, rep: { count: 6, layout: 'columns', gap: 24 } });
+      const tpl = put(mk('group', { name: 'Feature', w: 272, h: 240 }), rep.id);
+      put(mk('instance', { name: 'Feature card', ref: card.id, w: 272, h: 240 }), tpl.id);
+      // Gallery: masonry of a group
+      const gal = mk('frame', { name: 'Gallery', x: 1040, y: 750, w: 640, h: 760, style: { fill: '#ffffff' } }); S.frames.push(gal.id); cur = gal;
+      P('heading', { name: 'Gallery title', text: 'Moodboard', x: 32, y: 28, w: 300, style: { fs: 24, fw: 700, lh: 1.2 } });
+      const rep2 = P('repeat', { name: 'Shots', x: 32, y: 80, w: 576, rep: { count: 9, layout: 'masonry', gap: 24 } });
+      const t2 = put(mk('group', { name: 'Shot', w: 176, h: 164 }), rep2.id);
+      put(mk('image', { name: 'Shot image', x: 0, y: 0, w: 176, h: 132 }), t2.id);
+      put(mk('text', { name: 'Caption', text: 'Soft light, wide margins', x: 0, y: 144, w: 176, style: { fs: 13 } }), t2.id);
+      S.frames.forEach((f) => (S.vw[f] = N(f).w));
+    }
+
+    /* ================= 2. the engine: read the sketch ================= */
+    // A container's children become entities. A rectangle, ellipse or image that fully contains other
+    // items becomes a surface: its items go inside it (padding) or on top of it (pinned, absolute).
+    const SURF = new Set(['rect', 'ellipse', 'image']);
+    const area = (b) => b.w * b.h;
+    const inside = (o, i) => i.x >= o.x - 1 && i.y >= o.y - 1 && i.x + i.w <= o.x + o.w + 1 && i.y + i.h <= o.y + o.h + 1;
+    function ents(cont) {
+      const kids = (cont.children || []).map(N).filter(Boolean);
+      const free = kids.filter((k) => k.free);
+      const es = kids.filter((k) => !k.free).map((k) => ({ id: k.id, node: k, box: { x: k.x, y: k.y, w: k.w, h: k.h }, ids: [k.id], inner: [] }));
+      const par = new Map();
+      for (const e of es) {
+        let best = null;
+        for (const s of es) {
+          if (s === e || !SURF.has(s.node.type) || area(s.box) <= area(e.box) || !inside(s.box, e.box)) continue;
+          if (!best || area(s.box) < area(best.box)) best = s;
+        }
+        if (best) par.set(e, best);
+      }
+      const top = [];
+      for (const e of es) { const p = par.get(e); if (p) p.inner.push(e); else top.push(e); }
+      const collect = (e) => { for (const c of e.inner) { collect(c); e.ids.push(...c.ids); } };
+      top.forEach(collect);
+      return { items: top, free };
+    }
+    function segs(items, ax) {
+      const sz = ax === 'x' ? 'w' : 'h';
+      const s = [...items].sort((a, b) => a.box[ax] - b.box[ax]);
+      const out = []; let end = -1e9;
+      for (const it of s) {
+        if (out.length && it.box[ax] < end - 1) { out[out.length - 1].push(it); end = Math.max(end, it.box[ax] + it.box[sz]); }
+        else { out.push([it]); end = it.box[ax] + it.box[sz]; }
+      }
+      return out;
+    }
+    function bnd(list) {
+      let x = 1e9, y = 1e9, r = -1e9, b = -1e9;
+      for (const e of list) { const q = e.box; x = Math.min(x, q.x); y = Math.min(y, q.y); r = Math.max(r, q.x + q.w); b = Math.max(b, q.y + q.h); }
+      return { x, y, w: r - x, h: b - y };
+    }
+    function maxGap(sg, ax) {
+      const sz = ax === 'x' ? 'w' : 'h'; let m = 0;
+      for (let i = 1; i < sg.length; i++) { const a = bnd(sg[i - 1]), b = bnd(sg[i]); m = Math.max(m, b[ax] - (a[ax] + a[sz])); }
+      return m;
+    }
+    const pads = (o, i) => ({ t: snapTok(Math.max(0, i.y - o.y)), l: snapTok(Math.max(0, i.x - o.x)), r: snapTok(Math.max(0, o.x + o.w - i.x - i.w)), b: snapTok(Math.max(0, o.y + o.h - i.y - i.h)) });
+    const ch = (key, def) => (S.over && key in S.over ? S.over[key] : S.choices[key] ?? def);
+    const absBox = (ctx, b) => ({ x: b.x + ctx.off.x, y: b.y + ctx.off.y, w: b.w, h: b.h });
+    const nm = (L) => (L.k === 'leaf' ? L.e.node.name : L.k === 'row' ? 'the row' : L.k === 'col' ? 'the stack' : 'the grid');
+    // A decision: what the engine is not sure of. flag = a real ambiguity (pins, queue); otherwise a setting.
+    function decide(ctx, d) {
+      let cur = ch(d.key, d.def);
+      if (!d.opts.some((o) => o.id === cur)) cur = d.def;
+      ctx.dec.push({ flag: true, ...d, cur, frame: ctx.frame.id, abox: absBox(ctx, d.box) });
+      return cur;
+    }
+    function infer(items, ctx, force) {
+      if (!items.length) return null;
+      if (items.length === 1 && !force) return leafL(items[0], ctx);
+      const key = 'c:' + items.map((e) => e.id).sort().join('+');
+      const box = bnd(items);
+      const ys = segs(items, 'y'), xs = segs(items, 'x');
+      let k;
+      if (force === 'line' || force === 'wrap') k = 'row';
+      else if (force === 'stack') k = 'col';
+      else if (force === 'grid') k = 'grid';
+      else if (ys.length > 1 && xs.length > 1) {
+        k = decide(ctx, {
+          key: 'dir:' + key, kind: 'dir', box, def: maxGap(ys, 'y') * 1.5 >= maxGap(xs, 'x') ? 'col' : 'row',
+          q: 'Read these as rows or as columns?',
+          opts: [{ id: 'col', label: 'Rows, one under the other', css: 'flex-direction: column' }, { id: 'row', label: 'Columns, side by side', css: 'flex-direction: row' }]
+        });
+      } else if (ys.length > 1) k = 'col';
+      else if (xs.length > 1) k = 'row';
+      else k = 'layer';
+      let L;
+      if (k === 'row') L = rowL(xs.length > 1 ? xs : [...items].sort((a, b) => a.box.x - b.box.x).map((e) => [e]), key, box, ctx, force);
+      else if (k === 'col') L = colL(ys.length > 1 ? ys : [...items].sort((a, b) => a.box.y - b.box.y).map((e) => [e]), key, box, ctx);
+      else if (k === 'grid') L = gridOf(segs(items, 'y').map((r) => [...r].sort((a, b) => a.box.x - b.box.x).map((e) => leafL(e, ctx))), key, ctx);
+      else L = { k: 'layer', key, box, items: items.map((e) => leafL(e, ctx)) };
+      ctx.conts.push({ key: L.key, L, abox: absBox(ctx, L.box) });
+      return L;
+    }
+    function rowL(groups, key, box, ctx, force) {
+      const kids = groups.map((g) => (g.length === 1 ? leafL(g[0], ctx) : infer(g, ctx)));
+      const gaps = kids.slice(1).map((c, i) => c.box.x - (kids[i].box.x + kids[i].box.w));
+      const L = { k: 'row', key, box, items: kids, gaps };
+      // align: the edge (or middle) the items line up on best
+      const t = kids.map((c) => c.box.y), m = kids.map((c) => c.box.y + c.box.h / 2), b = kids.map((c) => c.box.y + c.box.h);
+      const cand = [['center', spread(m)], ['start', spread(t)], ['end', spread(b)]];
+      const best = cand.reduce((a, c) => (c[1] < a[1] - 2 ? c : a));
+      L.align = ch('align:' + key, best[0]);
+      // push: one gap much bigger than the others
+      L.pushAt = -1; L.push = 'none';
+      if (gaps.length) {
+        const mx = Math.max(...gaps), i = gaps.indexOf(mx), others = gaps.filter((_, j) => j !== i);
+        if (mx >= 96 && (others.length ? mx > 2.5 * Math.max(median(others), 8) : mx >= 160)) L.pushAt = i;
+      }
+      if (L.pushAt >= 0) {
+        const g = Math.round(gaps[L.pushAt]);
+        const opts = [{ id: 'push', label: 'Push to the far end', hint: 'the space grows with the frame', css: 'margin-inline-start: auto' },
+        { id: 'drawn', label: 'Keep the gap as drawn', hint: `always ${g}px`, css: `margin-inline-start: ${g}px` }];
+        if (gaps.length === 1) opts.push({ id: 'between', label: 'Spread to both ends', css: 'justify-content: space-between' });
+        L.push = decide(ctx, {
+          key: 'push:' + key, kind: 'push', box, def: 'push', opts,
+          q: `<span class="where">${esc(nm(kids[L.pushAt]))}</span> and <span class="where">${esc(nm(kids[L.pushAt + 1]))}</span> are far apart. When the frame grows…`
+        });
+      }
+      const base = gaps.filter((_, j) => j !== L.pushAt);
+      L.gap = base.length ? snapTok(median(base)) : 16;
+      L.extra = gaps.map((g, j) => (j === L.pushAt ? 0 : Math.abs(g - L.gap) > 6 ? snapTok(g) - L.gap : 0));
+      // responsive: what happens when the row runs out of room
+      const ws = kids.map((c) => c.box.w), sumW = ws.reduce((a, c) => a + c, 0);
+      const similar = kids.length >= 3 && spread(ws) <= 0.3 * Math.max(...ws);
+      const heavy = kids.some((c) => c.k !== 'leaf' || ['image', 'rect', 'repeat', 'instance', 'group'].includes(c.e.node.type));
+      L.bp = Math.max(320, Math.round((sumW * 0.8 + base.reduce((a, c) => a + c, 0)) / 40) * 40);
+      const def = force === 'wrap' ? 'wrap' : similar || L.pushAt >= 0 ? 'wrap' : heavy && kids.length <= 3 && L.pushAt < 0 ? 'stack' : 'shrink';
+      if (force === 'line') L.wrap = 'shrink';
+      else L.wrap = decide(ctx, {
+        key: 'wrap:' + key, kind: 'wrap', box, def, flag: force !== 'wrap' && sumW + gaps.reduce((a, c) => a + c, 0) > 420,
+        q: `This row (${kids.map(nm).slice(0, 3).map(esc).join(', ')}${kids.length > 3 ? '…' : ''}) gets too narrow. Then it should…`,
+        opts: [{ id: 'wrap', label: 'Wrap onto the next line', css: 'flex-wrap: wrap' },
+        { id: 'stack', label: `Stack under ${L.bp}px`, css: `@container (max-width: ${L.bp}px) {\n  flex-direction: column }` },
+        { id: 'shrink', label: 'Stay on one line, shrink', css: 'flex-wrap: nowrap' }]
+      });
+      return L;
+    }
+    function colL(groups, key, box, ctx) {
+      let kids = groups.map((g) => (g.length === 1 ? leafL(g[0], ctx) : infer(g, ctx)));
+      kids = gridRuns(kids, ctx);
+      const gaps = kids.slice(1).map((c, i) => c.box.y - (kids[i].box.y + kids[i].box.h));
+      const L = { k: 'col', key, box, items: kids, gaps };
+      kids.forEach((c) => (c.span = c.box.w >= 0.92 * box.w));
+      const non = kids.filter((c) => !c.span);
+      let def = 'start';
+      if (!non.length) def = 'stretch';
+      else {
+        const l = Math.max(...non.map((c) => Math.abs(c.box.x - box.x)));
+        const r = Math.max(...non.map((c) => Math.abs(box.x + box.w - c.box.x - c.box.w)));
+        const m = Math.max(...non.map((c) => Math.abs(c.box.x + c.box.w / 2 - box.x - box.w / 2)));
+        def = l <= Math.min(r, m) + 2 ? 'start' : m <= r ? 'center' : 'end';
+      }
+      L.align = ch('align:' + key, def);
+      L.extra = gaps.map(() => 0);
+      if (gaps.length >= 2 && spread(gaps) >= 8) {
+        const sp_ = decide(ctx, {
+          key: 'space:' + key, kind: 'space', box, def: 'drawn', q: `The spaces in this stack differ (${gaps.map((g) => Math.round(g)).join(', ')}px). Keep…`,
+          opts: [{ id: 'drawn', label: 'The spacing as drawn', css: `gap: ${snapTok(Math.min(...gaps))}px + margins` }, { id: 'even', label: 'One even gap', css: `gap: ${snapTok(median(gaps))}px` }]
+        });
+        if (sp_ === 'even') L.gap = snapTok(median(gaps));
+        else { L.gap = snapTok(Math.min(...gaps)); L.extra = gaps.map((g) => snapTok(g) - L.gap); }
+      } else L.gap = gaps.length ? snapTok(median(gaps)) : 0;
+      return L;
+    }
+    // consecutive rows with the same number of items lined up on the same lefts: one grid, or separate rows?
+    function gridRuns(kids, ctx) {
+      const out = [];
+      for (let i = 0; i < kids.length; i++) {
+        const a = kids[i];
+        if (a.k !== 'row' || a.items.length < 2) { out.push(a); continue; }
+        let j = i + 1;
+        const lefts = a.items.map((c) => c.box.x);
+        while (j < kids.length && kids[j].k === 'row' && kids[j].items.length === a.items.length && kids[j].items.every((c, q) => Math.abs(c.box.x - lefts[q]) <= 8)) j++;
+        if (j - i < 2) { out.push(a); continue; }
+        const run = kids.slice(i, j), key = 'g:' + run.map((r) => r.key).join('|');
+        const c = decide(ctx, {
+          key: 'grid:' + key, kind: 'grid', box: bnd(run), def: 'grid', q: `${run.length} rows of ${a.items.length} line up. Build them as…`,
+          opts: [{ id: 'grid', label: `One ${a.items.length}×${run.length} grid`, css: 'display: grid; columns stay lined up' }, { id: 'rows', label: 'Separate rows', css: 'one flex row each' }]
+        });
+        if (c === 'grid') { const g = gridOf(run.map((r) => r.items), key, ctx); ctx.conts.push({ key, L: g, abox: absBox(ctx, g.box) }); out.push(g); }
+        else out.push(...run);
+        i = j - 1;
+      }
+      return out;
+    }
+    function gridOf(rows, key, ctx) {
+      const items = rows.flat(), box = bnd(items), cols = Math.max(...rows.map((r) => r.length));
+      const gx = rows[0].length > 1 ? rows[0][1].box.x - rows[0][0].box.x - rows[0][0].box.w : 16;
+      const gy = rows.length > 1 ? bnd(rows[1]).y - (bnd(rows[0]).y + bnd(rows[0]).h) : gx;
+      const L = { k: 'grid', key, box, items, cols, gapX: snapTok(gx), gapY: snapTok(gy), minW: Math.round(Math.min(...items.map((c) => c.box.w)) * 0.75) };
+      L.fit = decide(ctx, {
+        key: 'gridfit:' + key, kind: 'gridfit', box, def: 'fit', flag: false, q: 'When the frame gets narrow, the grid…',
+        opts: [{ id: 'fit', label: 'Fits as many columns as it can', css: `repeat(auto-fit, minmax(${L.minW}px, 1fr))` }, { id: 'fixed', label: `Always ${cols} columns`, css: `repeat(${cols}, 1fr)` }]
+      });
+      return L;
+    }
+    function leafL(e, ctx) {
+      const n = e.node;
+      const L = { k: 'leaf', e, box: e.box };
+      if (n.type === 'group') {
+        const sub = ents(n), off = ctx.off;
+        ctx.off = { x: off.x + n.x, y: off.y + n.y };
+        L.inner = infer(sub.items, ctx, n.layout.arrange === 'auto' ? null : n.layout.arrange);
+        L.free = sub.free;
+        const c = ctx.conts.find((q) => L.inner && q.key === L.inner.key); if (c) c.group = n;
+        ctx.off = off;
+      } else if (n.type === 'repeat') {
+        const tpl = N(n.children[0]);
+        if (tpl) {
+          const off = ctx.off; const a = abs(tpl.id);
+          ctx.off = { x: a.x, y: a.y };
+          const sub = ents(tpl); L.tpl = infer(sub.items, ctx, tpl.layout.arrange === 'auto' ? null : tpl.layout.arrange); L.tplFree = sub.free; ctx.off = off;
+        }
+      }
+      if (e.inner.length) {
+        const mode = n.type === 'image' ? 'layer' : decide(ctx, {
+          key: 'contain:' + n.id, kind: 'contain', box: e.box, def: 'inside', flag: false,
+          q: `${esc(n.name)} holds ${e.inner.length} item${e.inner.length > 1 ? 's' : ''}. They sit…`,
+          opts: [{ id: 'inside', label: 'Inside it, with padding', css: 'the shape becomes a flex box' }, { id: 'layer', label: 'On top of it, pinned', css: 'position: absolute' }]
+        });
+        L.mode = mode;
+        if (mode === 'inside') { L.inner = infer(e.inner, ctx); L.pad = pads(e.box, bnd(e.inner)); }
+        else L.overlays = e.inner;
+      }
+      return L;
+    }
+    const MEMO = new Map();
+    function readFrame(f) {
+      const mkey = f.id + '|' + JSON.stringify(S.over || {});
+      if (MEMO.has(mkey)) return MEMO.get(mkey);
+      const ctx = { frame: f, dec: [], conts: [], off: { x: f.x, y: f.y } };
+      const { items, free } = ents(f);
+      const L = infer(items, ctx, null);
+      // drop what a later reading replaced (rows merged into a grid)
+      const live = new Set();
+      const walk = (q) => { if (!q) return; if (q.k === 'leaf') { walk(q.inner); walk(q.tpl); return; } live.add(q.key); q.items.forEach(walk); };
+      walk(L);
+      ctx.conts = ctx.conts.filter((c) => live.has(c.key));
+      ctx.dec = ctx.dec.filter((d) => d.kind === 'contain' || live.has(contKey(d)));
+      const r = { L, ctx, free, pad: items.length ? pads({ x: 0, y: 0, w: f.w, h: f.h }, bnd(items)) : null };
+      MEMO.set(mkey, r);
+      return r;
+    }
+    const decsOf = (f) => readFrame(f).ctx.dec;
+
+    /* ================= 3. the engine: write HTML + CSS ================= */
+    const SH = { sm: '0 1px 2px #0000001f', md: '0 6px 16px -4px #00000033', lg: '0 18px 40px -12px #00000055' };
+    function styleCss(st, type) {
+      const c = {};
+      if (st.fill) c.background = st.fill;
+      if (st.color) c.color = st.color;
+      if (type === 'ellipse') c['border-radius'] = '50%';
+      else if (st.radius) c['border-radius'] = st.radius + 'px';
+      if (st.border) c.border = `1px solid ${st.border}`;
+      if (st.shadow) c['box-shadow'] = SH[st.shadow];
+      if (st.fs) c['font-size'] = st.fs + 'px';
+      if (st.fw) c['font-weight'] = st.fw;
+      if (st.lh) c['line-height'] = st.lh;
+      if (st.align) c['text-align'] = st.align;
+      if (st.opacity != null && st.opacity < 1) c.opacity = st.opacity;
+      if (type === 'image' && st.hue) c.filter = `hue-rotate(${st.hue}deg)`;
+      return c;
+    }
+    const AL = { start: 'flex-start', center: 'center', end: 'flex-end', stretch: 'stretch' };
+    const multiLine = (n) => n.h > (n.style.fs || 15) * (n.style.lh || 1.3) * 1.6;
+    const spec = (tag, cls, o = {}) => ({ tag, cls, css: {}, kids: [], cq: [], extra: [], ...o });
+    function uniq(B, base) {
+      const c = B.slug + '__' + slug(base); const k = (B.names.get(c) || 0) + 1; B.names.set(c, k);
+      return k === 1 ? c : `${c}-${k}`;
+    }
+    function buildFrame(f, opt = {}) {
+      const R = readFrame(f);
+      const B = { f, names: new Map(), depth: opt.depth || 0, slug: slug(f.name) };
+      const root = spec('section', B.slug, { n: f.id, css: { 'container-type': 'inline-size', height: '100%' } });
+      const body = spec('div', uniq(B, 'inner'), { css: { height: '100%', 'box-sizing': 'border-box', ...styleCss(f.style, 'frame'), position: R.free.length ? 'relative' : null } });
+      if (R.pad) body.css.padding = [R.pad.t, R.pad.r, R.pad.b, R.pad.l].map(sp).join(' ');
+      if (R.L) layoutInto(body, R.L, B);
+      addFree(body, R.free, { w: f.w, h: f.h }, B);
+      root.kids.push(body);
+      return root;
+    }
+    function layoutInto(s, L, B) {
+      if (L.k === 'leaf' && !['button', 'icon', 'ellipse'].includes(L.e.node.type)) L.span = true;
+      if (L.k === 'leaf') L = { k: 'col', key: 'one', items: [L], gaps: [], extra: [], gap: 0, align: L.box ? 'stretch' : 'start', box: L.box };
+      if (L.k === 'row') {
+        Object.assign(s.css, { display: 'flex', 'flex-wrap': L.wrap === 'wrap' ? 'wrap' : 'nowrap', gap: sp(L.gap), 'align-items': AL[L.align] });
+        if (L.push === 'between') s.css['justify-content'] = 'space-between';
+        if (L.wrap === 'stack') s.cq.push({ max: L.bp, css: { 'flex-direction': 'column', 'align-items': 'stretch' } });
+      } else if (L.k === 'col') Object.assign(s.css, { display: 'flex', 'flex-direction': 'column', gap: sp(L.gap), 'align-items': AL[L.align] });
+      else if (L.k === 'grid') Object.assign(s.css, { display: 'grid', 'grid-template-columns': L.fit === 'fit' ? `repeat(auto-fit, minmax(min(${L.minW}px, 100%), 1fr))` : `repeat(${L.cols}, minmax(0, 1fr))`, 'column-gap': sp(L.gapX), 'row-gap': sp(L.gapY) });
+      else Object.assign(s.css, { display: 'grid' });
+      s.L = L;
+      L.items.forEach((c, i) => s.kids.push(itemSpec(c, L, i, B)));
+    }
+    function itemSpec(c, P, i, B) {
+      let s;
+      if (c.k !== 'leaf') { s = spec('div', uniq(B, c.k === 'row' ? 'row' : c.k === 'col' ? 'stack' : c.k), { key: c.key }); layoutInto(s, c, B); }
+      else s = leafSpec(c, B);
+      Object.assign(s.css, itemCss(c, P, i, s));
+      return s;
+    }
+    function itemCss(c, P, i, s) {
+      const n = c.k === 'leaf' ? c.e.node : null, t = n?.type;
+      const w = Math.round(c.box.w), css = {};
+      let mode = n && n.size !== 'auto' ? n.size : null;
+      if (P.k === 'row') {
+        if (!mode) {
+          if (TEXTY.has(t) && t !== 'link') mode = multiLine(n) ? 'fill' : 'hug';
+          else if (t === 'link') mode = 'hug';
+          else if (['button', 'icon', 'ellipse'].includes(t)) mode = 'fixed';
+          else if (t === 'group' && n.layout.keep) mode = 'hug';
+          else mode = P.pushAt >= 0 && t !== 'image' ? 'hug' : 'fill';
+        }
+        if (mode === 'fill') { css.flex = `1 1 ${w}px`; css['min-width'] = '0'; }
+        else if (mode === 'fixed') { css.flex = 'none'; css.width = w + 'px'; }
+        else css.flex = 'none';
+        if (i > 0) {
+          if (P.pushAt === i - 1) css['margin-inline-start'] = P.push === 'push' ? 'auto' : P.push === 'drawn' ? Math.round(P.gaps[i - 1]) - P.gap + 'px' : null;
+          else if (P.extra[i - 1]) css['margin-inline-start'] = P.extra[i - 1] + 'px';
+        }
+        if (P.wrap === 'stack') s.cq.push({ max: P.bp, css: { flex: 'none', 'margin-inline-start': '0', ...(mode === 'fill' ? { width: 'auto' } : {}) } });
+      } else if (P.k === 'col') {
+        if (!mode) {
+          if (c.span) mode = 'fill';
+          else if (['button', 'icon', 'ellipse'].includes(t)) mode = 'fixed';
+          else if (t === 'link' || (TEXTY.has(t) && !multiLine(n))) mode = 'hug';
+          else mode = 'max';
+        }
+        if (mode === 'fill') { if (P.align !== 'stretch') css['align-self'] = 'stretch'; }
+        else if (mode === 'fixed') css.width = w + 'px';
+        else if (mode === 'max') { css.width = '100%'; css['max-width'] = w + 'px'; }
+        if (i > 0 && P.extra[i - 1]) css['margin-top'] = P.extra[i - 1] + 'px';
+      } else if (P.k === 'grid') css['min-width'] = '0';
+      else if (P.k === 'layer') Object.assign(css, { 'grid-area': '1 / 1', 'margin-left': Math.round(c.box.x - P.box.x) + 'px', 'margin-top': Math.round(c.box.y - P.box.y) + 'px', width: w + 'px', 'align-self': 'start', 'justify-self': 'start' });
+      c.sizeMode = mode;
+      return css;
+    }
+    function leafSpec(c, B) {
+      const n = c.e.node, w = Math.round(c.box.w), h = Math.round(c.box.h);
+      const st = styleCss(n.style, n.type);
+      let s;
+      switch (n.type) {
+        case 'heading': s = spec(n.style.fs >= 28 ? 'h2' : 'h3', null, { text: n.text, css: { margin: '0' } }); break;
+        case 'text': s = spec('p', null, { text: n.text, css: { margin: '0' } }); break;
+        case 'link': s = spec('a', null, { text: n.text, attrs: { href: '#' }, css: { 'text-decoration': 'none' } }); break;
+        case 'button': s = spec('a', null, { text: n.text, attrs: { href: '#' }, css: { display: 'inline-flex', 'align-items': 'center', 'justify-content': 'center', height: h + 'px', 'padding-inline': '16px', 'text-decoration': 'none', 'white-space': 'nowrap' } }); break;
+        case 'image': s = spec('img', null, { attrs: { src: IMG, alt: n.name }, ih: h, css: { display: 'block', width: '100%', 'aspect-ratio': `${w} / ${h}`, 'object-fit': 'cover' } }); break;
+        case 'icon': s = spec('span', null, { html: ICONS[n.style.icon] || ICONS.spark, css: { display: 'grid', 'place-items': 'center', width: w + 'px', height: h + 'px' } }); s.extra.push({ sel: 'svg', css: { width: '55%', height: '55%' } }); break;
+        case 'line': s = spec('hr', null, { css: { border: '0', margin: '0', height: h + 'px' } }); break;
+        case 'group': s = spec('div', null); if (c.inner) layoutInto(s, c.inner, B); addFree(s, c.free || [], n, B); break;
+        case 'repeat': s = repeatSpec(n, c, B); break;
+        case 'instance': {
+          const ref = N(n.ref);
+          if (!ref || B.depth > 4) s = spec('div', null, { text: 'Missing frame' });
+          else { s = buildFrame(ref, { depth: B.depth + 1 }); s.inst = ref.id; }
+          break;
+        }
+        default: s = spec('div', null, { css: { height: h + 'px' } });
+      }
+      if (!s.cls) s.cls = uniq(B, n.name);
+      s.n = n.id;
+      s.css = { ...st, ...s.css };
+      if (c.mode === 'inside' && c.inner) {
+        delete s.css.height;
+        s.css.padding = [c.pad.t, c.pad.r, c.pad.b, c.pad.l].map(sp).join(' ');
+        layoutInto(s, c.inner, B);
+      }
+      if (c.overlays) {
+        const wrap = spec('div', uniq(B, n.name + '-wrap'), { css: { position: 'relative' } });
+        wrap.kids.push(s);
+        for (const ov of c.overlays) {
+          const os = leafSpec({ k: 'leaf', e: ov, box: ov.box }, B);
+          os.css = { ...os.css, ...pin(ov.box, c.box), width: TEXTY.has(ov.node.type) ? null : ov.box.w + 'px' };
+          wrap.kids.push(os);
+        }
+        return wrap;
+      }
+      return s;
+    }
+    function pin(b, o) {
+      const l = b.x - o.x, t = b.y - o.y, r = o.x + o.w - b.x - b.w, bt = o.y + o.h - b.y - b.h;
+      const c = { position: 'absolute' };
+      if (l <= r) c.left = Math.round(l) + 'px'; else c.right = Math.round(r) + 'px';
+      if (t <= bt) c.top = Math.round(t) + 'px'; else c.bottom = Math.round(bt) + 'px';
+      return c;
+    }
+    function addFree(s, free, cbox, B) {
+      if (!free.length) return;
+      s.css.position = 'relative';
+      for (const f of free) {
+        const box = { x: f.x, y: f.y, w: f.w, h: f.h };
+        const fs = leafSpec({ k: 'leaf', e: { node: f, box, ids: [f.id], inner: [] }, box }, B);
+        fs.css = { ...fs.css, ...pin(box, { x: 0, y: 0, w: cbox.w, h: cbox.h }), width: TEXTY.has(f.type) ? f.w + 'px' : fs.css.width || f.w + 'px' };
+        s.kids.push(fs);
+      }
+    }
+    const MR = [1, 1.45, 0.8, 1.2, 0.9, 1.35, 1.1, 0.75, 1.3];
+    function repeatSpec(n, c, B) {
+      const tpl = N(n.children[0]), r = n.rep;
+      const tw = Math.round(tpl?.w || 200), th = Math.round(tpl?.h || 200), g = sp(r.gap);
+      const s = spec('ul', uniq(B, n.name), { css: { 'list-style': 'none', margin: '0', padding: '0' }, rep: r });
+      const L = r.layout;
+      if (L === 'columns') Object.assign(s.css, { display: 'grid', 'grid-template-columns': `repeat(auto-fill, minmax(min(${tw}px, 100%), 1fr))`, gap: g });
+      else if (L === 'row') { Object.assign(s.css, { display: 'flex', 'flex-wrap': 'wrap', gap: g }); s.extra.push({ sel: '> li', css: { flex: `1 1 ${tw}px` } }); }
+      else if (L === 'masonry') { Object.assign(s.css, { columns: `${tw}px`, 'column-gap': g }); s.extra.push({ sel: '> li', css: { 'break-inside': 'avoid', 'margin-bottom': g } }); }
+      else if (L === 'bento') {
+        Object.assign(s.css, { display: 'grid', 'grid-template-columns': 'repeat(4, minmax(0, 1fr))', 'grid-auto-rows': `minmax(${Math.round(th * 0.5)}px, auto)`, 'grid-auto-flow': 'dense', gap: g });
+        s.extra.push({ sel: '> li:nth-child(6n+1)', css: { 'grid-column': 'span 2', 'grid-row': 'span 2' } }, { sel: '> li:nth-child(6n+4)', css: { 'grid-column': 'span 2' } });
+        s.extra.push({ sel: '> li img', css: { flex: '1 1 0', 'min-height': '0', 'aspect-ratio': 'auto' } }, { sel: '> li > *', css: { 'min-height': '0' } });
+        s.cq.push({ max: 560, css: { 'grid-template-columns': 'repeat(2, minmax(0, 1fr))' } });
+      } else if (L === 'carousel') { Object.assign(s.css, { display: 'flex', gap: g, 'overflow-x': 'auto', 'scroll-snap-type': 'x mandatory' }); s.extra.push({ sel: '> li', css: { flex: `0 0 min(${tw}px, 85%)`, 'scroll-snap-align': 'start' } }); s.scroll = true; }
+      else Object.assign(s.css, { display: 'flex', 'flex-direction': 'column', gap: g });
+      if (!tpl) return s;
+      const ts = spec('li', uniq(B, tpl.name), { n: tpl.id, css: { 'min-width': '0' } });
+      if (c.tpl) layoutInto(ts, c.tpl, B); else ts.css.display = 'flex';
+      if (L === 'bento') ts.css.height = '100%';
+      addFree(ts, c.tplFree || [], tpl, B);
+      for (let i = 0; i < r.count; i++) s.kids.push({ ref: ts, iter: { i, masonry: L === 'masonry' } });
+      return s;
+    }
+    // ---- emit: real DOM with a scoped stylesheet
+    let RID = 0;
+    const cssStr = (o) => Object.entries(o).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}:${v}`).join(';');
+    function emit(sp_, opt = {}) {
+      const E = { rid: 'r' + ++RID, rules: [], seen: new Set(), root: true, opt };
+      const el = emitEl(sp_, E, null);
+      const st = document.createElement('style'); st.textContent = E.rules.join('\n');
+      el.appendChild(st);
+      return el;
+    }
+    function emitEl(s, E, iter) {
+      if (s.ref) return emitEl(s.ref, E, s.iter);
+      const isRoot = E.root; E.root = false;
+      const el = document.createElement(s.tag);
+      if (s.cls) {
+        el.className = s.cls;
+        if (!E.seen.has(s.cls)) {
+          E.seen.add(s.cls);
+          const sel = isRoot ? `.${E.rid}.${s.cls}` : `.${E.rid} .${s.cls}`;
+          E.rules.push(`${sel}{${cssStr(s.css)}}`);
+          for (const x of s.extra) E.rules.push(`${sel} ${x.sel}{${cssStr(x.css)}}`);
+          for (const q of s.cq) E.rules.push(`@container (max-width: ${q.max}px){${sel}{${cssStr(q.css)}}}`);
+        }
+      }
+      if (isRoot) el.classList.add(E.rid);
+      if (s.n) el.dataset.n = s.n;
+      if (s.inst) el.dataset.inst = s.inst;
+      if (s.scroll) el.dataset.scroll = '1';
+      if (s.attrs) for (const [k, v] of Object.entries(s.attrs)) el.setAttribute(k, v);
+      if (s.html) el.innerHTML = s.html; else if (s.text != null) el.textContent = s.text;
+      if (iter && s.tag === 'img') {
+        el.style.filter = `hue-rotate(${iter.i * 38}deg)`;
+        if (iter.masonry) { el.style.aspectRatio = 'auto'; el.style.height = Math.round(s.ih * MR[iter.i % MR.length]) + 'px'; }
+      }
+      if (iter && iter.i > 0 && E.opt.hideFirst == null) el.dataset.iter = iter.i;
+      for (const k of s.kids) el.appendChild(emitEl(k, E, iter));
+      return el;
+    }
+    // ---- code view
+    function codeOf(root) {
+      const css = [], seen = new Set();
+      const decl = (o) => Object.entries(o).filter(([, v]) => v != null && v !== '').map(([k, v]) => `  ${k}: ${v};`).join('\n');
+      const addCss = (s) => {
+        if (!s.cls || seen.has(s.cls)) return;
+        seen.add(s.cls);
+        const d = decl(s.css); if (d) css.push(`.${s.cls} {\n${d}\n}`);
+        for (const x of s.extra) css.push(`.${s.cls} ${x.sel} {\n${decl(x.css)}\n}`);
+        for (const q of s.cq) css.push(`@container (max-width: ${q.max}px) {\n  .${s.cls} {\n${decl(q.css).replace(/^/gm, '  ')}\n  }\n}`);
+      };
+      const html = (s, d) => {
+        if (s.ref) return s.iter.i === 0 ? html(s.ref, d) + `\n${'  '.repeat(d)}<!-- … × ${s.ref.__count} in all, one per item of your data -->` : null;
+        addCss(s);
+        const ind = '  '.repeat(d);
+        let at = s.cls ? ` class="${s.cls}"` : '';
+        if (s.attrs) for (const [k, v] of Object.entries(s.attrs)) at += ` ${k}="${k === 'src' ? 'image.jpg' : esc(v)}"`;
+        if (s.tag === 'img') return `${ind}<img${at}>`;
+        if (s.html) return `${ind}<${s.tag}${at}><svg>…</svg></${s.tag}>`;
+        if (!s.kids.length) return `${ind}<${s.tag}${at}>${esc(s.text ?? '')}</${s.tag}>`;
+        s.kids.forEach((k) => k.ref && (k.ref.__count = s.kids.length));
+        return `${ind}<${s.tag}${at}>\n${s.kids.map((k) => html(k, d + 1)).filter(Boolean).join('\n')}\n${ind}</${s.tag}>`;
+      };
+      return { html: html(root, 0), css: css.join('\n\n') };
+    }
+    // ---- measure: render off-screen, compare with the drawing
+    function frameLeaves(f) {
+      const out = [];
+      const walk = (id) => { const n = N(id); if (!n) return; if (n.type === 'group') n.children.forEach(walk); else out.push(id); };
+      f.children.forEach(walk);
+      return out;
+    }
+    function measure(f, width, over, only) {
+      const prev = S.over; S.over = over || null;
+      const sp_ = buildFrame(f);
+      S.over = prev;
+      const host = $('measure'); host.style.width = width + 'px'; host.innerHTML = '';
+      const el = emit(sp_); host.appendChild(el);
+      const rr = el.getBoundingClientRect();
+      let tot = 0, cnt = 0, spill = false;
+      if (width === f.w) for (const id of frameLeaves(f)) {
+        const e = host.querySelector(`[data-n="${id}"]`); if (!e) continue;
+        const r = e.getBoundingClientRect(), a = abs(id), n = N(id);
+        tot += Math.abs(r.left - rr.left - (a.x - f.x)) + Math.abs(r.top - rr.top - (a.y - f.y)) + 0.5 * Math.abs(r.width - n.w); cnt++;
+      }
+      host.querySelectorAll('[data-n]').forEach((e) => { if (e.closest('[data-scroll]') && !e.matches('[data-scroll]')) return; if (only && !only.has(e.dataset.n)) return; if (e.getBoundingClientRect().right > rr.right + 1.5) spill = true; });
+      host.innerHTML = '';
+      return { score: cnt ? Math.max(0, Math.min(100, Math.round(100 - (tot / cnt) * 1.1))) : 100, spill, height: Math.round(rr.height) };
+    }
+    // the node ids a decision is about (its container's items, deep), so "spills" is local to it
+    function idsIn(d) {
+      const c = readFrame(N(d.frame)).ctx.conts.find((q) => q.key === contKey(d));
+      if (!c) return null;
+      const s = new Set();
+      const walk = (L) => { if (!L) return; if (L.k === 'leaf') { L.e.ids.forEach((i) => s.add(i)); walk(L.inner); } else L.items.forEach(walk); };
+      walk(c.L);
+      return s;
+    }
+    const SC = new Map();
+    function scoreOpt(d, opt) {
+      const k = VER + '|' + d.key + '|' + opt;
+      if (!SC.has(k)) { const f = N(d.frame); const o = { [d.key]: opt }; SC.set(k, { m: measure(f, f.w, o).score, p: measure(f, 360, o, idsIn(d)).spill }); }
+      return SC.get(k);
+    }
+
+    /* ================= 4. rendering: board, frames, overlay ================= */
+    const div = (cls, html) => { const d = document.createElement('div'); if (cls) d.className = cls; if (html != null) d.innerHTML = html; return d; };
+    const vwOf = (f) => S.vw[f.id] ?? f.w;
+    function viewOf(f) {
+      if (S.variant === 'A') return S.mode === 'responsive' ? 'built' : 'sketch';
+      if (S.variant === 'C') return (S.stretch && S.stretch.id === f.id) || S.pinned[f.id] ? 'built' : 'sketch';
+      return 'sketch';
+    }
+    const DEVICES = [['Phone', 360], ['Tablet', 640]];
+    function renderBoard() {
+      const W = $('frames'); W.innerHTML = '';
+      for (const fid of S.frames) {
+        const f = N(fid), v = viewOf(f);
+        const fr = div('frame ' + v); fr.dataset.frame = f.id;
+        if (S.dropFrame === f.id) fr.classList.add('drop');
+        if (v === 'sketch') {
+          fr.style.cssText = `left:${f.x}px;top:${f.y}px;width:${f.w}px;height:${f.h}px;${cssStr(styleCss(f.style, 'frame'))}`;
+          f.children.forEach((id) => fr.appendChild(nodeEl(N(id))));
+        } else {
+          const w = S.stretch && S.stretch.id === f.id ? S.stretch.w : vwOf(f);
+          fr.style.cssText = `left:${f.x}px;top:${f.y}px;width:${w}px;border-radius:${f.style.radius || 0}px`;
+          fr.appendChild(emit(buildFrame(f)));
+        }
+        W.appendChild(labelEl(f, v));
+        W.appendChild(fr);
+      }
+      syncHeights();
+      shiftFrames(W);
+    }
+    function labelEl(f, v) {
+      const L = div('flabel'); L.dataset.flabel = f.id;
+      L.style.cssText = `left:${f.x}px;top:${f.y}px`;
+      const amb = decsOf(f).filter((d) => d.flag).length;
+      let h = `<b>${esc(f.name)}</b>${f.comp ? ' <span title="Reusable: in My frames">◇ reusable</span>' : ''}`;
+      if (v === 'sketch') {
+        h += ` <span>${f.w} × ${Math.round(f.h)}</span>`;
+        if (amb && S.variant !== 'B') h += ` <span class="chip amb" data-act="frame-dec" data-f="${f.id}">${amb} question${amb > 1 ? 's' : ''}</span>`;
+      } else {
+        const w = S.stretch && S.stretch.id === f.id ? S.stretch.w : vwOf(f);
+        for (const [nm_, px] of [...DEVICES, ['Drawn', f.w]]) h += ` <span class="chip ${Math.round(w) === px ? 'on' : ''}" data-act="vw" data-f="${f.id}" data-w="${px}">${nm_} ${px}</span>`;
+        h += ` <span>${Math.round(w)}px</span>`;
+        if (S.variant === 'C') h += ` <span class="chip" data-act="unpin" data-f="${f.id}">✎ Back to sketch</span>`;
+        const sp_ = spillAt(f, w); if (sp_) h += ` <span class="chip bad">spills</span>`;
+      }
+      L.innerHTML = h;
+      return L;
+    }
+    // A built frame can be taller than its drawing: push the frames under it down so nothing overlaps.
+    function shiftFrames(W) {
+      S.shift = {};
+      const fs = S.frames.map(N).sort((a, b) => a.y - b.y);
+      for (const f of fs) {
+        const el = W.querySelector(`.frame[data-frame="${f.id}"]`);
+        if (!el.classList.contains('built')) continue;
+        const extra = el.offsetHeight - f.h; if (extra <= 0) continue;
+        for (const g of fs) if (g.y >= f.y + f.h - 1 && g.x < f.x + Math.max(f.w, el.offsetWidth) && f.x < g.x + g.w) S.shift[g.id] = (S.shift[g.id] || 0) + extra;
+      }
+      for (const f of fs) {
+        const d = S.shift[f.id] || 0; if (!d) continue;
+        W.querySelector(`.frame[data-frame="${f.id}"]`).style.top = f.y + d + 'px';
+        W.querySelector(`[data-flabel="${f.id}"]`).style.top = f.y + d + 'px';
+      }
+    }
+    const SPILL = new Map();
+    function spillAt(f, w) { const k = VER + f.id + w; if (!SPILL.has(k)) SPILL.set(k, measure(f, Math.round(w)).spill); return SPILL.get(k); }
+    function nodeEl(n) {
+      const el = div('n t-' + n.type); el.dataset.id = n.id;
+      let css = `left:${n.x}px;top:${n.y}px;width:${n.w}px;`;
+      if (!AUTOH.has(n.type)) css += `height:${n.h}px;`;
+      if (n.type !== 'group' && n.type !== 'repeat' && n.type !== 'instance') css += cssStr(styleCss(n.style, n.type));
+      el.style.cssText = css;
+      if (n.free) el.classList.add('free');
+      switch (n.type) {
+        case 'heading': case 'text': case 'link': case 'button': el.textContent = n.text; break;
+        case 'image': el.style.backgroundImage = `url("${IMG}")`; break;
+        case 'icon': el.innerHTML = ICONS[n.style.icon] || ICONS.spark; break;
+        case 'group': n.children.forEach((id) => el.appendChild(nodeEl(N(id)))); break;
+        case 'instance': { const ref = N(n.ref); if (ref) el.appendChild(emit(buildFrame(ref, { depth: 1 }))); else el.textContent = 'Missing frame'; break; }
+        case 'repeat': {
+          const f = frameOf(n.id), ctx = { frame: f, dec: [], conts: [], off: abs(n.id) };
+          const B = { f, names: new Map(), depth: 0, slug: slug(f.name) };
+          const c = leafL({ id: n.id, node: n, box: { x: 0, y: 0, w: n.w, h: n.h }, ids: [n.id], inner: [] }, ctx);
+          const built = emit(repeatSpec(n, c, B));
+          el.appendChild(built);
+          const tpl = N(n.children[0]);
+          if (tpl && S.scope && (S.scope === tpl.id || isAnc(tpl.id, S.scope))) {
+            const first = built.querySelector('li'); if (first) first.classList.add('tplhide');
+            const tw = nodeEl(tpl); tw.classList.add('tplwrap'); tw.style.background = '#fff'; tw.style.outline = '2px dashed #6366f1';
+            el.appendChild(tw);
+          }
+          break;
+        }
+      }
+      return el;
+    }
+    // Text, repeats and instances take the height of their content; groups follow their children.
+    function syncHeights() {
+      let changed = false;
+      document.querySelectorAll('#frames .frame.sketch [data-id]').forEach((el) => {
+        const n = N(el.dataset.id); if (!n || !AUTOH.has(n.type)) return;
+        if (el.classList.contains('tplwrap')) return;
+        const h = el.offsetHeight; if (h && Math.abs(h - n.h) > 0.5) { n.h = h; changed = true; }
+      });
+      if (changed) { normalizeAll(); MEMO.clear(); }
+      // a frame grows when what it holds grows past its bottom (it never shrinks by itself)
+      for (const fid of S.frames) {
+        const f = N(fid), kids = f.children.map(N).filter((k) => k && !k.free);
+        if (!kids.length) continue;
+        const b = bnd(kids.map((k) => ({ box: k }))), need = Math.round(b.y + b.h + Math.min(b.y, 48));
+        if (need > f.h + 0.5 && AUTOH.size) {
+          f.h = need; MEMO.clear();
+          const el = document.querySelector(`#frames .frame.sketch[data-frame="${fid}"]`); if (el) el.style.height = need + 'px';
+        }
+      }
+      document.querySelectorAll('#frames .frame.sketch .t-group').forEach((el) => { const n = N(el.dataset.id); if (n) { el.style.width = n.w + 'px'; el.style.height = n.h + 'px'; } });
+    }
+    function normalizeAll() {
+      const groups = Object.values(S.nodes).filter((n) => n.type === 'group');
+      const depth = (n) => { let d = 0, m = n; while (m.parent) { d++; m = N(m.parent); } return d; };
+      groups.sort((a, b) => depth(b) - depth(a));
+      for (const g of groups) {
+        if (!N(g.id)) continue;
+        const kids = g.children.map(N).filter(Boolean);
+        if (!kids.length) { if (N(g.parent)?.type !== 'repeat') removeDeep(g.id); continue; }
+        const b = bnd(kids.map((k) => ({ box: k })));
+        if (b.x || b.y) { kids.forEach((k) => { k.x -= b.x; k.y -= b.y; }); if (N(g.parent)?.type !== 'repeat') { g.x += b.x; g.y += b.y; } }
+        g.w = b.w; g.h = b.h;
+      }
+    }
+    function domToBoard(r) { const w = $('world').getBoundingClientRect(); return { x: (r.left - w.left) / S.zoom, y: (r.top - w.top) / S.zoom, w: r.width / S.zoom, h: r.height / S.zoom }; }
+    function boxOf(id) {
+      const n = N(id); if (!n) return null;
+      if (n.type === 'frame') { const el = document.querySelector(`.frame[data-frame="${id}"]`); return el ? domToBoard(el.getBoundingClientRect()) : null; }
+      const f = frameOf(id);
+      if (f && viewOf(f) === 'built') { const el = document.querySelector(`.frame[data-frame="${f.id}"] [data-n="${id}"]`); return el ? domToBoard(el.getBoundingClientRect()) : null; }
+      const a = abs(id); return { x: a.x, y: a.y + ((S.shift && f && S.shift[f.id]) || 0), w: n.w, h: n.h };
+    }
+    function place(el, b) { el.style.left = b.x + 'px'; el.style.top = b.y + 'px'; if (b.w != null) el.style.width = b.w + 'px'; if (b.h != null) el.style.height = b.h + 'px'; return el; }
+    const HANDLES = { nw: [0, 0], n: [0.5, 0], ne: [1, 0], e: [1, 0.5], se: [1, 1], s: [0.5, 1], sw: [0, 1], w: [0, 0.5] };
+    function handlesFor(n) {
+      if (n.type === 'frame') return viewOf(n) === 'sketch' ? Object.keys(HANDLES) : [];
+      if (viewOf(frameOf(n.id)) !== 'sketch') return [];
+      if (AUTOH.has(n.type)) return ['e', 'w'];
+      return Object.keys(HANDLES);
+    }
+    function renderOv() {
+      const ov = $('ov'); ov.innerHTML = '';
+      $('world').style.setProperty('--iz', 1 / S.zoom);
+      const add = (cls, b, html) => { const d = place(div(cls, html), b); ov.appendChild(d); return d; };
+      if (S.scope) { const b = boxOf(S.scope); if (b) add('scopebox', b); }
+      if (S.hover && !S.sel.includes(S.hover)) { const b = boxOf(S.hover); if (b) add('hovbox', b); }
+      // engine layers: pins (A), bands (C)
+      for (const fid of S.frames) {
+        const f = N(fid), R = readFrame(f), v = viewOf(f);
+        if (S.variant === 'C' && S.xray && v === 'sketch') {
+          const placed = [];
+          for (const c of R.ctx.conts) {
+            const decs = R.ctx.dec.filter((d) => d.flag && contKey(d) === c.key);
+            const b = { ...c.abox, y: c.abox.y + (S.shift[fid] || 0) }, cls = decs.length ? 'band amb' : 'band';
+            add(cls, { x: b.x - 3, y: b.y - 3, w: b.w + 6, h: b.h + 6 });
+            const l = add('bandl' + (decs.length ? ' amb' : ''), { x: b.x - 3, y: b.y - 3 }, esc(bandLabel(c.L, c.group)) + (decs.length ? ' · ? ▾' : ' ▾'));
+            l.dataset.anon = c.key; l.dataset.f = fid;
+            const lr = l.getBoundingClientRect(); for (const p of placed) if (Math.abs(p.top - lr.top) < lr.height && lr.left < p.right && p.left < lr.right) { l.style.left = (b.x - 3) + (p.right - lr.left + 4) / S.zoom + "px"; break; }
+            placed.push(l.getBoundingClientRect());
+          }
+        }
+        if (S.variant === 'A' && v === 'sketch') {
+          const byCont = new Map();
+          for (const d of R.ctx.dec.filter((d) => d.flag)) { const k = contKey(d); if (!byCont.has(k)) byCont.set(k, { d, n: 0 }); byCont.get(k).n++; }
+          for (const [k, { d, n }] of byCont) {
+            const p = add('pin' + (S.pop && S.pop.key === k ? ' open' : ''), { x: d.abox.x + d.abox.w, y: d.abox.y + (S.shift[fid] || 0) }, n > 1 ? n : '?');
+            p.dataset.pin = k; p.dataset.f = fid; p.title = 'The engine has a question here';
+          }
+        }
+        if (S.anon && S.anon.f === fid) { const c = R.ctx.conts.find((q) => q.key === S.anon.key); if (c && v === 'sketch') add('anonbox', { ...c.abox, y: c.abox.y + (S.shift[fid] || 0) }); }
+        // width grips
+        const fb = boxOf(fid);
+        if (fb && v === 'built') {
+          const g = add('vwgrip', { x: fb.x + fb.w + 10 / S.zoom, y: fb.y + Math.min(fb.h, 400) / 2 }); g.dataset.vw = fid;
+          for (const [nm_, px] of [...DEVICES, ['', f.w]]) { add('ruler', { x: f.x + px, y: fb.y, h: fb.h }); if (nm_) add('rulerl', { x: f.x + px, y: fb.y + fb.h + 4 / S.zoom }, nm_ + ' ' + px); }
+          if (S.ghost && S.variant === 'A') for (const id of frameLeaves(f)) { const a = abs(id), n = N(id); add("sk-ghost", { x: a.x, y: a.y + (S.shift[fid] || 0), w: n.w, h: n.h }); }
+        }
+        if (fb && v === 'sketch' && S.variant === 'C') { const g = add('vwgrip c', { x: fb.x + fb.w + 12 / S.zoom, y: fb.y + Math.min(fb.h, 400) / 2 }); g.dataset.stretch = fid; g.title = 'Drag to try other widths. Shift on release keeps it.'; }
+        if (S.stretch && S.stretch.id === fid && fb) add('vwread', { x: fb.x + fb.w + 22 / S.zoom, y: fb.y + 40 / S.zoom }, Math.round(S.stretch.w) + 'px');
+      }
+      // hover preview of an option, over the sketch
+      if (S.preview && S.variant !== 'B') {
+        const f = N(S.preview.frame);
+        if (f && viewOf(f) === 'sketch') {
+          const prev = S.over; S.over = { [S.preview.key]: S.preview.opt };
+          const g = place(div('ghostbuilt'), { x: f.x, y: f.y, w: f.w }); g.appendChild(emit(buildFrame(f)));
+          S.over = prev; ov.appendChild(g);
+        }
+      }
+      // selection
+      for (const id of S.sel) {
+        const b = boxOf(id); if (!b) continue;
+        add('selbox', b);
+        if (S.sel.length === 1) {
+          const n = N(id);
+          add('seltag', { x: b.x, y: b.y + b.h }, `${esc(n.name)} · ${Math.round(n.type === 'frame' && viewOf(n) === 'built' ? b.w : n.w)} × ${Math.round(n.type === 'frame' && viewOf(n) === 'built' ? b.h : n.h)}`);
+          for (const h of handlesFor(n)) { const [fx, fy] = HANDLES[h]; const d = add('hdl', { x: b.x + b.w * fx, y: b.y + b.h * fy }); d.dataset.h = h; d.style.cursor = h + '-resize'; }
+        }
+      }
+      for (const g of S.guides) add('guide', g);
+      for (const d of S.dists) { add('dist', d.line); add('distl', { x: d.lx, y: d.ly }, d.label); }
+      if (S.marq) add('marq', S.marq);
+    }
+    const contKey = (d) => d.key.slice(d.key.indexOf(':') + 1);
+    function bandLabel(L, g) {
+      const nmk = { row: 'row', col: 'stack', grid: 'grid', layer: 'layered' }[L.k] || L.k;
+      let s = (g ? g.name + ' · ' : '') + nmk;
+      if (L.k === 'row') s += ` · gap ${L.gap}` + (L.push === 'push' ? ' · push' : '') + ' · ' + { wrap: 'wraps', stack: `stacks <${L.bp}`, shrink: 'one line' }[L.wrap];
+      if (L.k === 'col') s += ` · gap ${L.gap} · ${L.align}`;
+      if (L.k === 'grid') s += ` ${L.cols} cols · ${L.fit === 'fit' ? 'fit' : 'fixed'}`;
+      return s;
+    }
+    function applyView() {
+      const w = $('world');
+      w.style.transform = `translate(${S.panX}px,${S.panY}px) scale(${S.zoom})`;
+      w.style.setProperty('--iz', 1 / S.zoom);
+    }
+
+    /* ================= 5. history and actions ================= */
+    const snap = () => JSON.stringify({ nodes: S.nodes, frames: S.frames, choices: S.choices, vw: S.vw, UID });
+    function restore(s) { const o = JSON.parse(s); S.nodes = o.nodes; S.frames = o.frames; S.choices = o.choices; S.vw = o.vw; S.sel = S.sel.filter((id) => N(id)); if (S.scope && !N(S.scope)) S.scope = null; }
+    function act(label, fn) { const b = snap(); fn(); normalizeAll(); PAST.push({ s: b, label }); FUT.length = 0; if (PAST.length > 300) PAST.shift(); render(); }
+    function pushHist(before, label) { PAST.push({ s: before, label }); FUT.length = 0; }
+    function undo() { const e = PAST.pop(); if (!e) return toast('Nothing to undo'); FUT.push({ s: snap(), label: e.label }); restore(e.s); render(); toast('Undo · ' + e.label); }
+    function redo() { const e = FUT.pop(); if (!e) return toast('Nothing to redo'); PAST.push({ s: snap(), label: e.label }); restore(e.s); render(); toast('Redo · ' + e.label); }
+    let toastT;
+    function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 1600); }
+    const sameParent = (ids) => ids.length && ids.every((id) => N(id) && N(id).parent === N(ids[0]).parent && N(id).type !== 'frame');
+    function group(arrange = 'auto') {
+      const ids = S.sel.filter((id) => N(id) && N(id).type !== 'frame');
+      if (!ids.length) return;
+      if (!sameParent(ids)) return toast('Pick items in the same container');
+      act(arrange === 'auto' ? 'Group' : 'Group as ' + arrange, () => {
+        const pid = N(ids[0]).parent, p = N(pid);
+        const sorted = [...ids].sort((a, b) => p.children.indexOf(a) - p.children.indexOf(b));
+        const b = bnd(sorted.map((id) => ({ box: N(id) })));
+        const g = mk('group', { name: 'Group ' + ++GN, x: b.x, y: b.y, w: b.w, h: b.h, layout: { arrange } });
+        put(g, pid, p.children.indexOf(sorted[sorted.length - 1]) + 1);
+        for (const id of sorted) { detach(id); const n = N(id); n.x -= b.x; n.y -= b.y; put(n, g.id); }
+        S.sel = [g.id];
+      });
+    }
+    function ungroup() {
+      const gs = S.sel.filter((id) => N(id) && (N(id).type === 'group' || N(id).type === 'repeat'));
+      if (!gs.length) return;
+      act('Ungroup', () => {
+        const out = [];
+        for (const gid of gs) {
+          const g = N(gid), p = N(g.parent); if (!p || p.type === 'repeat') continue;
+          let idx = p.children.indexOf(gid);
+          for (const id of [...g.children]) { const n = N(id); detach(id); n.x += g.x; n.y += g.y; put(n, p.id, ++idx); out.push(id); }
+          detach(gid); delete S.nodes[gid];
+        }
+        S.sel = out;
+      });
+    }
+    function makeRepeat() {
+      let id = S.sel[0]; if (!id) return;
+      if (S.sel.length > 1 || N(id).type !== 'group') { group(); id = S.sel[0]; }
+      const g = N(id); if (!g || g.type !== 'group') return;
+      act('Repeat', () => {
+        const p = N(g.parent);
+        const w = p.type === 'frame' ? Math.max(g.w, p.w - g.x * 2) : g.w * 3 + 48;
+        const r = mk('repeat', { name: g.name + ' list', x: g.x, y: g.y, w, rep: { count: 6, layout: 'columns', gap: 24 } });
+        put(r, p.id, p.children.indexOf(g.id)); detach(g.id); g.x = 0; g.y = 0; put(g, r.id);
+        S.sel = [r.id];
+      });
+    }
+    function unrepeat(id) {
+      const r = N(id), tpl = N(r.children[0]); if (!tpl) return;
+      act('Stop repeating', () => { const p = N(r.parent), idx = p.children.indexOf(id); detach(tpl.id); tpl.x = r.x; tpl.y = r.y; put(tpl, p.id, idx); detach(id); delete S.nodes[id]; S.sel = [tpl.id]; });
+    }
+    function zorder(kind) {
+      const ids = S.sel.filter((id) => N(id) && N(id).type !== 'frame'); if (!sameParent(ids)) return;
+      act({ front: 'Bring to front', fwd: 'Bring forward', back: 'Send to back', bwd: 'Send backward' }[kind], () => {
+        const p = N(N(ids[0]).parent), c = p.children;
+        const sorted = [...ids].sort((a, b) => c.indexOf(a) - c.indexOf(b));
+        if (kind === 'front') { sorted.forEach((id) => { c.splice(c.indexOf(id), 1); c.push(id); }); }
+        else if (kind === 'back') { [...sorted].reverse().forEach((id) => { c.splice(c.indexOf(id), 1); c.unshift(id); }); }
+        else if (kind === 'fwd') { [...sorted].reverse().forEach((id) => { const i = c.indexOf(id); if (i < c.length - 1 && !ids.includes(c[i + 1])) { c[i] = c[i + 1]; c[i + 1] = id; } }); }
+        else sorted.forEach((id) => { const i = c.indexOf(id); if (i > 0 && !ids.includes(c[i - 1])) { c[i] = c[i - 1]; c[i - 1] = id; } });
+      });
+    }
+    let CLIP = null;
+    function copy() {
+      const ids = S.sel.filter((id) => N(id)); if (!ids.length) return;
+      const nodes = {}; const walk = (id) => { const n = N(id); nodes[id] = JSON.parse(JSON.stringify(n)); (n.children || []).forEach(walk); };
+      ids.forEach(walk); CLIP = { roots: ids, nodes }; toast(`Copied ${ids.length}`);
+    }
+    function pasteInto(pid, dx, dy, label = 'Paste') {
+      if (!CLIP) return;
+      act(label, () => {
+        const cl = (oid, par) => { const o = CLIP.nodes[oid]; const c = JSON.parse(JSON.stringify(o)); c.id = o.type.slice(0, 2) + UID++; S.nodes[c.id] = c; c.parent = par; if (o.children) c.children = o.children.map((k) => cl(k, c.id)); return c.id; };
+        const out = [];
+        for (const r of CLIP.roots) {
+          const o = CLIP.nodes[r];
+          if (o.type === 'frame') { const id = cl(r, null); const n = N(id); n.x += n.w + 80; n.name += ' copy'; S.frames.push(id); S.vw[id] = n.w; out.push(id); continue; }
+          const id = cl(r, pid); const n = N(id); n.x += dx; n.y += dy; N(pid).children.push(id); out.push(id);
+        }
+        S.sel = out;
+      });
+    }
+    function paste() { const t = N(S.sel[0]); const pid = t ? (t.type === 'frame' || t.type === 'group' ? t.id : t.parent) : S.frames[0]; pasteInto(pid, 16, 16); }
+    function duplicate() {
+      const ids = S.sel.filter((id) => N(id)); if (!ids.length) return;
+      copy(); const n = N(ids[0]);
+      if (n.type === 'frame') return pasteInto(null, 0, 0, 'Duplicate');
+      const p = N(n.parent), b = bnd(ids.map((id) => ({ box: N(id) })));
+      const right = p.type === 'frame' && b.x + b.w * 2 + 16 <= p.w;
+      pasteInto(n.parent, right ? b.w + 16 : 0, right ? 0 : b.h + 16, 'Duplicate');
+    }
+    function del() {
+      const ids = S.sel.filter((id) => N(id)); if (!ids.length) return;
+      act('Delete', () => { ids.forEach(removeDeep); S.sel = []; });
+    }
+    function nudge(dx, dy) {
+      const ids = S.sel.filter((id) => N(id)); if (!ids.length) return;
+      act('Nudge', () => ids.forEach((id) => { N(id).x += dx; N(id).y += dy; }));
+    }
+    function setChoice(key, opt) { act('Choose · ' + opt, () => (S.choices[key] = opt)); }
+    function canHost(frameId, refId) {
+      if (frameId === refId) return false;
+      const uses = (fid, seen = new Set()) => { if (seen.has(fid)) return false; seen.add(fid); return Object.values(S.nodes).some((n) => n.type === 'instance' && frameOf(n.id)?.id === fid && (n.ref === frameId || uses(n.ref, seen))); };
+      return !uses(refId);
+    }
+    function addPrimitive(kind, pid, cx, cy) {
+      const p = N(pid);
+      if (kind.startsWith('ref:')) {
+        const ref = N(kind.slice(4));
+        if (!canHost(frameOf(pid).id, ref.id)) return toast('A frame cannot hold itself');
+        return act('Add ' + ref.name, () => { const n = mk('instance', { name: ref.name, ref: ref.id, w: ref.w, h: ref.h, x: Math.round(cx - ref.w / 2), y: Math.round(cy - 20) }); put(n, pid); S.sel = [n.id]; });
+      }
+      act('Add ' + DEF[kind].name.toLowerCase(), () => {
+        const d = DEF[kind];
+        const n = mk(kind, { x: Math.round((cx - d.w / 2) / 4) * 4, y: Math.round((cy - d.h / 2) / 4) * 4 });
+        put(n, p.id); S.sel = [n.id];
+      });
+    }
+
+    /* ================= 6. pointer: select, move, resize, marquee, pan, library ================= */
+    const board = $('board');
+    const toBoard = (cx, cy) => { const r = board.getBoundingClientRect(); return { x: (cx - r.left - S.panX) / S.zoom, y: (cy - r.top - S.panY) / S.zoom }; };
+    function chainOf(id) { const c = []; let n = N(id); while (n && n.type !== 'frame') { c.unshift(n.id); n = N(n.parent); } return c; }
+    function pickId(deep, e) {
+      const c = chainOf(deep);
+      if (e.metaKey || e.ctrlKey) return deep;
+      if (S.scope) { const i = c.indexOf(S.scope); if (i >= 0 && i < c.length - 1) return c[i + 1]; }
+      return c[0];
+    }
+    function drag(e, onMove, onUp) {
+      const mv = (ev) => onMove(ev); const up = (ev) => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); onUp && onUp(ev); };
+      addEventListener('pointermove', mv); addEventListener('pointerup', up);
+    }
+    function frameAt(bx, by, skip) {
+      for (let i = S.frames.length - 1; i >= 0; i--) { const f = N(S.frames[i]); if (f.id !== skip && bx >= f.x && bx <= f.x + f.w && by >= f.y && by <= f.y + f.h && viewOf(f) === 'sketch') return f; }
+      return null;
+    }
+    board.addEventListener('pointerdown', (e) => {
+      closePop();
+      const t = e.target;
+      if (e.button === 1 || S.space) return startPan(e);
+      if (t.closest('.hdl')) return startResize(e, t.closest('.hdl').dataset.h);
+      if (t.closest('[data-vw]')) return startVW(e, t.closest('[data-vw]').dataset.vw, false);
+      if (t.closest('[data-stretch]')) return startVW(e, t.closest('[data-stretch]').dataset.stretch, true);
+      if (t.closest('[data-pin]')) { e.stopPropagation(); const p = t.closest('[data-pin]'); return openPop(p.dataset.f, p.dataset.pin, p.getBoundingClientRect()); }
+      if (t.closest('[data-anon]')) { const p = t.closest('[data-anon]'); S.anon = { f: p.dataset.f, key: p.dataset.anon }; S.sel = []; S.tab = 'layout'; render(); openPop(p.dataset.f, p.dataset.anon, p.getBoundingClientRect(), true); return; }
+      const chip = t.closest('[data-act]');
+      if (chip) return chipAct(chip);
+      const lab = t.closest('[data-flabel]');
+      if (lab) { const fid = lab.dataset.flabel; if (!e.shiftKey) S.sel = [fid]; S.scope = null; S.anon = null; render(); return startMove(e, [fid]); }
+      const fr = t.closest('.frame');
+      if (fr) {
+        const f = N(fr.dataset.frame);
+        if (viewOf(f) === 'built') {
+          let ne = t.closest('[data-n]');
+          while (ne && (!N(ne.dataset.n) || (frameOf(ne.dataset.n)?.id !== f.id && ne.dataset.n !== f.id))) ne = ne.parentElement?.closest('[data-n]');
+          const id = ne ? ne.dataset.n : f.id;
+          S.sel = [N(id).type === 'frame' ? f.id : pickId(id, e)];
+          S.anon = null; render(); return;
+        }
+        const ne = t.closest('[data-id]');
+        if (ne && ne.isContentEditable) return;
+        if (ne) {
+          const id = pickId(ne.dataset.id, e);
+          if (S.scope && !chainOf(id).includes(S.scope) && id !== S.scope) S.scope = null;
+          S.anon = null;
+          if (e.shiftKey) S.sel = S.sel.includes(id) ? S.sel.filter((x) => x !== id) : [...S.sel, id];
+          else if (!S.sel.includes(id)) S.sel = [id];
+          renderOv(); renderTree(); renderPanel();
+          return startMove(e, S.sel.filter((x) => N(x)), id);
+        }
+        return startMarquee(e, f.id);
+      }
+      startPan(e, true);
+    });
+    board.addEventListener('pointermove', (e) => {
+      if (e.buttons) return;
+      const ne = e.target.closest('[data-id]');
+      const h = ne ? pickId(ne.dataset.id, e) : null;
+      if (h !== S.hover) { S.hover = h; renderOv(); }
+    });
+    board.addEventListener('dblclick', (e) => {
+      const ne = e.target.closest('.frame.sketch [data-id]'); if (!ne) return;
+      const id = pickId(ne.dataset.id, e), n = N(id);
+      if (n.type === 'group') { S.scope = id; const c = chainOf(ne.dataset.id); const nx = c[c.indexOf(id) + 1]; S.sel = nx ? [nx] : []; render(); toast('Inside ' + n.name + ' · Esc to leave'); return; }
+      if (n.type === 'repeat') { S.scope = n.children[0]; S.sel = []; render(); toast('Editing the template: every item follows · Esc to leave'); return; }
+      if (n.type === 'instance') { const ref = N(n.ref); if (ref) { S.sel = [ref.id]; focusOn(ref); render(); toast('Editing ' + ref.name + ' changes every instance'); } return; }
+      if (TEXTY.has(n.type) || n.type === 'button') editText(id);
+    });
+    function editText(id) {
+      const el = document.querySelector(`.frame.sketch [data-id="${id}"]`); if (!el) return;
+      const n = N(id), before = snap(), old = n.text;
+      el.contentEditable = 'true'; el.focus();
+      const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      const done = (keep) => { el.removeEventListener('blur', onBlur); el.removeEventListener('keydown', onKey); el.contentEditable = 'false'; const t = el.textContent.trim(); if (keep && t && t !== old) { n.text = t; pushHist(before, 'Edit text'); } render(); };
+      const onBlur = () => done(true);
+      const onKey = (ev) => { ev.stopPropagation(); if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); el.blur(); } if (ev.key === 'Escape') { el.textContent = old; done(false); } };
+      el.addEventListener('blur', onBlur); el.addEventListener('keydown', onKey);
+    }
+    function startPan(e, clickClears) {
+      S.touched = true;
+      const sx = e.clientX, sy = e.clientY, px = S.panX, py = S.panY; let moved = false;
+      board.classList.add('panning');
+      drag(e, (ev) => { if (Math.hypot(ev.clientX - sx, ev.clientY - sy) > 3) moved = true; S.panX = px + ev.clientX - sx; S.panY = py + ev.clientY - sy; applyView(); },
+        () => { board.classList.remove('panning'); if (!moved && clickClears) { S.sel = []; S.scope = null; S.anon = null; render(); } });
+    }
+    board.addEventListener('wheel', (e) => {
+      S.touched = true;
+      e.preventDefault();
+      if (e.ctrlKey || e.metaKey) {
+        const r = board.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+        const z = Math.min(3, Math.max(0.15, S.zoom * Math.exp(-e.deltaY * 0.01)));
+        S.panX = mx - ((mx - S.panX) * z) / S.zoom; S.panY = my - ((my - S.panY) * z) / S.zoom; S.zoom = z;
+        applyView(); renderOv(); renderTop();
+      } else { S.panX -= e.deltaX; S.panY -= e.deltaY; applyView(); }
+    }, { passive: false });
+    // ---- move with snapping: 4px grid, edges and centres of siblings, spacing tokens
+    function startMove(e, ids, clicked) {
+      const s0 = toBoard(e.clientX, e.clientY), before = snap();
+      const orig = ids.map((id) => ({ id, x: N(id).x, y: N(id).y }));
+      const isFrame = N(ids[0]).type === 'frame';
+      const single = sameParent(ids) || isFrame;
+      let moved = false;
+      drag(e, (ev) => {
+        const p = toBoard(ev.clientX, ev.clientY); let dx = p.x - s0.x, dy = p.y - s0.y;
+        if (!moved && Math.hypot(dx, dy) * S.zoom < 3) return; moved = true;
+        S.guides = []; S.dists = [];
+        if (single && !isFrame && !ev.altKey) {
+          const pid = N(ids[0]).parent;
+          const b0 = bnd(orig.map((o) => ({ box: { x: o.x, y: o.y, w: N(o.id).w, h: N(o.id).h } })));
+          const r = snapBox({ x: b0.x + dx, y: b0.y + dy, w: b0.w, h: b0.h }, pid, ids, ['l', 'c', 'r'], ['t', 'm', 'b']);
+          dx += r.dx; dy += r.dy;
+        } else if (!ev.altKey) { dx = Math.round(dx / 4) * 4; dy = Math.round(dy / 4) * 4; }
+        orig.forEach((o) => { N(o.id).x = Math.round(o.x + dx); N(o.id).y = Math.round(o.y + dy); });
+        if (!isFrame && ids.every((id) => N(N(id).parent).type === 'frame')) { const f = frameAt(p.x, p.y); S.dropFrame = f && f.id !== N(ids[0]).parent ? f.id : null; }
+        MEMO.clear();
+        if (isFrame) renderBoard();
+        else ids.forEach((id) => { const el = document.querySelector(`[data-id="${id}"]`); if (el) { el.style.left = N(id).x + 'px'; el.style.top = N(id).y + 'px'; } });
+        renderOv();
+      }, (ev) => {
+        S.guides = []; S.dists = [];
+        if (moved) {
+          if (S.dropFrame) {
+            const tf = N(S.dropFrame);
+            ids.forEach((id) => { const a = abs(id); detach(id); const n = N(id); n.x = Math.round(a.x - tf.x); n.y = Math.round(a.y - tf.y); put(n, tf.id); });
+            toast('Moved into ' + tf.name);
+          }
+          S.dropFrame = null; normalizeAll(); pushHist(before, isFrame ? 'Move frame' : ids.length > 1 ? `Move ${ids.length} items` : 'Move ' + N(ids[0]).name);
+        } else if (clicked && !ev.shiftKey && S.sel.length > 1) S.sel = [clicked];
+        render();
+      });
+    }
+    function sibBoxes(pid, skip) { return N(pid).children.filter((c) => !skip.includes(c)).map(N).map((n) => ({ x: n.x, y: n.y, w: n.w, h: n.h })); }
+    function snapBox(b, pid, skip, xs, ys) {
+      const p = N(pid), th = 6 / S.zoom, off = abs(pid);
+      const sibs = sibBoxes(pid, skip);
+      const pw = p.type === 'frame' ? p.w : p.w, ph = p.h;
+      const tx = [0, pw / 2, pw], ty = [0, ph / 2, ph];
+      sibs.forEach((s) => { tx.push(s.x, s.x + s.w / 2, s.x + s.w); ty.push(s.y, s.y + s.h / 2, s.y + s.h); });
+      const mx = { l: b.x, c: b.x + b.w / 2, r: b.x + b.w }, my = { t: b.y, m: b.y + b.h / 2, b: b.y + b.h };
+      let best = null;
+      for (const k of xs) for (const t of tx) { const d = t - mx[k]; if (Math.abs(d) <= th && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, t }; }
+      let bestY = null;
+      for (const k of ys) for (const t of ty) { const d = t - my[k]; if (Math.abs(d) <= th && (!bestY || Math.abs(d) < Math.abs(bestY.d))) bestY = { d, t }; }
+      let dx = best ? best.d : Math.round(b.x / 4) * 4 - b.x, dy = bestY ? bestY.d : Math.round(b.y / 4) * 4 - b.y;
+      const nb = { x: b.x + dx, y: b.y + dy, w: b.w, h: b.h };
+      // spacing tokens to the nearest neighbour on each side
+      const ov = (a, c, ax) => (ax === 'x' ? a.y < c.y + c.h && c.y < a.y + a.h : a.x < c.x + c.w && c.x < a.x + a.w);
+      const near = (fn) => sibs.filter(fn).map((s) => s);
+      if (!best) {
+        const L_ = near((s) => ov(nb, s, 'x') && s.x + s.w <= nb.x + 1).sort((a, c) => c.x + c.w - (a.x + a.w))[0];
+        if (L_) { const g = nb.x - (L_.x + L_.w), t = snapTok(g); if (g > 0 && g < 120 && Math.abs(g - t) <= 4) { dx += t - g; nb.x += t - g; S.dists.push(distH(L_.x + L_.w, nb.x, Math.max(nb.y, L_.y) + 8, t, off)); } }
+      }
+      if (!bestY) {
+        const U = near((s) => ov(nb, s, 'y') && s.y + s.h <= nb.y + 1).sort((a, c) => c.y + c.h - (a.y + a.h))[0];
+        if (U) { const g = nb.y - (U.y + U.h), t = snapTok(g); if (g > 0 && g < 120 && Math.abs(g - t) <= 4) { dy += t - g; nb.y += t - g; S.dists.push(distV(U.y + U.h, nb.y, Math.max(nb.x, U.x) + 8, t, off)); } }
+      }
+      if (best) S.guides.push({ x: best.t + off.x, y: Math.min(nb.y, ...sibs.filter((s) => [s.x, s.x + s.w / 2, s.x + s.w].some((v) => Math.abs(v - best.t) < 0.5)).map((s) => s.y), 0) + off.y, w: 0, h: ph });
+      if (bestY) S.guides.push({ x: off.x, y: bestY.t + off.y, w: pw, h: 0 });
+      return { dx, dy };
+    }
+    const distH = (x1, x2, y, t, off) => ({ line: { x: x1 + off.x, y: y + off.y, w: x2 - x1, h: 0 }, lx: (x1 + x2) / 2 + off.x, ly: y + off.y - 8 / S.zoom, label: `${t} · --space-${TOKN[t]}` });
+    const distV = (y1, y2, x, t, off) => ({ line: { x: x + off.x, y: y1 + off.y, w: 0, h: y2 - y1 }, lx: x + off.x + 30 / S.zoom, ly: (y1 + y2) / 2 + off.y, label: `${t} · --space-${TOKN[t]}` });
+    // ---- resize: corners keep the ratio of images, icons and ellipses (⇧ frees it), ⌥ from the centre
+    function startResize(e, h) {
+      e.stopPropagation();
+      const id = S.sel[0], n = N(id), before = snap(), s0 = toBoard(e.clientX, e.clientY);
+      const o = { x: n.x, y: n.y, w: n.w, h: n.h }, ratio = o.w / Math.max(1, o.h);
+      const kids = n.type === 'group' ? n.children.map((k) => ({ k, ...JSON.parse(JSON.stringify(N(k))) })) : null;
+      let moved = false;
+      drag(e, (ev) => {
+        moved = true;
+        const p = toBoard(ev.clientX, ev.clientY), dx = p.x - s0.x, dy = p.y - s0.y;
+        let { x, y, w, h: hh } = o;
+        if (h.includes('e')) w = o.w + dx * (ev.altKey ? 2 : 1);
+        if (h.includes('w')) { w = o.w - dx * (ev.altKey ? 2 : 1); x = o.x + dx; }
+        if (h.includes('s')) hh = o.h + dy * (ev.altKey ? 2 : 1);
+        if (h.includes('n')) { hh = o.h - dy * (ev.altKey ? 2 : 1); y = o.y + dy; }
+        if (ev.altKey) { x = o.x - (w - o.w) / 2; y = o.y - (hh - o.h) / 2; }
+        S.guides = []; S.dists = [];
+        if (n.type !== 'frame' && !ev.altKey) {
+          const r = snapBox({ x, y, w, h: hh }, n.parent, [id], h.includes('e') ? ['r'] : h.includes('w') ? ['l'] : [], h.includes('s') ? ['b'] : h.includes('n') ? ['t'] : []);
+          if (h.includes('e')) w += r.dx; if (h.includes('w')) { x += r.dx; w -= r.dx; }
+          if (h.includes('s')) hh += r.dy; if (h.includes('n')) { y += r.dy; hh -= r.dy; }
+        }
+        const keep = RATIO.has(n.type) !== ev.shiftKey && h.length === 2;
+        if (keep) { const nh = w / ratio; if (h.includes('n')) y += hh - nh; hh = nh; }
+        w = Math.max(8, w); hh = Math.max(n.type === 'line' ? 1 : 8, hh);
+        Object.assign(n, { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: AUTOH.has(n.type) ? n.h : Math.round(hh) });
+        if (kids) { const sx = n.w / o.w, sy = n.h / o.h; kids.forEach((k) => Object.assign(N(k.k), { x: Math.round(k.x * sx), y: Math.round(k.y * sy), w: Math.round(k.w * sx), h: AUTOH.has(k.type) ? N(k.k).h : Math.round(k.h * sy) })); }
+        if (n.type === 'frame') S.vw[n.id] = n.w;
+        VER++; MEMO.clear(); renderBoard(); renderOv();
+      }, () => { S.guides = []; S.dists = []; if (moved) { normalizeAll(); pushHist(before, 'Resize ' + n.name); } render(); });
+    }
+    function startMarquee(e, fid) {
+      const s0 = toBoard(e.clientX, e.clientY); let moved = false; const base = e.shiftKey ? [...S.sel] : [];
+      drag(e, (ev) => {
+        const p = toBoard(ev.clientX, ev.clientY);
+        if (!moved && Math.hypot(p.x - s0.x, p.y - s0.y) * S.zoom < 4) return; moved = true;
+        const m = { x: Math.min(p.x, s0.x), y: Math.min(p.y, s0.y), w: Math.abs(p.x - s0.x), h: Math.abs(p.y - s0.y) }; S.marq = m;
+        const pool = S.scope ? N(S.scope).children : N(fid).children;
+        S.sel = [...base, ...pool.filter((id) => { const b = boxOf(id); return b && b.x < m.x + m.w && m.x < b.x + b.w && b.y < m.y + m.h && m.y < b.y + b.h; })];
+        renderOv();
+      }, () => { S.marq = null; if (!moved) { S.sel = [fid]; S.scope = null; S.anon = null; } render(); });
+    }
+    // ---- width of the built frame (A, C pinned) or spring-loaded stretch (C)
+    function startVW(e, fid, spring) {
+      e.stopPropagation();
+      const f = N(fid), s0 = e.clientX, w0 = spring ? f.w : vwOf(f);
+      if (spring) { flip(() => { S.stretch = { id: fid, w: w0 }; renderBoard(); renderOv(); }); }
+      drag(e, (ev) => {
+        const w = Math.max(280, Math.min(1600, w0 + (ev.clientX - s0) / S.zoom));
+        if (spring) S.stretch.w = w; else S.vw[fid] = Math.round(w);
+        renderBoard(); renderOv(); if (S.variant === 'B') renderDock();
+      }, (ev) => {
+        if (spring) {
+          const w = Math.round(S.stretch.w);
+          if (ev.shiftKey) { S.pinned[fid] = true; S.vw[fid] = w; S.stretch = null; render(); toast(`Kept at ${w}px · ✎ Back to sketch to edit`); }
+          else flip(() => { S.stretch = null; render(); });
+        } else render();
+      });
+    }
+    function chipAct(chip) {
+      const f = chip.dataset.f, a = chip.dataset.act;
+      if (a === 'vw') { const w = +chip.dataset.w; flip(() => { S.vw[f] = w; if (S.variant === 'C') S.pinned[f] = true; render(); }); }
+      if (a === 'unpin') flip(() => { delete S.pinned[f]; render(); });
+      if (a === 'frame-dec') { S.sel = [f]; S.scope = null; S.anon = null; S.tab = 'layout'; render(); }
+    }
+    // FLIP: elements glide from where they were drawn to where the CSS puts them (and back)
+    function flip(fn) {
+      const rects = new Map();
+      document.querySelectorAll('#frames [data-id], #frames [data-n]').forEach((el) => { const id = el.dataset.id || el.dataset.n; if (!rects.has(id) && !el.closest('.t-instance,.t-repeat,[data-inst] [data-n]')) rects.set(id, el.getBoundingClientRect()); });
+      fn();
+      const done = new Set();
+      document.querySelectorAll('#frames [data-id], #frames [data-n]').forEach((el) => {
+        const id = el.dataset.id || el.dataset.n; if (done.has(id) || !rects.has(id)) return; done.add(id);
+        const a = rects.get(id), b = el.getBoundingClientRect();
+        const dx = (a.left - b.left) / S.zoom, dy = (a.top - b.top) / S.zoom;
+        if (Math.abs(dx) + Math.abs(dy) < 1) return;
+        el.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.2,.75,.2,1)' });
+      });
+    }
+    // ---- library: drag a primitive (or a reusable frame) onto a frame
+    function libDrag(e, kind, label) {
+      e.preventDefault();
+      const g = $('ghost'); g.textContent = label; let moved = false; const sx = e.clientX, sy = e.clientY;
+      drag(e, (ev) => {
+        if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return; moved = true;
+        g.style.display = 'block'; g.style.left = ev.clientX + 10 + 'px'; g.style.top = ev.clientY + 10 + 'px';
+        const p = toBoard(ev.clientX, ev.clientY), f = frameAt(p.x, p.y);
+        const id = f && kind !== 'frame' ? f.id : null; if (id !== S.dropFrame) { S.dropFrame = id; document.querySelectorAll('.frame').forEach((el) => el.classList.toggle('drop', el.dataset.frame === id)); }
+      }, (ev) => {
+        g.style.display = 'none'; S.dropFrame = null;
+        document.querySelectorAll('.frame.drop').forEach((el) => el.classList.remove('drop'));
+        const br = board.getBoundingClientRect();
+        let p, f;
+        if (moved) { if (ev.clientX < br.left || ev.clientX > br.right || ev.clientY < br.top || ev.clientY > br.bottom) return; p = toBoard(ev.clientX, ev.clientY); f = frameAt(p.x, p.y); }
+        else { f = frameOf(S.sel[0]) || N(S.frames[0]); p = { x: f.x + f.w / 2, y: f.y + f.h / 2 }; }
+        if (kind === 'frame') {
+          if (!moved) p = { x: Math.max(...S.frames.map((id) => N(id).x + N(id).w)) + 80, y: 0 };
+          return act('Add frame', () => { const n = mk('frame', { name: 'Frame ' + (S.frames.length + 1), x: Math.round(p.x), y: Math.round(p.y) }); S.frames.push(n.id); S.vw[n.id] = n.w; S.sel = [n.id]; });
+        }
+        if (!f) return toast('Drop it on a frame');
+        let pid = f.id;
+        if (S.scope && frameOf(S.scope)?.id === f.id && N(S.scope).type === 'group') { const b = boxOf(S.scope); if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) pid = S.scope; }
+        const a = pid === f.id ? { x: f.x, y: f.y } : abs(pid);
+        addPrimitive(kind, pid, p.x - a.x, p.y - a.y);
+      });
+    }
+
+    /* ================= 7. chrome: top bar, library, tree ================= */
+    function renderTop() {
+      const v = S.variant;
+      let mid = '';
+      if (v === 'A') mid = `<div class="seg"><button data-mode="sketch" class="${S.mode === 'sketch' ? 'on' : ''}">✎ Sketch</button><button data-mode="responsive" class="${S.mode === 'responsive' ? 'on' : ''}">⇔ Responsive</button></div>
+    ${S.mode === 'responsive' ? `<label class="hint"><input type="checkbox" id="ghostcb" ${S.ghost ? 'checked' : ''}> show my sketch</label>` : '<span class="hint">R switches mode · ? pins = the engine is not sure</span>'}`;
+      if (v === 'B') mid = '<span class="hint">The live block is always under the board · hover an answer to preview it there</span>';
+      if (v === 'C') mid = `<label class="hint"><input type="checkbox" id="xraycb" ${S.xray ? 'checked' : ''}> X-ray: show the layout (X)</label><span class="hint">· drag a frame's purple grip to stretch it, ⇧ on release keeps it</span>`;
+      const u = PAST[PAST.length - 1], r = FUT[FUT.length - 1];
+      $('top').innerHTML = `<span class="brand">Sketch room</span><span class="round">12</span>${mid}<span class="sp"></span>
+    <button class="btn ib" id="undo" title="Undo ${esc(u?.label || '')} (⌘Z)" ${u ? '' : 'disabled'}>↶</button>
+    <button class="btn ib" id="redo" title="Redo ${esc(r?.label || '')} (⇧⌘Z)" ${r ? '' : 'disabled'}>↷</button>
+    <span class="hint" style="min-width:110px">${u ? 'last: ' + esc(u.label) : 'no changes yet'}</span>
+    <button class="btn ib" id="zout">−</button><span class="mono" style="width:38px;text-align:center">${Math.round(S.zoom * 100)}%</span><button class="btn ib" id="zin">+</button>
+    <button class="btn" id="fit">Fit</button>`;
+    }
+    $('top').addEventListener('click', (e) => {
+      const t = e.target;
+      if (t.dataset.mode) { const m = t.dataset.mode; if (m !== S.mode) flip(() => { S.mode = m; render(); }); }
+      if (t.id === 'undo') undo(); if (t.id === 'redo') redo();
+      if (t.id === 'zin' || t.id === 'zout') zoomBy(t.id === 'zin' ? 1.25 : 0.8);
+      if (t.id === 'fit') fitAll();
+    });
+    $('top').addEventListener('change', (e) => { if (e.target.id === 'ghostcb') { S.ghost = e.target.checked; renderOv(); } if (e.target.id === 'xraycb') { S.xray = e.target.checked; renderOv(); } });
+    function zoomBy(k) { const r = board.getBoundingClientRect(), mx = r.width / 2, my = r.height / 2, z = Math.min(3, Math.max(0.15, S.zoom * k)); S.panX = mx - ((mx - S.panX) * z) / S.zoom; S.panY = my - ((my - S.panY) * z) / S.zoom; S.zoom = z; applyView(); renderOv(); renderTop(); }
+    function fitBox(b) { S.viewBox = b; const r = board.getBoundingClientRect(); const z = Math.min(1.2, (r.width - 80) / b.w, (r.height - 90) / b.h); S.zoom = z; S.panX = (r.width - b.w * z) / 2 - b.x * z; S.panY = (r.height - b.h * z) / 2 - b.y * z + 14; applyView(); renderOv(); renderTop(); }
+    function fitAll() { fitBox(bnd(S.frames.map((id) => ({ box: N(id) })))); }
+    function focusOn(n) { const b = boxOf(n.id) || n; fitBox({ x: b.x - 40, y: b.y - 40, w: b.w + 80, h: b.h + 80 }); }
+    function renderLib() {
+      $('lib').innerHTML = LIB.map(([k, i, l]) => `<div class="li" data-kind="${k}"><span class="ico">${i}</span>${l}</div>`).join('');
+      const comps = S.frames.map(N).filter((f) => f.comp);
+      const m = $('myf'); m.innerHTML = comps.length ? '' : '<span class="hint">Select a frame, then “Use as a primitive”.</span>';
+      for (const f of comps) {
+        const row = div('li'); row.dataset.kind = 'ref:' + f.id;
+        const th = div('thumb'); const b = emit(buildFrame(f, { depth: 1 })); b.style.width = f.w + 'px'; b.style.transform = `scale(${54 / f.w})`; th.appendChild(b);
+        row.appendChild(th); row.appendChild(div('', `<div>${esc(f.name)}</div><div class="hint">${instances(f.id)} in use · drag to add</div>`));
+        m.appendChild(row);
+      }
+    }
+    const instances = (fid) => Object.values(S.nodes).filter((n) => n.type === 'instance' && n.ref === fid).length;
+    $('left').addEventListener('pointerdown', (e) => { const li = e.target.closest('.li[data-kind]'); if (li) libDrag(e, li.dataset.kind, li.textContent.trim().split('\n')[0]); });
+    function tagOf(n) {
+      return { frame: 'section', group: 'div', repeat: 'ul', instance: 'section', heading: (n.style.fs >= 28 ? 'h2' : 'h3'), text: 'p', link: 'a', button: 'a', image: 'img', icon: 'svg', rect: 'div', ellipse: 'div', line: 'hr' }[n.type];
+    }
+    function renderTree() {
+      const T = $('tree'); const rows = [];
+      const row = (id, d) => {
+        const n = N(id); if (!n) return;
+        const kids = n.children || [];
+        const open = !S.collapsed[id];
+        let bd = '';
+        if (n.type === 'frame') { const a = decsOf(n).filter((q) => q.flag).length; bd = a ? `<span class="bd amb">${a} ?</span>` : ''; }
+        if (n.type === 'group') bd = `<span class="bd">${n.layout.arrange === 'auto' ? 'auto' : n.layout.arrange}${n.layout.keep ? ' · keep' : ''}</span>`;
+        if (n.type === 'repeat') bd = `<span class="bd">×${n.rep.count} ${n.rep.layout}</span>`;
+        if (n.type === 'instance') bd = `<span class="bd">◇ ${esc(N(n.ref)?.name || '?')}</span>`;
+        if (n.free) bd = '<span class="bd">free</span>';
+        rows.push(`<div class="tr ${S.sel.includes(id) ? 'sel' : ''}" data-tid="${id}" style="--d:${d}"><span class="tw" data-tw="${id}">${kids.length ? (open ? '▾' : '▸') : ''}</span><span class="ico">${TICON[n.type]}</span><span class="nm">${esc(n.name)}</span><span class="tag">${tagOf(n)}</span>${bd}</div>`);
+        if (open) kids.forEach((k) => row(k, d + 1));
+      };
+      S.frames.forEach((f) => row(f, 0));
+      T.innerHTML = rows.join('');
+    }
+    $('tree').addEventListener('click', (e) => { const tw = e.target.closest('[data-tw]'); if (tw) { S.collapsed[tw.dataset.tw] = !S.collapsed[tw.dataset.tw]; renderTree(); } });
+    $('tree').addEventListener('dblclick', (e) => {
+      const r = e.target.closest('[data-tid]'); if (!r) return; const n = N(r.dataset.tid), nmEl = r.querySelector('.nm');
+      nmEl.contentEditable = 'true'; nmEl.focus(); document.getSelection().selectAllChildren(nmEl);
+      const done = () => { nmEl.contentEditable = 'false'; const t = nmEl.textContent.trim(); if (t && t !== n.name) act('Rename', () => (n.name = t)); else renderTree(); };
+      nmEl.addEventListener('blur', done, { once: true });
+      nmEl.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') { ev.preventDefault(); nmEl.blur(); } });
+    });
+    // drag a row: before / after a row, or into a frame or group (middle of the row)
+    $('tree').addEventListener('pointerdown', (e) => {
+      const r = e.target.closest('[data-tid]'); if (!r || e.target.closest('[data-tw]') || e.target.isContentEditable) return;
+      const id = r.dataset.tid, sy = e.clientY; let moved = false, target = null;
+      if (e.shiftKey) S.sel = S.sel.includes(id) ? S.sel.filter((x) => x !== id) : [...S.sel, id]; else S.sel = [id];
+      S.scope = null; S.anon = null;
+      const n = N(id); if (n.parent && N(n.parent).type === 'group') S.scope = n.parent;
+      renderTree(); renderOv(); renderPanel();
+      drag(e, (ev) => {
+        if (!moved && Math.abs(ev.clientY - sy) < 4) return; moved = true;
+        document.querySelectorAll('.tr').forEach((x) => x.classList.remove('drop-before', 'drop-after', 'drop-in'));
+        const over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-tid]'); target = null;
+        if (!over || over.dataset.tid === id || isAnc(id, over.dataset.tid)) return;
+        const o = N(over.dataset.tid), rb = over.getBoundingClientRect(), f = (ev.clientY - rb.top) / rb.height;
+        const canIn = o.type === 'frame' || o.type === 'group';
+        let pos = f < 0.3 ? 'before' : f > 0.7 ? 'after' : canIn ? 'in' : f < 0.5 ? 'before' : 'after';
+        if (n.type === 'frame' && o.type !== 'frame') return;
+        if (n.type === 'frame' && pos === 'in') pos = 'after';
+        if (n.type !== 'frame' && o.type === 'frame' && pos !== 'in') pos = 'in';
+        if (o.parent && N(o.parent).type === 'repeat' && pos !== 'in') return;
+        target = { id: o.id, pos }; over.classList.add('drop-' + pos);
+      }, () => {
+        document.querySelectorAll('.tr').forEach((x) => x.classList.remove('drop-before', 'drop-after', 'drop-in'));
+        if (!moved) { const b = boxOf(id); if (b) { const r_ = board.getBoundingClientRect(); const sx = b.x * S.zoom + S.panX, sy2 = b.y * S.zoom + S.panY; if (sx < 0 || sy2 < 0 || sx > r_.width || sy2 > r_.height) focusOn(N(id)); } return; }
+        if (!target) return;
+        act('Reorder', () => {
+          const o = N(target.id);
+          if (n.type === 'frame') { S.frames.splice(S.frames.indexOf(id), 1); S.frames.splice(S.frames.indexOf(o.id) + (target.pos === 'after' ? 1 : 0), 0, id); return; }
+          const a = abs(id); detach(id);
+          const pid = target.pos === 'in' ? o.id : o.parent, p = N(pid);
+          const idx = target.pos === 'in' ? p.children.length : p.children.indexOf(o.id) + (target.pos === 'after' ? 1 : 0);
+          const pa = abs(pid); n.x = Math.round(a.x - pa.x); n.y = Math.round(a.y - pa.y); put(n, pid, idx);
+        });
+      });
+    });
+
+    /* ================= 8. the panel: Layout · Style · Code ================= */
+    function decHTML(d, compact) {
+      return `<div class="dec"><div class="dq">${d.q}</div>${d.opts.map((o) => {
+        const s = scoreOpt(d, o.id);
+        return `<button class="opt ${o.id === d.cur ? 'on' : ''}" data-key="${esc(d.key)}" data-opt="${o.id}" data-f="${d.frame}"><b>${esc(o.label)}</b><span class="sc">match ${s.m}</span>
+      <span>${o.id === d.def ? '<i>suggested</i>' : ''}${o.hint ? ` <span class="hint">${esc(o.hint)}</span>` : ''}</span><span class="ph ${s.p ? 'bad' : 'ok'}">${s.p ? '✕ spills at 360' : '✓ fits 360'}</span>${compact ? '' : `<code>${esc(o.css)}</code>`}</button>`;
+      }).join('')}</div>`;
+    }
+    function structHTML(f) {
+      const R = readFrame(f), out = [];
+      const amb = new Set(R.ctx.dec.filter((d) => d.flag).map(contKey));
+      const walk = (L, d) => {
+        if (!L) return;
+        if (L.k === 'leaf') {
+          const n = L.e.node;
+          out.push(`<div style="--d:${d}" data-hl="${n.id}">${TICON[n.type]} ${esc(n.name)}${L.mode === 'inside' ? ' <span class="k">box</span>' : ''}${L.overlays ? ` <span class="k">+${L.overlays.length} pinned</span>` : ''}${n.type === 'group' ? ` <span class="k">${n.layout.arrange}</span>` : ''}</div>`);
+          if (L.inner) walk(L.inner, d + 1);
+          if (L.tpl) { out.push(`<div style="--d:${d + 1}"><span class="k">template × ${n.rep.count} · ${n.rep.layout}</span></div>`); walk(L.tpl, d + 2); }
+          return;
+        }
+        out.push(`<div style="--d:${d}" data-anon="${esc(L.key)}" data-f="${f.id}"><span class="k">${esc(bandLabel(L))}</span>${amb.has(L.key) ? ' <span class="a">?</span>' : ''}</div>`);
+        L.items.forEach((c) => walk(c, d + 1));
+      };
+      out.push(`<div style="--d:0"><span class="k">section · ${R.L ? bandLabel(R.L.k === 'leaf' ? { k: 'col', gap: 0, align: 'stretch' } : R.L) : 'empty'}</span></div>`);
+      if (R.L && R.L.k !== 'leaf') R.L.items.forEach((c) => walk(c, 1)); else walk(R.L, 1);
+      return `<div class="struct">${out.join('')}</div>`;
+    }
+    const segBtns = (name, cur, opts) => `<div class="seg" data-seg="${name}">${opts.map(([v, l, t]) => `<button data-v="${v}" class="${String(cur) === String(v) ? 'on' : ''}" title="${esc(t || '')}">${l}</button>`).join('')}</div>`;
+    function renderPanel() {
+      const P = $('right');
+      const tabs = `<div class="tabs">${['layout', 'style', 'code'].map((t) => `<button data-tab="${t}" class="${S.tab === t ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>`;
+      let body = '';
+      const n = N(S.sel[0]);
+      const f = n ? (n.type === 'frame' ? n : frameOf(n.id)) : S.anon ? N(S.anon.f) : null;
+      if (S.tab === 'code') {
+        const tf = f || N(S.frames[0]);
+        const c = codeOf(buildFrame(tf));
+        body = `<div class="phead"><div class="t">${esc(tf.name)}: what ships</div><div class="s">Plain HTML and CSS. The section is a size container, so each block answers to its own width, wherever it is placed.</div></div>
+      <div class="card"><h4>HTML<span class="r">${esc(tf.name)}</span></h4><div class="bd"><pre class="code">${hl(c.html, 'html')}</pre></div></div>
+      <div class="card"><h4>CSS<span class="r">spacing on tokens</span></h4><div class="bd"><pre class="code">${hl(c.css, 'css')}</pre></div></div>`;
+      } else if (S.tab === 'style') body = n ? styleTab(n) : '<div class="phead"><div class="s">Select something to style it.</div></div>';
+      else body = layoutTab(n, f);
+      P.innerHTML = tabs + body;
+      if (S.variant === 'B') renderDock();
+    }
+    function hl(s, lang) {
+      let h = esc(s);
+      if (lang === 'html') h = h.replace(/(&lt;\/?)([a-z0-9]+)/g, '$1<span class="t">$2</span>').replace(/(class|href|src|alt)=&quot;/g, "<span class=\"p\">$1</span>=&quot;");
+      else h = h.replace(/^(\s*)([a-z-]+):/gm, '$1<span class="p">$2</span>:').replace(/(var\(--space-\d+\))/g, '<span class="v">$1</span>').replace(/^(\.[^ {]+)/gm, '<span class="t">$1</span>');
+      return h;
+    }
+    function layoutTab(n, f) {
+      if (S.anon) {
+        const fr = N(S.anon.f), R = readFrame(fr), c = R.ctx.conts.find((q) => q.key === S.anon.key);
+        if (!c) { S.anon = null; return layoutTab(n, f); }
+        const decs = R.ctx.dec.filter((d) => contKey(d) === S.anon.key || (c.L.k === 'grid' && d.key === 'gridfit:' + S.anon.key));
+        return `<div class="phead"><div class="t">${esc(bandLabel(c.L))}</div><div class="s">A container the engine found in ${esc(fr.name)}. It is not in your layers yet.</div></div>
+      <div class="card"><h4>How it reads</h4><div class="bd">${decs.length ? decs.map((d) => decHTML(d)).join('') : '<span class="hint">Nothing ambiguous here: one way to read it.</span>'}
+      ${c.L.k === 'row' || c.L.k === 'col' ? `<div class="row"><label>Line up</label>${segBtns('align', c.L.align, (c.L.k === 'row' ? [['start', 'Tops'], ['center', 'Middles'], ['end', 'Bottoms'], ['stretch', 'Stretch']] : [['start', 'Left'], ['center', 'Centre'], ['end', 'Right'], ['stretch', 'Stretch']]))}</div>` : ''}
+      <button class="btn" data-do="lock">Lock it as a group</button><span class="hint">A group is yours: the engine never re-reads its inside, and you set how it goes.</span></div></div>`;
+      }
+      if (!n) {
+        return `<div class="phead"><div class="t">Sketch room</div><div class="s">Draw on frames: everything is free (absolute) while you sketch. The engine reads the drawing and writes flex rows, stacks and grids. When it is not sure, it asks.</div></div>
+      <div class="card"><h4>Keys</h4><div class="bd keys">
+      <span class="kbd">drag</span><span>move · edges and centres snap, gaps snap to tokens · ⌥ frees</span>
+      <span class="kbd">⇧ click</span><span>add to the selection · drag on a frame: marquee</span>
+      <span class="kbd">dbl-click</span><span>enter a group or repeat · edit text · open a reusable frame</span>
+      <span class="kbd">⌘ click</span><span>pick the deepest item</span>
+      <span class="kbd">⌘G ⇧⌘G</span><span>group · ungroup</span><span class="kbd">⌘D ⌘C ⌘V</span><span>duplicate · copy · paste</span>
+      <span class="kbd">⌘] ⌘[</span><span>forward · backward (⌥ to front / back)</span>
+      <span class="kbd">⌘Z ⇧⌘Z</span><span>undo · redo</span><span class="kbd">arrows</span><span>nudge (⇧ ×10); with nothing selected: switch variant</span>
+      <span class="kbd">Esc</span><span>up one level</span><span class="kbd">space drag · ⌘ wheel</span><span>pan · zoom</span></div></div>`;
+      }
+      const pos = n.type === 'frame' ? '' : `<div class="card"><h4>Position<span class="r">in the sketch, px</span></h4><div class="bd"><div class="xy">${['x', 'y', 'w', 'h'].map((k) => `<label>${k.toUpperCase()}<input type="number" data-num="${k}" value="${Math.round(n[k])}" ${k === 'h' && AUTOH.has(n.type) ? 'disabled title="Set by its content"' : ''}></label>`).join('')}</div>
+    <div class="row"><label>Order</label><div class="seg" data-z>${[['back', '⤓ Back'], ['bwd', '↓'], ['fwd', '↑'], ['front', '⤒ Front']].map(([k, l]) => `<button data-zk="${k}">${l}</button>`).join('')}</div></div></div></div>`;
+      let main = '';
+      if (n.type === 'frame') {
+        const decs = decsOf(n), flagged = decs.filter((d) => d.flag);
+        main = `<div class="card"><h4>Frame<span class="r">${n.w} × ${Math.round(n.h)}</span></h4><div class="bd">
+      <div class="xy">${['x', 'y', 'w', 'h'].map((k) => `<label>${k.toUpperCase()}<input type="number" data-num="${k}" value="${Math.round(n[k])}"></label>`).join('')}</div>
+      <label class="row"><input type="checkbox" data-do="comp" ${n.comp ? 'checked' : ''}> Use as a primitive <span class="hint">· appears in My frames${n.comp ? `, ${instances(n.id)} in use` : ''}</span></label></div></div>
+      ${S.variant === 'B' ? '' : `<div class="card"><h4>The engine asks<span class="r">${flagged.length || 'nothing'}</span></h4><div class="bd">${flagged.length ? flagged.map((d) => decHTML(d)).join('') : '<span class="hint">Your drawing reads only one way.</span>'}</div></div>`}
+      <div class="card"><h4>What gets built<span class="r">click a container</span></h4><div class="bd">${structHTML(n)}</div></div>`;
+      } else {
+        const fr = frameOf(n.id), R = readFrame(fr);
+        buildFrame(fr); const where = whereIs(n, R);
+        const sizeCur = n.size;
+        main = `<div class="card"><h4>${TICON[n.type]} ${esc(n.name)}<span class="r">&lt;${tagOf(n)}&gt;</span></h4><div class="bd">
+      <div class="hint">${where}</div>
+      ${n.type !== 'repeat' ? `<div class="row"><label>Width</label>${segBtns('size', sizeCur, [['auto', 'Auto', 'The engine picks'], ['hug', 'Hug', 'As wide as its content'], ['fixed', 'Fixed', `Exactly ${n.w}px`], ['fill', 'Fill', 'Shares the free space']])}</div>` : ''}
+      <label class="row"><input type="checkbox" data-do="free" ${n.free ? 'checked' : ''}> Free <span class="hint">· position: absolute, the layout ignores it</span></label>
+      ${n.type === 'rect' || n.type === 'ellipse' ? containHTML(n, R) : ''}</div></div>`;
+        if (n.type === 'group') {
+          const gd = R.ctx.dec.filter((d) => d.flag && R.ctx.conts.some((c) => c.group === n && contKey(d) === c.key));
+          main += `<div class="card"><h4>⊞ Group<span class="r">a container you made</span></h4><div class="bd">
+        <div class="row"><label>Arrange</label>${segBtns('arrange', n.layout.arrange, [['auto', 'Auto', 'The engine reads it'], ['line', 'Line', 'Side by side, never wraps'], ['stack', 'Stack', 'One under the other'], ['wrap', 'Wrap', 'Side by side, wraps'], ['grid', 'Grid', 'Rows and columns']])}</div>
+        <label class="row"><input type="checkbox" data-do="keep" ${n.layout.keep ? 'checked' : ''}> Never split <span class="hint">· keeps its size, moves as one</span></label>
+        ${gd.map((d) => decHTML(d, true)).join('')}
+        <div class="row"><button class="btn" data-do="repeat">⧉ Repeat this group</button><button class="btn" data-do="ungroup">Ungroup</button><button class="btn" data-do="enter">Edit inside</button></div></div></div>`;
+        }
+        if (n.type === 'repeat') {
+          const r = n.rep;
+          main += `<div class="card"><h4>⧉ Repeat<span class="r">one template, ${r.count} items</span></h4><div class="bd">
+        <div class="row"><label>Items</label><button class="btn ib" data-do="cnt-">−</button><span class="mono">${r.count}</span><button class="btn ib" data-do="cnt+">+</button></div>
+        <div class="row"><label>Layout</label></div>${segBtns('rlayout', r.layout, [['columns', '▥ Columns', 'As many columns as fit'], ['row', '⇉ Row', 'Flex row that wraps'], ['masonry', '▦ Masonry', 'CSS columns, items keep their height'], ['bento', '▩ Bento', 'Big first tile, mixed spans']])}
+        ${segBtns('rlayout', r.layout, [['carousel', '⇆ Carousel', 'Scrolls sideways, snaps'], ['list', '☰ List', 'One under the other']])}
+        <div class="row"><label>Gap</label>${segBtns('rgap', r.gap, [[8, '8'], [16, '16'], [24, '24'], [32, '32']])}</div>
+        <div class="row"><button class="btn" data-do="tpl">Edit the template</button><button class="btn" data-do="unrepeat">Stop repeating</button></div></div></div>`;
+        }
+        if (n.type === 'instance') main += `<div class="card"><h4>◇ ${esc(N(n.ref)?.name || 'Missing')}<span class="r">reusable frame</span></h4><div class="bd"><span class="hint">Its content is laid out by its own frame, at the width it gets here.</span><div class="row"><button class="btn" data-do="goto">Open the frame</button><button class="btn" data-do="detach">Detach</button></div></div></div>`;
+        if (S.sel.length > 1) main = `<div class="card"><h4>${S.sel.length} selected</h4><div class="bd"><div class="row" style="flex-wrap:wrap"><button class="btn pri" data-do="group">⌘G Group</button><button class="btn" data-do="g-line">Group as a line</button><button class="btn" data-do="g-stack">Group as a stack</button><button class="btn" data-do="g-grid">Group as a grid</button><button class="btn" data-do="repeat">⧉ Group and repeat</button></div>
+      <div class="row"><label>Align</label><div class="seg">${[['l', '⇤'], ['c', '↔'], ['r', '⇥'], ['t', '⤒'], ['m', '↕'], ['b', '⤓']].map(([k, l]) => `<button data-al="${k}">${l}</button>`).join('')}</div></div></div></div>`;
+      }
+      return `<div class="phead"><div class="t">${esc(n.name)}</div><div class="s">${n.type}${S.scope ? ' · inside ' + esc(N(S.scope)?.name || '') : ''}</div></div>${main}${pos}`;
+    }
+    function containHTML(n, R) {
+      const d = R.ctx.dec.find((q) => q.key === 'contain:' + n.id);
+      return d ? decHTML(d, true) : '<span class="hint">Put items on it: they go inside it (padding) or on top (pinned).</span>';
+    }
+    function whereIs(n, R) {
+      const p = N(n.parent);
+      if (n.free) return 'Free: pinned to the nearest corner of ' + esc(p.name) + '.';
+      if (p.type === 'repeat') return 'The template of ' + esc(p.name) + '.';
+      const find = (L) => { if (!L) return null; if (L.k === 'leaf') { if (L.e.ids.includes(n.id) && L.e.id !== n.id) return { L: 'surface', s: L.e.node }; return find(L.inner) || find(L.tpl); } for (const c of L.items) { if (c.k === 'leaf' && c.e.id === n.id) return { L, c }; const r = find(c); if (r) return r; } return null; };
+      const r = find(R.L);
+      if (!r) return 'In ' + esc(p.name) + '.';
+      if (r.L === 'surface') return `On ${esc(r.s.name)}.`;
+      const mode = r.c.sizeMode || "auto";
+      const say = { fill: 'shares the free space', fixed: `is exactly ${Math.round(n.w)}px`, hug: 'is as wide as its content', max: `fills up to ${Math.round(n.w)}px` }[mode] || '';
+      return `Item ${r.L.items.indexOf(r.c) + 1} of a ${bandLabel(r.L).split(' · ')[0]} · ${say}.`;
+    }
+    const SWATCH = ['#ffffff', '#f6f7fb', '#eceef6', '#151826', '#4f46e5', '#eef0ff', '#f59e0b', '#10b981', '#ef4444', 'none'];
+    function styleTab(n) {
+      const st = n.style, txt = TEXTY.has(n.type) || n.type === 'button';
+      const color = (k, label) => `<div class="row"><label>${label}</label><input type="color" data-st="${k}" value="${/^#[0-9a-f]{6}$/i.test(st[k] || '') ? st[k] : '#ffffff'}"><div class="sw">${SWATCH.map((c) => `<button data-sw="${k}" data-c="${c}" style="background:${c === 'none' ? 'repeating-linear-gradient(45deg,#fff 0 3px,#f43f5e 3px 4px)' : c}" title="${c}"></button>`).join('')}</div></div>`;
+      let h = `<div class="phead"><div class="t">${esc(n.name)}</div><div class="s">The same style cards as the overlay; the CSS follows into the built block.</div></div>`;
+      if (!['group', 'repeat', 'instance'].includes(n.type)) h += `<div class="card"><h4>Fill</h4><div class="bd">${color('fill', 'Background')}</div></div>`;
+      if (txt) h += `<div class="card"><h4>Text</h4><div class="bd">${color('color', 'Colour')}
+    <div class="row"><label>Size</label><input type="range" min="10" max="64" data-st="fs" value="${st.fs || 15}"><span class="mono">${st.fs || 15}</span></div>
+    <div class="row"><label>Weight</label>${segBtns('fw', st.fw || 400, [[400, '400'], [500, '500'], [600, '600'], [700, '700'], [800, '800']])}</div>
+    <div class="row"><label>Align</label>${segBtns('align', st.align || 'left', [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']])}</div>
+    <div class="row"><label>Line</label><input type="range" min="1" max="2" step=".05" data-st="lh" value="${st.lh || 1.4}"><span class="mono">${st.lh || 1.4}</span></div></div></div>`;
+      if (n.type === 'icon') h += `<div class="card"><h4>Icon<span class="r">inline svg</span></h4><div class="bd">${color('color', 'Stroke')}<div class="row"><label>Glyph</label>${segBtns('icon', st.icon, Object.keys(ICONS).map((k) => [k, ICONS[k].replace('<svg', '<svg width="14" height="14"')]))}</div></div></div>`;
+      if (n.type === 'image') h += `<div class="card"><h4>Image<span class="r">placeholder</span></h4><div class="bd"><div class="row"><label>Tint</label><input type="range" min="0" max="360" data-st="hue" value="${st.hue || 0}"></div></div></div>`;
+      if (!['group', 'repeat', 'line'].includes(n.type)) h += `<div class="card"><h4>Corners and border</h4><div class="bd">
+    <div class="row"><label>Radius</label><input type="range" min="0" max="48" data-st="radius" value="${st.radius || 0}" ${n.type === 'ellipse' ? 'disabled' : ''}><span class="mono">${n.type === 'ellipse' ? '50%' : st.radius || 0}</span></div>
+    ${color('border', 'Border')}</div></div>
+    <div class="card"><h4>Effects</h4><div class="bd"><div class="row"><label>Shadow</label>${segBtns('shadow', st.shadow || '', [['', 'None'], ['sm', 'S'], ['md', 'M'], ['lg', 'L']])}</div>
+    <div class="row"><label>Opacity</label><input type="range" min=".1" max="1" step=".05" data-st="opacity" value="${st.opacity ?? 1}"></div></div></div>`;
+      return h;
+    }
+    // panel events
+    let styleTx = null;
+    $('right').addEventListener('input', (e) => {
+      const t = e.target, n = N(S.sel[0]); if (!n) return;
+      if (t.dataset.st) { if (!styleTx) styleTx = snap(); const k = t.dataset.st; n.style[k] = t.type === 'range' ? +t.value : t.value; const lab = t.nextElementSibling; if (lab && lab.classList.contains('mono')) lab.textContent = t.value; lightRender(); }
+    });
+    $('right').addEventListener('change', (e) => {
+      const t = e.target, n = N(S.sel[0]);
+      if (t.dataset.st && styleTx) { pushHist(styleTx, 'Style ' + t.dataset.st); styleTx = null; render(); return; }
+      if (t.dataset.num && n) { const k = t.dataset.num, v = +t.value; act('Set ' + k.toUpperCase(), () => { n[k] = v; if (n.type === 'frame' && k === 'w') S.vw[n.id] = v; }); return; }
+      if (t.dataset.do === 'comp') act(t.checked ? 'Use as a primitive' : 'Not a primitive', () => (n.comp = t.checked));
+      if (t.dataset.do === 'free') act(t.checked ? 'Make free' : 'Back in the layout', () => (n.free = t.checked));
+      if (t.dataset.do === 'keep') act('Never split', () => (n.layout.keep = t.checked));
+    });
+    $('right').addEventListener('click', (e) => {
+      const t = e.target.closest('button,[data-anon],[data-hl]'); if (!t) return;
+      const n = N(S.sel[0]);
+      if (t.dataset.tab) { S.tab = t.dataset.tab; renderPanel(); return; }
+      if (t.dataset.opt) { setChoice(t.dataset.key, t.dataset.opt); return; }
+      if (t.dataset.anon) { S.anon = { f: t.dataset.f, key: t.dataset.anon }; S.sel = []; render(); return; }
+      if (t.dataset.hl) { S.sel = [t.dataset.hl]; S.anon = null; render(); return; }
+      if (t.dataset.zk) return zorder(t.dataset.zk);
+      if (t.dataset.al) return alignSel(t.dataset.al);
+      if (t.dataset.sw) { const k = t.dataset.sw, c = t.dataset.c; act('Style ' + k, () => { if (c === 'none') delete n.style[k]; else n.style[k] = c; }); return; }
+      const seg = t.closest('[data-seg]');
+      if (seg && t.dataset.v != null) {
+        const k = seg.dataset.seg, v = t.dataset.v;
+        if (k === 'size') return act('Width · ' + v, () => (n.size = v));
+        if (k === 'arrange') return act('Arrange · ' + v, () => (n.layout.arrange = v));
+        if (k === 'rlayout') return act('Repeat as ' + v, () => (n.rep.layout = v));
+        if (k === 'rgap') return act('Gap ' + v, () => (n.rep.gap = +v));
+        if (k === 'align' && S.anon) return act('Line up · ' + v, () => (S.choices['align:' + S.anon.key] = v));
+        if (k === 'fw') return act('Weight', () => (n.style.fw = +v));
+        if (k === 'align') return act('Text align', () => (n.style.align = v === 'left' ? undefined : v));
+        if (k === 'shadow') return act('Shadow', () => (n.style.shadow = v || undefined));
+        if (k === 'icon') return act('Icon', () => (n.style.icon = v));
+      }
+      const d = t.dataset.do;
+      if (d === 'group') group(); if (d === 'g-line') group('line'); if (d === 'g-stack') group('stack'); if (d === 'g-grid') group('grid');
+      if (d === 'repeat') makeRepeat(); if (d === 'ungroup') ungroup(); if (d === 'unrepeat') unrepeat(n.id);
+      if (d === 'enter') { S.scope = n.id; S.sel = [n.children[0]]; render(); }
+      if (d === 'tpl') { S.scope = n.children[0]; S.sel = []; render(); toast('Editing the template · Esc to leave'); }
+      if (d === 'cnt-' || d === 'cnt+') act('Items', () => (n.rep.count = Math.max(1, Math.min(24, n.rep.count + (d === 'cnt+' ? 1 : -1)))));
+      if (d === 'goto') { const ref = N(n.ref); S.sel = [ref.id]; render(); focusOn(ref); }
+      if (d === 'detach') detachInstance(n.id);
+      if (d === 'lock') lockAnon();
+    });
+    $('right').addEventListener('pointerover', (e) => { const o = e.target.closest('[data-opt]'); setPreview(o ? { key: o.dataset.key, opt: o.dataset.opt, frame: o.dataset.f } : null); });
+    $('right').addEventListener('pointerleave', () => setPreview(null));
+    function setPreview(p) {
+      if (JSON.stringify(p) === JSON.stringify(S.preview)) return;
+      S.preview = p;
+      const f = p && N(p.frame);
+      if (f && viewOf(f) === 'built') { const prev = S.over; S.over = p ? { [p.key]: p.opt } : null; renderBoard(); S.over = prev; }
+      else if (!p) renderBoard();
+      renderOv(); if (S.variant === 'B') renderDock();
+    }
+    function alignSel(k) {
+      const ids = S.sel.filter((id) => N(id) && N(id).type !== 'frame'); if (!sameParent(ids)) return;
+      const b = bnd(ids.map((id) => ({ box: N(id) })));
+      act('Align', () => ids.forEach((id) => { const n = N(id); if (k === 'l') n.x = b.x; if (k === 'r') n.x = b.x + b.w - n.w; if (k === 'c') n.x = Math.round(b.x + (b.w - n.w) / 2); if (k === 't') n.y = b.y; if (k === 'b') n.y = b.y + b.h - n.h; if (k === 'm') n.y = Math.round(b.y + (b.h - n.h) / 2); }));
+    }
+    function lockAnon() {
+      const fr = N(S.anon.f), R = readFrame(fr), c = R.ctx.conts.find((q) => q.key === S.anon.key); if (!c) return;
+      const ids = []; const walk = (L) => { if (L.k === 'leaf') ids.push(...L.e.ids); else L.items.forEach(walk); }; walk(c.L);
+      const top = ids.filter((id) => sameParent([id, ids[0]]));
+      S.sel = top; S.anon = null;
+      group({ row: 'line', col: 'stack', grid: 'grid' }[c.L.k] || 'auto');
+    }
+    function detachInstance(id) {
+      const n = N(id), ref = N(n.ref); if (!ref) return;
+      act('Detach', () => {
+        const g = mk('group', { name: ref.name + ' (detached)', x: n.x, y: n.y });
+        const p = N(n.parent); put(g, p.id, p.children.indexOf(id));
+        const cl = (oid, par) => { const o = N(oid); const c = JSON.parse(JSON.stringify(o)); c.id = o.type.slice(0, 2) + UID++; S.nodes[c.id] = c; c.parent = par; if (o.children) c.children = o.children.map((k) => cl(k, c.id)); return c.id; };
+        const bg = mk('rect', { name: 'Card', x: 0, y: 0, w: ref.w, h: n.h, style: { fill: ref.style.fill, radius: ref.style.radius, border: ref.style.border } }); put(bg, g.id);
+        ref.children.forEach((k) => g.children.push(cl(k, g.id)));
+        removeDeep(id); S.sel = [g.id];
+      });
+    }
+    function lightRender() { VER++; MEMO.clear(); renderBoard(); renderOv(); if (S.variant === 'B') renderDock(); }
+
+    /* ================= 9. variants: popover (A, C), live dock (B) ================= */
+    function openPop(fid, key, rect, anon) {
+      const f = N(fid), R = readFrame(f);
+      const decs = R.ctx.dec.filter((d) => (anon ? contKey(d) === key || d.key === 'gridfit:' + key : d.flag && contKey(d) === key));
+      const c = R.ctx.conts.find((q) => q.key === key);
+      S.pop = { f: fid, key };
+      const p = $('pop');
+      p.innerHTML = `<div class="ph1">${c ? esc(bandLabel(c.L, c.group)) : 'Question'} <span class="hint" style="margin-left:auto">${esc(f.name)}</span></div>
+    ${decs.length ? decs.map((d) => decHTML(d)).join('') : '<span class="hint">One way to read it: nothing to choose.</span>'}
+    <div class="row">${c && !c.group ? '<button class="btn" data-pp="lock">Lock as a group</button>' : ''}<span class="hint">Hover an answer to see it over your sketch.</span></div>`;
+      p.classList.add('show');
+      const x = Math.min(innerWidth - 345, rect.right + 8), y = Math.min(innerHeight - p.offsetHeight - 10, rect.top - 10);
+      p.style.left = x + 'px'; p.style.top = Math.max(56, y) + 'px';
+      renderOv();
+    }
+    function closePop() { if (!S.pop) return; S.pop = null; $('pop').classList.remove('show'); setPreview(null); renderOv(); }
+    $('pop').addEventListener('click', (e) => {
+      const o = e.target.closest('[data-opt]');
+      if (o) { const k = S.pop; setChoice(o.dataset.key, o.dataset.opt); if (k) { const pin = document.querySelector(`[data-pin="${CSS.escape(k.key)}"],[data-anon="${CSS.escape(k.key)}"]`); if (pin) openPop(k.f, k.key, pin.getBoundingClientRect(), !!pin.dataset.anon); else closePop(); } return; }
+      if (e.target.closest('[data-pp="lock"]')) { S.anon = { f: S.pop.f, key: S.pop.key }; closePop(); lockAnon(); }
+    });
+    $('pop').addEventListener('pointerover', (e) => { const o = e.target.closest('[data-opt]'); setPreview(o ? { key: o.dataset.key, opt: o.dataset.opt, frame: o.dataset.f } : null); });
+    $('pop').addEventListener('pointerleave', () => setPreview(null));
+    function setupDock() {
+      const old = $('dock'); if (old) old.remove();
+      if (S.variant !== 'B') return;
+      const d = document.createElement('section'); d.id = 'dock';
+      d.innerHTML = '<header id="dockh"></header><div class="body" id="dockb"></div>';
+      $('stage').appendChild(d);
+      d.addEventListener('input', (e) => { if (e.target.id === 'dockw') { const f = dockFrame(); S.vw[f.id] = +e.target.value; renderDock(); } });
+      d.addEventListener('click', (e) => {
+        const c = e.target.closest('[data-dw]'); const f = dockFrame();
+        if (c) { const w = +c.dataset.dw; const before = dockRects(); S.vw[f.id] = w; renderDock(); dockFlip(before); return; }
+        const ne = e.target.closest('[data-n]');
+        if (ne) { let x = ne; while (x && (!N(x.dataset.n) || frameOf(x.dataset.n)?.id !== f.id)) x = x.parentElement?.closest('[data-n]'); const id = x ? x.dataset.n : f.id; S.sel = [N(id).type === 'frame' ? f.id : pickId(id, e)]; S.anon = null; render(); }
+      });
+    }
+    const dockFrame = () => { const n = N(S.sel[0]); return (n && (n.type === 'frame' ? n : frameOf(n.id))) || (S.anon && N(S.anon.f)) || N(S.dockFrame) || N(S.frames[0]); };
+    function dockRects() { const m = new Map(); document.querySelectorAll('#dockb [data-n]').forEach((el) => { if (!m.has(el.dataset.n)) m.set(el.dataset.n, el.getBoundingClientRect()); }); return m; }
+    function dockFlip(before) { const done = new Set(); document.querySelectorAll('#dockb [data-n]').forEach((el) => { const id = el.dataset.n; if (done.has(id) || !before.has(id)) return; done.add(id); const a = before.get(id), b = el.getBoundingClientRect(); const dx = a.left - b.left, dy = a.top - b.top; if (Math.abs(dx) + Math.abs(dy) > 1) el.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.2,.75,.2,1)' }); }); }
+    function renderDock() {
+      if (S.variant !== 'B' || !$('dock')) return;
+      const f = dockFrame(); S.dockFrame = f.id;
+      const w = vwOf(f), flagged = decsOf(f).filter((d) => d.flag);
+      const spill = spillAt(f, w);
+      $('dockh').innerHTML = `<b>Live · ${esc(f.name)}</b><span class="hint">the real HTML and CSS</span>
+    <div class="seg">${[...DEVICES, ['Drawn', f.w], ['Wide', 1280]].map(([l, px]) => `<button data-dw="${px}" class="${w === px ? 'on' : ''}">${l} ${px}</button>`).join('')}</div>
+    <input type="range" id="dockw" min="280" max="1440" value="${w}"><span class="mono">${w}px</span>
+    ${spill ? '<span style="color:var(--bad)">✕ something spills</span>' : '<span style="color:var(--ok)">✓ nothing spills</span>'}
+    <span class="sp" style="flex:1"></span>${flagged.length ? `<span style="color:var(--amb)">${flagged.length} question${flagged.length > 1 ? 's' : ''} in the panel</span>` : ''}`;
+      const b = $('dockb'); b.innerHTML = '';
+      const avail = b.clientWidth - 32, sc = Math.min(1, avail / w);
+      const page = div('page'); page.style.width = w + 'px'; page.style.transform = `scale(${sc})`;
+      const prev = S.over; if (S.preview && S.preview.frame === f.id) S.over = { [S.preview.key]: S.preview.opt };
+      const el = emit(buildFrame(f)); S.over = prev;
+      page.appendChild(el); b.appendChild(page);
+      page.style.height = el.offsetHeight + 'px'; page.style.marginBottom = el.offsetHeight * (sc - 1) + 'px';
+      b.style.overflowX = sc < 1 ? "hidden" : "auto";
+      for (const id of S.sel) { const t = page.querySelector(`[data-n="${id}"]`); if (t) t.style.outline = '2px solid #6366f1'; }
+      if (S.preview && S.preview.frame === f.id) page.style.outline = '2px solid var(--lay)';
+    }
+    // B: the questions live in a queue at the top of the panel, for every frame
+    function queueHTML() {
+      const all = S.frames.flatMap((id) => decsOf(N(id)).filter((d) => d.flag));
+      if (!all.length) return '';
+      return `<div class="card" style="border-color:var(--amb)"><h4 style="color:var(--amb)">The engine needs you<span class="r">${all.length} open</span></h4><div class="bd">${all.map((d) => `<div class="hint">${esc(N(d.frame).name)}</div>` + decHTML(d, true)).join('')}</div></div>`;
+    }
+    const _renderPanel = renderPanel;
+    renderPanel = function () { _renderPanel(); if (S.variant === 'B' && S.tab === 'layout') { const t = $('right').querySelector('.tabs'); t.insertAdjacentHTML('afterend', queueHTML()); } };
+
+    /* ================= 10. keys, render, start ================= */
+    const typing = (t) => t.closest('input,textarea,select,[contenteditable=true]');
+    addEventListener('keydown', (e) => {
+      if (typing(e.target)) return;
+      const k = e.key.toLowerCase(), mod = e.metaKey || e.ctrlKey;
+      if (k === ' ') { S.space = true; board.style.cursor = 'grab'; e.preventDefault(); return; }
+      if (mod && k === 'z') { e.preventDefault(); return e.shiftKey ? redo() : undo(); }
+      if (mod && k === 'y') { e.preventDefault(); return redo(); }
+      if (mod && k === 'g') { e.preventDefault(); return e.shiftKey ? ungroup() : group(); }
+      if (mod && k === 'd') { e.preventDefault(); return duplicate(); }
+      if (mod && k === 'c') return copy();
+      if (mod && k === 'x') { copy(); return del(); }
+      if (mod && k === 'v') return paste();
+      if (mod && k === 'a') { e.preventDefault(); const f = frameOf(S.sel[0]) || N(S.sel[0]); if (f) { S.sel = [...(S.scope ? N(S.scope).children : (f.type === 'frame' ? f : frameOf(f.id)).children)]; render(); } return; }
+      if (mod && (e.key === ']' || e.key === '}')) { e.preventDefault(); return zorder(e.altKey ? 'front' : 'fwd'); }
+      if (mod && (e.key === '[' || e.key === '{')) { e.preventDefault(); return zorder(e.altKey ? 'back' : 'bwd'); }
+      if (mod) return;
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); return del(); }
+      if (e.key === 'Escape') {
+        if (S.pop) return closePop();
+        if (S.anon) { S.anon = null; return render(); }
+        const n = N(S.sel[0]);
+        if (n && S.scope && n.parent === S.scope) { const sc = N(S.scope); S.sel = [sc.type === 'group' && N(sc.parent)?.type === 'repeat' ? sc.parent : sc.id]; S.scope = N(S.sel[0]).parent && N(N(S.sel[0]).parent).type === 'group' ? N(S.sel[0]).parent : null; return render(); }
+        if (S.scope) { const sc = N(S.scope); S.sel = [N(sc.parent)?.type === 'repeat' ? sc.parent : sc.id]; S.scope = null; return render(); }
+        S.sel = []; return render();
+      }
+      if (e.key === 'Enter') { const n = N(S.sel[0]); if (!n) return; e.preventDefault(); if (n.type === 'group') { S.scope = n.id; S.sel = [n.children[0]]; render(); } else if (n.type === 'repeat') { S.scope = n.children[0]; S.sel = []; render(); } else if (TEXTY.has(n.type) || n.type === 'button') editText(n.id); return; }
+      if (e.key.startsWith('Arrow')) {
+        e.preventDefault();
+        if (!S.sel.length) { if (e.key === 'ArrowLeft') cycle(-1); if (e.key === 'ArrowRight') cycle(1); return; }
+        const s = e.shiftKey ? 10 : 1;
+        return nudge(e.key === 'ArrowLeft' ? -s : e.key === 'ArrowRight' ? s : 0, e.key === 'ArrowUp' ? -s : e.key === 'ArrowDown' ? s : 0);
+      }
+      if (k === 'r' && S.variant === 'A') { flip(() => { S.mode = S.mode === 'sketch' ? 'responsive' : 'sketch'; render(); }); return; }
+      if (k === 'x' && S.variant === 'C') { S.xray = !S.xray; renderTop(); renderOv(); return; }
+      if (k === 'g') return group();
+    });
+    addEventListener('keyup', (e) => { if (e.key === ' ') { S.space = false; board.style.cursor = ''; } });
+    function render() {
+      VER++; MEMO.clear(); SC.clear(); SPILL.clear();
+      applyView(); renderBoard(); renderOv(); renderTree(); renderPanel(); renderTop(); renderLib();
+    }
+    function cycle(by) {
+      const keys = Object.keys(VARIANTS);
+      S.variant = keys[(keys.indexOf(S.variant) + by + keys.length) % keys.length];
+      const u = new URL(location.href); u.searchParams.set('variant', S.variant); history.replaceState(null, '', u);
+      S.mode = 'sketch'; S.pinned = {}; S.stretch = null; closePop();
+      $('vlabel').textContent = VARIANTS[S.variant];
+      setupDock(); render();
+    }
+    $('prev').onclick = () => cycle(-1);
+    $('next').onclick = () => cycle(1);
+    const initFit = () => fitBox({ x: -20, y: -40, w: 1360, h: 720 });
+    addEventListener('resize', () => { if (!S.touched && S.viewBox) fitBox(S.viewBox); renderOv(); renderDock(); });
+
+    seed();
+    $('vlabel').textContent = VARIANTS[S.variant];
+    setupDock();
+    render();
+    render(); // heights settle after the first measure
+    initFit();
+
+    // ---- simulations for screenshots
+    (function sims() {
+      const sim = params.get('sim');
+      const byName = (nm_) => Object.values(S.nodes).find((n) => n.name === nm_);
+      const fire = (el, type, x, y, o = {}) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, ...o }));
+      const center = (b) => { const r = board.getBoundingClientRect(); return { x: r.left + S.panX + (b.x + b.w / 2) * S.zoom, y: r.top + S.panY + (b.y + b.h / 2) * S.zoom }; };
+      const hero = byName('Hero');
+      if (sim === 'drag') {
+        const n = byName('See demo'); S.sel = [n.id]; render();
+        const c = center(boxOf(n.id)), el = document.querySelector(`[data-id="${n.id}"]`);
+        fire(el, 'pointerdown', c.x, c.y); fire(window, "pointermove", c.x + 40 * S.zoom, c.y + 30 * S.zoom); fire(window, "pointermove", c.x + 37 * S.zoom, c.y + 61 * S.zoom);
+      }
+      if (sim === 'resize') { const n = byName('Hero image'); S.sel = [n.id]; render(); const h = document.querySelector('.hdl[data-h="se"]'); const r = h.getBoundingClientRect(); fire(h, 'pointerdown', r.x + 4, r.y + 4); fire(window, 'pointermove', r.x - 40, r.y - 10); }
+      if (sim === 'resp' || sim === 'phone') { S.variant = 'A'; S.mode = 'responsive'; if (sim === 'phone') S.vw[hero.id] = 360; S.sel = [hero.id]; render(); }
+      if (sim === 'pin') { render(); const p = document.querySelector(`[data-pin][data-f="${hero.id}"]`); if (p) openPop(hero.id, p.dataset.pin, p.getBoundingClientRect()); }
+      if (sim === 'masonry' || sim === 'bento') { const r = byName(sim === 'bento' ? 'Feature list' : 'Shots'); if (sim === 'bento') r.rep.layout = 'bento'; S.sel = [r.id]; render(); focusOn(frameOf(r.id)); }
+      if (sim === 'style') { S.sel = [byName('Start free').id]; S.tab = 'style'; render(); }
+      if (sim === 'code') { S.sel = [hero.id]; S.tab = 'code'; render(); }
+      if (sim === 'tpl') { const r = byName('Shots'); S.scope = r.children[0]; S.sel = [byName('Caption').id]; render(); focusOn(frameOf(r.id)); }
+      if (sim === 'stretch') { const g = document.querySelector(`[data-stretch="${hero.id}"]`); if (g) { const r = g.getBoundingClientRect(); fire(g, 'pointerdown', r.x + 5, r.y + 20); fire(window, 'pointermove', r.x + 5 - 560 * S.zoom, r.y + 20); } }
+      if (sim === 'selftest') {
+        const R = [], ok = (name, c) => R.push((c ? 'ok ' : 'FAIL ') + name);
+        const lede = byName('Lede'), sd = byName('See demo'), sf = byName('Start free');
+        // group two buttons as a line, then undo, redo
+        S.sel = [sf.id, sd.id]; group('line');
+        const g = N(S.sel[0]); ok('group made', g && g.type === 'group' && g.children.length === 2 && g.layout.arrange === 'line');
+        ok('group keeps positions', abs(sf.id).x === 40 && abs(sd.id).x === 196);
+        undo(); ok('undo ungroups', N(sf.id).parent === hero.id && !N(g.id)); ok('code has @container', /@container/.test(codeOf(buildFrame(N(hero.id))).css));
+        redo(); ok('redo regroups', N(N(sf.id).parent).type === 'group');
+        // z-order
+        const p = N(N(lede.id).parent); const i0 = p.children.indexOf(lede.id); S.sel = [lede.id]; zorder('front'); ok('to front', p.children.indexOf(lede.id) === p.children.length - 1 && i0 !== p.children.length - 1);
+        // add a primitive, duplicate, delete
+        addPrimitive('rect', hero.id, 200, 200); const r = N(S.sel[0]); ok('add rect', r.type === 'rect' && r.parent === hero.id);
+        duplicate(); const r2 = N(S.sel[0]); ok('duplicate', r2.id !== r.id && r2.type === 'rect');
+        del(); ok('delete', !N(r2.id));
+        // repeat a group, change layout
+        S.sel = [N(sf.id).parent]; makeRepeat(); const rp = N(S.sel[0]); ok('repeat', rp.type === 'repeat' && rp.rep.count === 6);
+        // the engine: built code contains container queries and tokens
+        const c = codeOf(buildFrame(N(hero.id))); ok('code has flex', /display: flex/.test(c.css)); ok('code uses tokens', /var\(--space-/.test(c.css));
+        // a decision changes the CSS
+        const d = decsOf(N(hero.id)).find((q) => q.kind === 'push'); setChoice(d.key, 'drawn'); ok('choice drawn', /margin-inline-start: \d+px/.test(codeOf(buildFrame(hero)).css));
+        // stats reads as a grid
+        ok('stats grid', /display: grid/.test(codeOf(buildFrame(byName('Stats'))).css));
+        // instance of a frame cannot hold itself
+        ok('no self instance', !canHost(byName('Feature card').id, byName('Feature card').id));
+        // phone width spills? measure
+        ok('measure runs', typeof measure(N(hero.id), 360).spill === 'boolean');
+        $('out').textContent = 'RESULTS:' + JSON.stringify(R) + ':END';
+        return;
+      }
+      if (params.get("shot")) setTimeout(() => { const r = board.getBoundingClientRect(); $("out").textContent = "RESULTS:" + JSON.stringify({ ok: true, bw: r.width, bh: r.height, z: S.zoom }) + ":END"; }, 600);
+    })();
+  </script>
+</body>
+
+</html>

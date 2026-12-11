@@ -1,0 +1,1734 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PROTOTYPE: Sketch room 2, draw, group, place, fit</title>
+  <!--
+PROTOTYPE, throwaway. Open the file directly. Round 2 of demo/sketch-room.prototype.html.
+Plan: .agents/tasks/sketch-room-2026-12-09/plan-2.md
+Question: which small, ordered actions take a free sketch to a clean responsive block without menus of interpretations?
+One model: a 12-column grid of zones (span per screen), each zone a line or a stack with start · middle · end slots.
+  A — Draw → Zones → Place → Fit (the engine proposes zones once; you reshape the tiles)
+  B — Draw → Together → Place → Fit (link neighbours; linked items share a zone)
+  C — Zones → Place → Fit (lay out the zones first, then drop items in)
+?variant=A|B|C, ?step=0..3, ?vp=desktop|tablet|phone, ?shot=1, ?sim=dragdraw|dragplace|pair|zones|fit|code
+-->
+  <style>
+    :root {
+      --a: #6366f1;
+      --a2: color-mix(in oklab, #6366f1 22%, transparent);
+      --bg: oklch(19% .014 265);
+      --raised: oklch(23.5% .016 265);
+      --sunk: oklch(15% .012 265);
+      --hover: oklch(28% .018 265);
+      --tx: oklch(96% .005 265);
+      --dim: oklch(74% .012 265);
+      --faint: oklch(60% .014 265);
+      --line: oklch(100% 0 0/9%);
+      --line2: oklch(100% 0 0/16%);
+      --zone: oklch(68% .17 300);
+      --well: oklch(72% .15 185);
+      --pink: #ec4899;
+      --ok: oklch(76% .15 155);
+      --font: 'Inter var', Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+      --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+      --space-1: 4px;
+      --space-2: 8px;
+      --space-3: 12px;
+      --space-4: 16px;
+      --space-5: 20px;
+      --space-6: 24px;
+      --space-8: 32px;
+      --space-10: 40px;
+      --space-12: 48px;
+      --space-16: 64px
+    }
+
+    * {
+      box-sizing: border-box
+    }
+
+    html,
+    body {
+      height: 100%;
+      margin: 0
+    }
+
+    body {
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr) 300px;
+      grid-template-rows: auto minmax(0, 1fr);
+      background: var(--bg);
+      color: var(--tx);
+      font: 12px/1.45 var(--font);
+      overflow: hidden
+    }
+
+    button {
+      font: inherit;
+      color: inherit
+    }
+
+    #top {
+      grid-column: 1/-1;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--line)
+    }
+
+    .brand {
+      font-weight: 700;
+      font-size: 13px;
+      white-space: nowrap
+    }
+
+    .steps {
+      display: flex;
+      align-items: center;
+      gap: 6px
+    }
+
+    .st {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 11px 5px 5px;
+      border-radius: 99px;
+      border: 1px solid var(--line);
+      background: none;
+      cursor: pointer;
+      color: var(--dim)
+    }
+
+    .st b {
+      width: 20px;
+      height: 20px;
+      border-radius: 99px;
+      display: grid;
+      place-items: center;
+      background: var(--sunk);
+      font-size: 11px
+    }
+
+    .st.on {
+      border-color: var(--a);
+      color: var(--tx);
+      background: var(--a2)
+    }
+
+    .st.on b {
+      background: var(--a);
+      color: #fff
+    }
+
+    .st.done b {
+      background: var(--ok);
+      color: #06210f
+    }
+
+    .sep {
+      width: 14px;
+      height: 1px;
+      background: var(--line2)
+    }
+
+    .coach {
+      flex: 1;
+      min-width: 0;
+      color: var(--dim)
+    }
+
+    .coach b {
+      color: var(--tx)
+    }
+
+    .btn {
+      border: 1px solid var(--line2);
+      background: var(--raised);
+      border-radius: 8px;
+      padding: 5px 11px;
+      cursor: pointer;
+      white-space: nowrap
+    }
+
+    .btn:hover {
+      background: var(--hover)
+    }
+
+    .btn:disabled {
+      opacity: .4;
+      cursor: default
+    }
+
+    .btn.pri {
+      background: var(--a);
+      border-color: transparent;
+      color: #fff
+    }
+
+    .ib {
+      width: 28px;
+      padding: 5px 0;
+      text-align: center
+    }
+
+    #left {
+      border-right: 1px solid var(--line);
+      overflow: auto;
+      padding: 12px
+    }
+
+    h3 {
+      margin: 0 0 8px;
+      font-size: 10.5px;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: var(--dim)
+    }
+
+    .lib {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 5px;
+      margin-bottom: 16px
+    }
+
+    .li {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: var(--raised);
+      cursor: grab;
+      user-select: none
+    }
+
+    .li:hover {
+      background: var(--hover)
+    }
+
+    .li span {
+      color: var(--dim);
+      width: 14px;
+      text-align: center
+    }
+
+    .lib.off {
+      opacity: .35;
+      pointer-events: none
+    }
+
+    .tpl {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 16px
+    }
+
+    .tpl button {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      text-align: left;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--raised);
+      padding: 6px;
+      cursor: pointer
+    }
+
+    .tpl button:hover {
+      border-color: var(--line2)
+    }
+
+    .mini {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 2px;
+      width: 60px;
+      flex: none
+    }
+
+    .mini i {
+      display: block;
+      height: 9px;
+      border-radius: 2px;
+      background: var(--zone);
+      opacity: .7
+    }
+
+    .tree {
+      font-size: 12px
+    }
+
+    .tr {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      padding: 3px 6px;
+      border-radius: 6px;
+      cursor: default;
+      white-space: nowrap;
+      overflow: hidden
+    }
+
+    .tr:hover {
+      background: var(--hover)
+    }
+
+    .tr.sel {
+      background: var(--a2)
+    }
+
+    .tr .t {
+      color: var(--zone);
+      font: 10.5px var(--mono)
+    }
+
+    .tr .k {
+      margin-left: auto;
+      color: var(--faint);
+      font: 10px var(--mono)
+    }
+
+    #stage {
+      position: relative;
+      overflow: auto;
+      background: var(--sunk);
+      background-image: radial-gradient(oklch(100% 0 0/7%) 1px, transparent 1px);
+      background-size: 20px 20px
+    }
+
+    #wrap {
+      position: relative;
+      margin: 34px auto 90px;
+      transform-origin: 0 0
+    }
+
+    #frame {
+      position: relative;
+      background: #fff;
+      color: #151826;
+      box-shadow: 0 0 0 1px #0006, 0 20px 50px -20px #000c;
+      border-radius: 4px
+    }
+
+    #frame.sketch {
+      background-image: radial-gradient(#1518261c 1px, transparent 1px);
+      background-size: 8px 8px;
+      background-color: #fff
+    }
+
+    .flabel {
+      position: absolute;
+      left: 0;
+      top: -24px;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      color: var(--dim);
+      white-space: nowrap
+    }
+
+    .flabel b {
+      color: var(--tx)
+    }
+
+    .it {
+      position: absolute;
+      user-select: none;
+      cursor: move
+    }
+
+    .it.sel {
+      outline: 2px solid var(--a);
+      outline-offset: 1px
+    }
+
+    .it.t-button,
+    .fl.t-button {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      white-space: nowrap
+    }
+
+    .it.t-image,
+    .it.t-shape {
+      border-radius: 12px
+    }
+
+    .it[contenteditable=true] {
+      cursor: text;
+      user-select: text;
+      outline: 2px solid var(--a)
+    }
+
+    .hdl {
+      position: absolute;
+      width: 10px;
+      height: 10px;
+      background: #fff;
+      border: 2px solid var(--a);
+      border-radius: 3px;
+      translate: -50% -50%;
+      z-index: 5
+    }
+
+    .guide {
+      position: absolute;
+      background: #f43f5e;
+      z-index: 6;
+      pointer-events: none
+    }
+
+    .ghostbox {
+      position: absolute;
+      border: 2px dashed var(--a);
+      background: var(--a2);
+      border-radius: 6px;
+      pointer-events: none;
+      z-index: 7;
+      display: grid;
+      place-items: center;
+      color: var(--a);
+      font: 600 11px var(--font)
+    }
+
+    .chip {
+      position: absolute;
+      translate: -50% -50%;
+      z-index: 8;
+      width: 26px;
+      height: 26px;
+      border-radius: 99px;
+      border: 2px solid #c7cbe0;
+      background: #fff;
+      color: #8a90a8;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      font-size: 13px;
+      box-shadow: 0 2px 6px #0002
+    }
+
+    .chip:hover {
+      border-color: var(--a);
+      color: var(--a)
+    }
+
+    .chip.on {
+      background: var(--a);
+      border-color: var(--a);
+      color: #fff
+    }
+
+    .group {
+      position: absolute;
+      border: 2px solid var(--zone);
+      border-radius: 10px;
+      background: color-mix(in oklab, var(--zone) 7%, transparent);
+      pointer-events: none
+    }
+
+    .group span {
+      position: absolute;
+      left: -2px;
+      top: -20px;
+      background: var(--zone);
+      color: #fff;
+      font: 600 10.5px var(--font);
+      padding: 1px 7px;
+      border-radius: 6px 6px 6px 0;
+      white-space: nowrap
+    }
+
+    /* built view */
+    .zone {
+      position: relative;
+      min-width: 0
+    }
+
+    #frame.editing .hero__grid { row-gap: 52px !important; padding-top: 48px !important }
+
+    .zone.edit {
+      outline: 1.5px dashed color-mix(in oklab, var(--zone) 70%, transparent);
+      outline-offset: 4px;
+      border-radius: 4px
+    }
+
+    .zone.zsel {
+      outline: 2px solid var(--zone)
+    }
+
+    .ztag {
+      position: absolute;
+      left: -5px;
+      top: -24px;
+      z-index: 4;
+      display: flex;
+      gap: 4px;
+      align-items: center;
+      background: var(--zone);
+      color: #fff;
+      font: 600 10.5px var(--font);
+      padding: 2px 4px 2px 8px;
+      border-radius: 6px;
+      white-space: nowrap;
+      cursor: grab;
+      user-select: none
+    }
+
+    .ztag button {
+      border: 0;
+      background: #ffffff2e;
+      border-radius: 4px;
+      color: #fff;
+      padding: 0 5px;
+      cursor: pointer;
+      font-size: 11px;
+      line-height: 16px
+    }
+
+    .ztag button:hover {
+      background: #ffffff55
+    }
+
+    .zgrip {
+      position: absolute;
+      top: 50%;
+      right: -14px;
+      width: 10px;
+      height: 44px;
+      translate: 0 -50%;
+      border-radius: 99px;
+      background: var(--zone);
+      cursor: ew-resize;
+      z-index: 4;
+      box-shadow: 0 0 0 3px #fff
+    }
+
+    .zgripb {
+      position: absolute;
+      left: 50%;
+      bottom: -14px;
+      height: 10px;
+      width: 44px;
+      translate: -50% 0;
+      border-radius: 99px;
+      background: var(--zone);
+      cursor: ns-resize;
+      z-index: 4;
+      box-shadow: 0 0 0 3px #fff
+    }
+
+    .zfrac {
+      position: absolute;
+      right: 4px;
+      bottom: 4px;
+      z-index: 3;
+      font: 700 11px var(--mono);
+      color: var(--zone);
+      background: #fff;
+      padding: 0 4px;
+      border-radius: 4px
+    }
+
+    .zempty {
+      color: #9aa0b8;
+      font: 12px var(--font);
+      padding: 14px;
+      border: 1.5px dashed #d5d8e6;
+      border-radius: 8px;
+      text-align: center;
+      flex: 1
+    }
+
+    .fl {
+      cursor: grab;
+      user-select: none
+    }
+
+    .fl.sel {
+      outline: 2px solid var(--a);
+      outline-offset: 2px
+    }
+
+    .fl.pv {
+      opacity: .55;
+      outline: 2px dashed var(--a);
+      outline-offset: 2px
+    }
+
+    .fl.away {
+      opacity: .18
+    }
+
+    .well {
+      position: absolute;
+      z-index: 3;
+      border: 2px dashed color-mix(in oklab, var(--well) 70%, transparent);
+      border-radius: 8px;
+      background: color-mix(in oklab, var(--well) 7%, transparent);
+      pointer-events: none;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding-bottom: 3px;
+      font: 600 10.5px var(--font);
+      color: color-mix(in oklab, var(--well) 80%, #000)
+    }
+
+    .well.on {
+      border-style: solid;
+      border-color: var(--well);
+      background: color-mix(in oklab, var(--well) 18%, transparent)
+    }
+
+    .ins {
+      position: absolute;
+      z-index: 9;
+      background: var(--a);
+      border-radius: 2px;
+      pointer-events: none
+    }
+
+    .gapH {
+      position: absolute;
+      z-index: 6;
+      translate: -50% -50%;
+      min-width: 22px;
+      height: 18px;
+      padding: 0 4px;
+      border-radius: 9px;
+      background: var(--pink);
+      color: #fff;
+      font: 700 10px var(--mono);
+      display: grid;
+      place-items: center;
+      cursor: ew-resize
+    }
+
+    .gapH.v {
+      cursor: ns-resize
+    }
+
+    .wraps {
+      position: absolute;
+      right: -4px;
+      top: -22px;
+      z-index: 4;
+      background: #fde68a;
+      color: #713f12;
+      font: 600 10px var(--font);
+      padding: 1px 6px;
+      border-radius: 6px
+    }
+
+    .dropbar {
+      position: absolute;
+      z-index: 9;
+      width: 4px;
+      background: var(--a);
+      border-radius: 2px;
+      pointer-events: none
+    }
+
+    #vpbar {
+      position: absolute;
+      left: 0;
+      top: -30px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      white-space: nowrap
+    }
+
+    .seg {
+      display: inline-flex;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 8px;
+      background: var(--sunk);
+      border: 1px solid var(--line)
+    }
+
+    .seg button {
+      border: 0;
+      background: none;
+      padding: 4px 9px;
+      border-radius: 6px;
+      color: var(--dim);
+      cursor: pointer;
+      white-space: nowrap
+    }
+
+    .seg button.on {
+      background: var(--hover);
+      color: var(--tx);
+      box-shadow: 0 0 0 1px var(--line2)
+    }
+
+    .wgrip {
+      position: absolute;
+      top: 50%;
+      right: -22px;
+      width: 12px;
+      height: 70px;
+      translate: 0 -50%;
+      border-radius: 99px;
+      background: var(--a);
+      cursor: ew-resize;
+      box-shadow: 0 0 0 3px var(--a2)
+    }
+
+    .ruler {
+      position: absolute;
+      top: -6px;
+      bottom: -6px;
+      border-left: 1px dashed var(--faint);
+      pointer-events: none
+    }
+
+    .ruler span {
+      position: absolute;
+      bottom: -18px;
+      left: -30px;
+      width: 60px;
+      text-align: center;
+      color: var(--faint);
+      font: 10px var(--mono)
+    }
+
+    /* right */
+    #right {
+      border-left: 1px solid var(--line);
+      overflow: auto
+    }
+
+    .tabs {
+      display: flex;
+      gap: 2px;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--line)
+    }
+
+    .tabs button {
+      border: 0;
+      background: none;
+      padding: 5px 10px;
+      border-radius: 6px;
+      color: var(--dim);
+      cursor: pointer
+    }
+
+    .tabs button.on {
+      background: var(--hover);
+      color: var(--tx)
+    }
+
+    .ph {
+      padding: 12px 12px 2px
+    }
+
+    .ph .t {
+      font-size: 13px;
+      font-weight: 600
+    }
+
+    .ph .s {
+      color: var(--faint)
+    }
+
+    .card {
+      margin: 10px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--raised)
+    }
+
+    .card h4 {
+      margin: 0;
+      padding: 8px 10px;
+      font-size: 11.5px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      gap: 6px
+    }
+
+    .card h4 .r {
+      margin-left: auto;
+      color: var(--faint);
+      font-weight: 400
+    }
+
+    .card .bd {
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 8px
+    }
+
+    .row>label {
+      width: 58px;
+      flex: none;
+      color: var(--dim)
+    }
+
+    .vis {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap
+    }
+
+    .vis button {
+      border: 1px solid var(--line2);
+      background: var(--sunk);
+      border-radius: 8px;
+      padding: 5px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      color: var(--dim);
+      font-size: 10.5px;
+      min-width: 52px
+    }
+
+    .vis button.on {
+      border-color: var(--a);
+      color: var(--tx);
+      box-shadow: 0 0 0 1px var(--a)
+    }
+
+    .pic {
+      width: 44px;
+      height: 26px;
+      border-radius: 4px;
+      background: #ffffff10;
+      position: relative;
+      display: flex;
+      gap: 3px;
+      padding: 4px
+    }
+
+    .pic i {
+      display: block;
+      background: var(--well);
+      border-radius: 2px
+    }
+
+    pre.code {
+      margin: 0;
+      padding: 10px;
+      background: var(--sunk);
+      border-radius: 8px;
+      overflow: auto;
+      max-height: 340px;
+      font: 10.5px/1.55 var(--mono);
+      color: var(--dim);
+      white-space: pre
+    }
+
+    pre.code .p {
+      color: #c4b5fd
+    }
+
+    pre.code .v {
+      color: #86efac
+    }
+
+    pre.code .s {
+      color: #93c5fd
+    }
+
+    .hint {
+      color: var(--faint)
+    }
+
+    #ghost {
+      position: fixed;
+      z-index: 50;
+      pointer-events: none;
+      padding: 5px 9px;
+      border-radius: 7px;
+      background: var(--a);
+      color: #fff;
+      display: none;
+      box-shadow: 0 8px 20px #0008
+    }
+
+    #toast {
+      position: fixed;
+      left: 236px;
+      bottom: 64px;
+      z-index: 40;
+      background: #111;
+      border: 1px solid var(--line2);
+      padding: 6px 10px;
+      border-radius: 8px;
+      opacity: 0;
+      transition: opacity .2s;
+      pointer-events: none
+    }
+
+    #toast.show {
+      opacity: 1
+    }
+
+    .switcher {
+      position: fixed;
+      left: 50%;
+      bottom: 14px;
+      translate: -50% 0;
+      z-index: 60;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 99px;
+      background: #0b0b10;
+      border: 1px solid #ffffff2a;
+      box-shadow: 0 10px 30px #000a
+    }
+
+    .switcher button {
+      width: 30px;
+      height: 30px;
+      border-radius: 99px;
+      border: 0;
+      background: #ffffff14;
+      color: #fff;
+      cursor: pointer
+    }
+
+    .switcher span {
+      padding: 0 12px;
+      font-weight: 600;
+      color: #fff;
+      white-space: nowrap
+    }
+  </style>
+</head>
+
+<body>
+  <header id="top"></header>
+  <aside id="left"></aside>
+  <main id="stage">
+    <div id="wrap"></div>
+  </main>
+  <aside id="right"></aside>
+  <div id="ghost"></div>
+  <div id="toast"></div>
+  <div class="switcher"><button id="prev" aria-label="Previous variant">←</button><span id="vlabel"></span><button
+      id="next" aria-label="Next variant">→</button></div>
+  <pre id="out" hidden></pre>
+  <script>
+    'use strict';
+    /* ========== 1. model ========== */
+    const $ = (id) => document.getElementById(id);
+    const P = new URLSearchParams(location.search);
+    const VARIANTS = { A: 'A · Draw → Zones → Place → Fit', B: 'B · Draw → Together → Place → Fit', C: 'C · Zones first' };
+    const STEPS = { A: ['draw', 'zones', 'place', 'fit'], B: ['draw', 'pair', 'place', 'fit'], C: ['zones', 'place', 'fit'] };
+    const STEP_NAME = { draw: 'Draw', zones: 'Zones', pair: 'Together', place: 'Place', fit: 'Fit screens' };
+    const COACH = {
+      draw: '<b>Draw.</b> Drop things roughly where you want them. Nothing is final, nothing snaps into rules yet.',
+      zones: '<b>Zones.</b> These are the areas of your block. Drag a tile edge to change its share, split or merge tiles. Each tile is one container.',
+      pair: '<b>Together.</b> Click a link between two neighbours to keep them in the same container. Unlinked things live apart.',
+      place: '<b>Place.</b> Drag items into a zone: left, middle or right. The space between them is a handle you drag.',
+      fit: '<b>Fit screens.</b> Pick a screen or drag the edge. Drag a zone edge to set its share on this screen only.',
+    };
+    const VP = { desktop: { w: 960, max: null, label: 'Desktop' }, tablet: { w: 720, max: 820, label: 'Tablet' }, phone: { w: 375, max: 480, label: 'Phone' } };
+    const vpOf = (w) => (w <= 480 ? 'phone' : w <= 820 ? 'tablet' : 'desktop');
+    const TOK = [0, 4, 8, 12, 16, 20, 24, 32, 40, 48, 64];
+    const TOKN = { 4: 1, 8: 2, 12: 3, 16: 4, 20: 5, 24: 6, 32: 8, 40: 10, 48: 12, 64: 16 };
+    const snapTok = (v) => TOK.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
+    const sp = (v) => (v ? (TOKN[v] ? `var(--space-${TOKN[v]})` : v + 'px') : '0');
+    const FRAC = { 3: '1/4', 4: '1/3', 6: '1/2', 8: '2/3', 9: '3/4', 12: 'full' };
+    const frac = (n) => FRAC[n] || `${n}/12`;
+    const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const IMG = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c7d2fe"/><stop offset="1" stop-color="#f5d0fe"/></linearGradient></defs><rect width="400" height="300" fill="url(#g)"/><circle cx="300" cy="80" r="28" fill="#fff" fill-opacity=".75"/><path d="M0 300 L120 150 L200 240 L270 170 L400 300Z" fill="#818cf8" fill-opacity=".8"/></svg>');
+    const ICON = '<svg viewBox="0 0 24 24" width="55%" height="55%" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></svg>';
+    const DEF = {
+      heading: { w: 380, h: 52, text: 'A clear heading', st: { fs: 40, fw: 800, lh: 1.1, color: '#151826' } },
+      text: { w: 340, h: 66, text: 'A short paragraph that wraps at the width you draw.', st: { fs: 15, lh: 1.5, color: '#4b5163' } },
+      link: { w: 70, h: 20, text: 'Link', st: { fs: 14, fw: 500, color: '#4b5163' } },
+      button: { w: 132, h: 44, text: 'Get started', st: { fs: 14, fw: 600, color: '#fff', bg: '#4f46e5', r: 10 } },
+      image: { w: 360, h: 260, st: {} },
+      icon: { w: 44, h: 44, st: { color: '#4f46e5', bg: '#eef0ff', r: 12 } },
+      shape: { w: 160, h: 100, st: { bg: '#eceef6', r: 12 } },
+    };
+    const LIB = [['heading', 'H', 'Heading'], ['text', '¶', 'Text'], ['button', '⬭', 'Button'], ['link', '→', 'Link'], ['image', '▣', 'Image'], ['icon', '✦', 'Icon'], ['shape', '■', 'Shape']];
+    const S = {
+      variant: VARIANTS[P.get('variant')] ? P.get('variant') : 'A', step: 0, width: 960, tab: 'inspect',
+      items: {}, zones: [], links: [], sel: null, drag: null, sketchH: 470,
+    };
+    const PAST = [], FUT = [];
+    let UID = 1;
+    const steps = () => STEPS[S.variant];
+    const stepName = () => steps()[S.step];
+    const flowView = () => ['zones', 'place', 'fit'].includes(stepName());
+    function mkItem(type, o = {}) {
+      const d = DEF[type];
+      const it = { id: 'i' + UID++, type, name: o.name || type[0].toUpperCase() + type.slice(1), x: 0, y: 0, w: d.w, h: d.h, text: d.text, fill: null, ...o, st: { ...d.st, ...(o.st || {}) } };
+      S.items[it.id] = it; return it;
+    }
+    function mkZone(o = {}) {
+      return { id: 'z' + UID++, name: o.name || 'Zone', dir: 'row', align: 'center', gap: 16, wrap: true, cols: { desktop: 12, tablet: null, phone: null }, rows: { desktop: 1, tablet: null, phone: null }, slots: { start: [], middle: [], end: [] }, hide: {}, ...o };
+    }
+    const zoneOf = (id) => S.zones.find((z) => ['start', 'middle', 'end'].some((s) => z.slots[s].includes(id)));
+    const slotOf = (z, id) => ['start', 'middle', 'end'].find((s) => z.slots[s].includes(id));
+    const zoneItems = (z) => [...z.slots.start, ...z.slots.middle, ...z.slots.end];
+    // a span per screen falls back to the bigger screen's span
+    const colsAt = (z, vp) => (vp === 'phone' ? z.cols.phone ?? z.cols.tablet ?? z.cols.desktop : vp === 'tablet' ? z.cols.tablet ?? z.cols.desktop : z.cols.desktop);
+    const rowsAt = (z, vp) => (vp === 'phone' ? z.rows.phone ?? z.rows.tablet ?? z.rows.desktop : vp === 'tablet' ? z.rows.tablet ?? z.rows.desktop : z.rows.desktop);
+
+    function seed() {
+      const I = (t, o) => mkItem(t, o).id;
+      const nav = { fs: 14, fw: 500, color: '#4b5163' };
+      const ids = {
+        logo: I('heading', { name: 'Logo', text: 'Northwind', x: 40, y: 30, w: 130, h: 26, st: { fs: 20, fw: 800, lh: 1.2 } }),
+        l1: I('link', { name: 'Product', text: 'Product', x: 600, y: 34, w: 60, st: nav }),
+        l2: I('link', { name: 'Pricing', text: 'Pricing', x: 676, y: 34, w: 54, st: nav }),
+        l3: I('link', { name: 'Docs', text: 'Docs', x: 746, y: 34, w: 40, st: nav }),
+        cta: I('button', { name: 'Sign in', text: 'Sign in', x: 810, y: 24, w: 110, h: 40, st: { bg: '#151826' } }),
+        h: I('heading', { name: 'Headline', text: 'Sketch it. Ship clean flex.', x: 40, y: 120, w: 430, h: 102, st: { fs: 46 } }),
+        p: I('text', { name: 'Lede', text: 'Drop shapes, text and images anywhere. Then say what goes together, and where.', x: 40, y: 246, w: 400, h: 46 }),
+        b1: I('button', { name: 'Start free', text: 'Start free', x: 40, y: 330, w: 132, h: 46 }),
+        b2: I('button', { name: 'See demo', text: 'See demo', x: 188, y: 330, w: 116, h: 46, st: { bg: '#eef0f7', color: '#151826' } }),
+        img: I('image', { name: 'Hero image', x: 520, y: 110, w: 400, h: 300 }),
+      };
+      S.ids = ids;
+      if (S.variant === 'C') { applyTemplate('split', true); }
+    }
+    // ---- the engine: one proposal from the drawing (A), or from your links (B). No questions.
+    function groupsBySketch() {
+      const all = Object.values(S.items);
+      const rows = bands(all, 'y');
+      // in a band, a block (several items stacked, or something big) is a zone; small single things in a line share one
+      const out = [];
+      for (const r of rows) {
+        let run = [];
+        for (const b of bands(r, 'x')) {
+          const block = b.length > 1 || b[0].h > 120 || b[0].type === 'image';
+          if (block) { if (run.length) out.push(run), (run = []); out.push(b); } else run.push(...b);
+        }
+        if (run.length) out.push(run);
+      }
+      return out.map((g) => g.map((i) => i.id));
+    }
+    function bands(list, ax) {
+      const sz = ax === 'x' ? 'w' : 'h', s = [...list].sort((a, b) => a[ax] - b[ax]), out = []; let end = -1e9;
+      for (const it of s) { if (out.length && it[ax] < end - 1) { out[out.length - 1].push(it); end = Math.max(end, it[ax] + it[sz]); } else { out.push([it]); end = it[ax] + it[sz]; } }
+      return out;
+    }
+    function groupsByLinks() {
+      const ids = Object.keys(S.items), par = Object.fromEntries(ids.map((i) => [i, i]));
+      const f = (x) => (par[x] === x ? x : (par[x] = f(par[x])));
+      S.links.forEach(([a, b]) => (par[f(a)] = f(b)));
+      const m = new Map(); ids.forEach((i) => { const r = f(i); if (!m.has(r)) m.set(r, []); m.get(r).push(i); });
+      return [...m.values()];
+    }
+    const bbox = (ids) => { const L = ids.map((i) => S.items[i]); const x = Math.min(...L.map((i) => i.x)), y = Math.min(...L.map((i) => i.y)); return { x, y, w: Math.max(...L.map((i) => i.x + i.w)) - x, h: Math.max(...L.map((i) => i.y + i.h)) - y }; };
+    function zonesFromGroups(groups) {
+      const gs = groups.map((ids) => ({ ids, b: bbox(ids) }));
+      const rows = bands(gs.map((g) => ({ ...g, x: g.b.x, y: g.b.y, w: g.b.w, h: g.b.h })), 'y').map((r) => r.sort((a, b) => a.x - b.x));
+      const inner = 960 - 80, zones = [];
+      rows.forEach((r, ri) => {
+        let spans = r.map((g) => Math.max(2, Math.round((12 * (g.w + 24)) / (inner + 24))));
+        if (r.length === 1) spans = [12];
+        let sum = spans.reduce((a, b) => a + b, 0), k = spans.indexOf(Math.max(...spans));
+        spans[k] += 12 - sum;
+        r.forEach((g, gi) => {
+          const its = g.ids.map((i) => S.items[i]);
+          const dir = bands(its, 'x').length >= bands(its, 'y').length ? 'row' : 'col';
+          const z = mkZone({ name: nameFor(its, ri, gi), dir, cols: { desktop: spans[gi], tablet: null, phone: r.length > 1 ? 12 : null } });
+          // slots: split the line at big gaps; first cluster at the start, a cluster touching the far side at the end
+          const ax = dir === 'row' ? 'x' : 'y', sz = dir === 'row' ? 'w' : 'h';
+          const sorted = [...its].sort((a, b) => a[ax] - b[ax]), cl = [[sorted[0]]];
+          for (let i = 1; i < sorted.length; i++) { const gap = sorted[i][ax] - (sorted[i - 1][ax] + sorted[i - 1][sz]); if (gap > 64) cl.push([sorted[i]]); else cl[cl.length - 1].push(sorted[i]); }
+          if (cl.length === 1) z.slots.start = cl[0].map((i) => i.id);
+          else { z.slots.start = cl[0].map((i) => i.id); z.slots.end = cl[cl.length - 1].map((i) => i.id); z.slots.middle = cl.slice(1, -1).flat().map((i) => i.id); }
+          const gaps = []; for (let i = 1; i < sorted.length; i++) { const gp = sorted[i][ax] - (sorted[i - 1][ax] + sorted[i - 1][sz]); if (gp <= 64) gaps.push(gp); }
+          z.gap = gaps.length ? snapTok(gaps.sort((a, b) => a - b)[Math.floor(gaps.length / 2)]) : 16;
+          if (dir === 'col') z.align = 'start';
+          its.forEach((i) => (i.fill = i.type === 'image' || (dir === 'col' && i.type === 'text') ? true : null));
+          zones.push(z);
+        });
+      });
+      return zones;
+    }
+    function nameFor(its, ri, gi) {
+      if (its.some((i) => i.name === 'Logo')) return 'Header';
+      if (its.length === 1 && its[0].type === 'image') return 'Media';
+      if (its.some((i) => i.type === 'heading')) return 'Copy';
+      return 'Zone ' + (ri + 1) + '.' + (gi + 1);
+    }
+    const TEMPLATES = {
+      split: { name: 'Header + split', zones: [['Header', 12, 'row'], ['Copy', 6, 'col'], ['Media', 6, 'col']] },
+      three: { name: 'Header + three up', zones: [['Header', 12, 'row'], ['One', 4, 'col'], ['Two', 4, 'col'], ['Three', 4, 'col']] },
+      bento: { name: 'Bento', zones: [['Big', 8, 'col', 2], ['Side A', 4, 'col'], ['Side B', 4, 'col'], ['Wide', 12, 'row']] },
+      side: { name: 'Sidebar 1/4 + main 3/4', zones: [['Side', 3, 'col'], ['Main', 9, 'col']] },
+    };
+    function applyTemplate(k, withItems) {
+      const t = TEMPLATES[k];
+      S.zones = t.zones.map(([name, c, dir, r]) => mkZone({ name, dir, align: dir === 'col' ? 'start' : 'center', cols: { desktop: c, tablet: null, phone: c < 12 ? 12 : null }, rows: { desktop: r || 1, tablet: null, phone: null } }));
+      if (withItems && k === 'split') {
+        const d = S.ids, [hd, cp, md] = S.zones;
+        hd.slots.start = [d.logo]; hd.slots.end = [d.l1, d.l2, d.l3, d.cta]; hd.gap = 16;
+        cp.slots.start = [d.h, d.p, d.b1, d.b2]; cp.gap = 24; md.slots.start = [d.img]; S.items[d.img].fill = true; S.items[d.p].fill = true;
+      } else if (S.variant === 'C') {
+        // keep the items you had: pour them into the first zones in order
+        const all = Object.keys(S.items); S.zones[0].slots.start = all;
+      }
+    }
+
+    // Lines inside a zone: items side by side inside a stack ("Buttons"). A line is an item with kids.
+    function mkLine(kids, name = 'Line') { const it = { id: 'i' + UID++, type: 'line', name, kids, gap: 12, st: {} }; S.items[it.id] = it; return it; }
+    const lineOf = (id) => Object.values(S.items).find((i) => i.type === 'line' && i.kids.includes(id));
+    // in a stack, items drawn side by side become a line
+    function linesInStacks() {
+      for (const z of S.zones) {
+        if (z.dir !== 'col') continue;
+        for (const s of ['start', 'middle', 'end']) {
+          const its = z.slots[s].map((i) => S.items[i]).filter((i) => i.type !== 'line');
+          if (its.length < 2) continue;
+          const out = [];
+          for (const band of bands(its, 'y').sort((a, b) => a[0].y - b[0].y)) {
+            if (band.length === 1) out.push(band[0].id);
+            else { const L = mkLine(band.sort((a, b) => a.x - b.x).map((i) => i.id), band.every((i) => i.type === 'button') ? 'Buttons' : 'Line'); L.gap = snapTok(band[1].x - band[0].x - band[0].w); out.push(L.id); }
+          }
+          z.slots[s] = out;
+        }
+      }
+    }
+
+    /* ========== 2. the code: CSS grid for zones, flex inside, written once and rendered ========== */
+    const AL = { start: 'flex-start', center: 'center', end: 'flex-end', stretch: 'stretch' };
+    function names() {
+      const used = new Map(), N = {};
+      const u = (b) => { const k = (used.get(b) || 0) + 1; used.set(b, k); return k === 1 ? b : b + '-' + k; };
+      S.zones.forEach((z) => (N[z.id] = u('hero__' + slug(z.name))));
+      Object.values(S.items).forEach((i) => (N[i.id] = u('hero__' + slug(i.name))));
+      return N;
+    }
+    const decl = (o) => Object.entries(o).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}: ${v};`);
+    function itemCss(it, z, inLine) {
+      const s = it.st, c = {};
+      const row = inLine || z.dir === 'row';
+      if (s.fs) Object.assign(c, { 'font-size': s.fs + 'px', 'font-weight': s.fw, 'line-height': s.lh });
+      if (s.color) c.color = s.color;
+      if (s.bg) c.background = s.bg;
+      if (s.r) c['border-radius'] = s.r + 'px';
+      switch (it.type) {
+        case 'heading': case 'text':
+          c.margin = '0';
+          if (it.fill) Object.assign(c, row ? { flex: '1 1 0', 'min-width': '0' } : { 'align-self': 'stretch' });
+          else Object.assign(c, { 'max-width': it.w + 'px' }, row ? { flex: '0 1 auto', 'min-width': '0' } : {});
+          break;
+        case 'link': Object.assign(c, { 'text-decoration': 'none', flex: 'none' }); break;
+        case 'button': Object.assign(c, { display: 'inline-flex', 'align-items': 'center', 'justify-content': 'center', height: it.h + 'px', 'padding-inline': '18px', 'text-decoration': 'none', 'white-space': 'nowrap', flex: 'none' }); break;
+        case 'image':
+          Object.assign(c, { display: 'block', 'aspect-ratio': `${it.w} / ${it.h}`, 'object-fit': 'cover', 'border-radius': '12px' });
+          if (it.fill) Object.assign(c, row ? { flex: '1 1 0', 'min-width': '0' } : { width: '100%' }); else Object.assign(c, { width: `min(${it.w}px, 100%)`, flex: 'none' });
+          break;
+        case 'icon': Object.assign(c, { display: 'grid', 'place-items': 'center', width: it.w + 'px', height: it.h + 'px', flex: 'none' }); break;
+        case 'shape': Object.assign(c, { height: it.h + 'px', flex: it.fill && row ? '1 1 0' : 'none' }, it.fill ? (row ? {} : { 'align-self': 'stretch' }) : { width: it.w + 'px' }); break;
+        case 'line': Object.assign(c, { display: 'flex', 'flex-wrap': 'wrap', gap: sp(it.gap), 'align-items': 'center' }); break;
+      }
+      return c;
+    }
+    // returns { css: [rules], html } ; opt.clean = for the code view, opt.mark = { id: class } extra classes
+    function build(opt = {}) {
+      const N = names(), css = [], q = { tablet: [], phone: [] }, X = opt.clean ? "" : "#frame ";
+      const rule = (sel, o) => { const d = decl(o); if (d.length) css.push(`${X}.${sel} {\n  ${d.join('\n  ')}\n}`); };
+      rule('hero', { 'container-type': 'inline-size' });
+      rule('hero__grid', { display: 'grid', 'grid-template-columns': 'repeat(12, minmax(0, 1fr))', gap: `${sp(24)} ${sp(24)}`, padding: `${sp(32)} ${sp(40)}`, background: '#ffffff' });
+      q.phone.push(`${X}.hero__grid { padding: ${sp(24)}; }`);
+      const attr = (o) => (opt.clean ? '' : Object.entries(o).map(([k, v]) => ` data-${k}="${v}"`).join(''));
+      const extra = (id) => (opt.mark && opt.mark[id] ? ' ' + opt.mark[id] : '');
+      const itemHtml = (id, z, ind, inLine) => {
+        const it = S.items[id]; if (!it) return '';
+        const cls = N[id], pad = '  '.repeat(ind);
+        rule(cls, itemCss(it, z, inLine));
+        const a = attr({ i: id }), k = opt.clean ? cls : `${cls} fl t-${it.type}${extra(id)}`;
+        switch (it.type) {
+          case 'heading': return `${pad}<h${it.st.fs >= 28 ? 1 : 2} class="${k}"${a}>${esc(it.text)}</h${it.st.fs >= 28 ? 1 : 2}>`;
+          case 'text': return `${pad}<p class="${k}"${a}>${esc(it.text)}</p>`;
+          case 'link': case 'button': return `${pad}<a class="${k}" href="#"${a}>${esc(it.text)}</a>`;
+          case 'image': return `${pad}<img class="${k}" src="${opt.clean ? 'hero.jpg' : IMG}" alt="${esc(it.name)}"${a}>`;
+          case 'icon': return `${pad}<span class="${k}"${a}>${opt.clean ? '<svg>…</svg>' : ICON}</span>`;
+          case 'shape': return `${pad}<div class="${k}"${a}></div>`;
+          case 'line': return `${pad}<div class="${k}"${a}>\n${it.kids.map((c) => itemHtml(c, z, ind + 1, true)).join('\n')}\n${pad}</div>`;
+        }
+      };
+      const zh = S.zones.map((z) => {
+        const cls = N[z.id], row = z.dir === 'row', mid = z.slots.middle.length > 0;
+        const c = { 'grid-column': `span ${colsAt(z, 'desktop')}`, 'grid-row': rowsAt(z, 'desktop') > 1 ? `span ${rowsAt(z, 'desktop')}` : null, 'min-width': '0' };
+        if (mid) Object.assign(c, { display: 'grid', [row ? 'grid-template-columns' : 'grid-template-rows']: '1fr auto 1fr', 'align-items': row ? AL[z.align] : null, gap: sp(z.gap) });
+        else Object.assign(c, { display: 'flex', 'flex-direction': row ? null : 'column', 'flex-wrap': row && z.wrap ? 'wrap' : null, gap: sp(z.gap), 'align-items': AL[z.align] });
+        rule(cls, c);
+        for (const vp of ['tablet', 'phone']) {
+          const o = {};
+          if (z.cols[vp] != null) o['grid-column'] = `span ${z.cols[vp]}`;
+          if (z.rows[vp] != null) o['grid-row'] = z.rows[vp] > 1 ? `span ${z.rows[vp]}` : 'auto';
+          if (z.hide[vp]) o.display = 'none';
+          if (vp === 'phone' && mid && row && z.wrap && !z.hide[vp]) Object.assign(o, { display: 'flex', 'flex-wrap': 'wrap', 'justify-content': 'space-between' });
+          const d = decl(o); if (d.length) q[vp].push(`${X}.${cls} { ${d.join(' ')} }`);
+        }
+        const first = z.slots.end[0];
+        let body;
+        if (mid) {
+          body = ['start', 'middle', 'end'].map((s) => {
+            const sc = `${cls}__${s}`;
+            rule(sc, { display: 'flex', 'flex-direction': row ? null : 'column', gap: sp(z.gap), 'align-items': AL[z.align], [row ? 'justify-self' : 'align-self']: s === 'middle' ? 'center' : s, 'flex-wrap': row && z.wrap ? 'wrap' : null });
+            return `      <div class="${sc}${opt.clean ? '' : ' slotw'}"${attr({ slot: s, zw: z.id })}>\n${z.slots[s].map((id) => itemHtml(id, z, 4)).join('\n')}\n      </div>`;
+          }).join('\n');
+        } else {
+          if (first) css.push(`${X}.${N[first]} { margin-${row ? 'inline' : 'block'}-start: auto; }`);
+          body = zoneItems(z).map((id) => itemHtml(id, z, 3)).join('\n');
+          if (!zoneItems(z).length && !opt.clean) body = '      <div class="zempty">Drop items here</div>';
+        }
+        return `    <div class="${cls}${opt.clean ? '' : ' zone'}${extra(z.id)}"${attr({ z: z.id })}>\n${body}\n    </div>`;
+      }).join('\n');
+      const html = `<section class="hero">\n  <div class="hero__grid">\n${zh}\n  </div>\n</section>`;
+      for (const vp of ['tablet', 'phone']) if (q[vp].length) css.push(`@container (max-width: ${VP[vp].max}px) {\n  ${q[vp].join('\n  ')}\n}`);
+      return { css, html };
+    }
+    function renderBuiltInto(el, opt) {
+      const b = build(opt);
+      el.innerHTML = b.html + "<style>" + b.css.join("\n") + "</style>";
+      return b;
+    }
+
+    /* ========== 3. moving items between zones, slots and lines ========== */
+    function detachItem(id) {
+      for (const z of S.zones) for (const s of ['start', 'middle', 'end']) { const k = z.slots[s].indexOf(id); if (k >= 0) z.slots[s].splice(k, 1); }
+      const L = lineOf(id);
+      if (L) {
+        L.kids.splice(L.kids.indexOf(id), 1);
+        if (L.kids.length <= 1) { const z = zoneOf(L.id), s = slotOf(z, L.id), k = z.slots[s].indexOf(L.id); z.slots[s].splice(k, 1, ...L.kids); delete S.items[L.id]; }
+      }
+    }
+    function applyMove(id, t) {
+      detachItem(id);
+      if (t.kind === 'slot') { const z = S.zones.find((q) => q.id === t.z); z.slots[t.slot].splice(Math.min(t.index, z.slots[t.slot].length), 0, id); }
+      else if (t.kind === 'line') { const L = S.items[t.line]; L.kids.splice(Math.min(t.index, L.kids.length), 0, id); }
+      else if (t.kind === 'beside') {
+        const L = lineOf(t.ref);
+        if (L) L.kids.splice(L.kids.indexOf(t.ref) + (t.side === 'after' ? 1 : 0), 0, id);
+        else { const z = zoneOf(t.ref), s = slotOf(z, t.ref), k = z.slots[s].indexOf(t.ref); const nl = mkLine(t.side === 'after' ? [t.ref, id] : [id, t.ref]); z.slots[s].splice(k, 1, nl.id); }
+      }
+    }
+    function adoptLoose() {
+      const placed = new Set(); S.zones.forEach((z) => zoneItems(z).forEach((i) => { placed.add(i); (S.items[i].kids || []).forEach((k) => placed.add(k)); }));
+      for (const it of Object.values(S.items)) {
+        if (it.type === 'line' || placed.has(it.id)) continue;
+        let best = null, bd = 1e9;
+        for (const o of Object.values(S.items)) { if (o.type === 'line' || !placed.has(o.id)) continue; const d = Math.hypot(o.x + o.w / 2 - it.x - it.w / 2, o.y + o.h / 2 - it.y - it.h / 2); if (d < bd) { bd = d; best = o; } }
+        if (!best) { if (!S.zones.length) S.zones.push(mkZone({ name: 'Zone' })); S.zones[0].slots.start.push(it.id); }
+        else { const host = lineOf(best.id) ? lineOf(best.id).id : best.id, z = zoneOf(host), s = slotOf(z, host); z.slots[s].splice(z.slots[s].indexOf(host) + 1, 0, it.id); }
+        placed.add(it.id);
+      }
+    }
+    const snap = () => JSON.stringify({ items: S.items, zones: S.zones, links: S.links, zb: S.zonesBuilt });
+    function restore(s) { const o = JSON.parse(s); S.items = o.items; S.zones = o.zones; S.links = o.links; S.zonesBuilt = o.zb; if (S.sel && !S.items[S.sel] && !S.zones.find((z) => z.id === S.sel)) S.sel = null; }
+    function act(label, fn) { const b = snap(); fn(); PAST.push({ s: b, label }); FUT.length = 0; render(); }
+    function undo() { const e = PAST.pop(); if (!e) return toast('Nothing to undo'); FUT.push({ s: snap(), label: e.label }); restore(e.s); render(); toast('Undo · ' + e.label); }
+    function redo() { const e = FUT.pop(); if (!e) return; PAST.push({ s: snap(), label: e.label }); restore(e.s); render(); toast('Redo · ' + e.label); }
+    let tT; function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(tT); tT = setTimeout(() => e.classList.remove('show'), 1500); }
+
+    /* ========== 4. rendering ========== */
+    let SC = 1;
+    const frameW = () => (stepName() === 'fit' ? S.width : 960);
+    function layoutWrap() {
+      const st = $('stage'), w = frameW(), avail = st.clientWidth - 90;
+      SC = Math.min(1, avail / Math.max(w, 960 * (stepName() === 'fit' ? 1 : 1)));
+      const wrap = $('wrap'); wrap.style.width = w + 'px'; wrap.style.transform = `scale(${SC})`;
+      wrap.style.marginLeft = Math.max(20, (st.clientWidth - w * SC) / 2) + 'px';
+    }
+    function render() {
+      renderTop(); renderLeft(); renderFrame(); renderRight();
+    }
+    function renderTop() {
+      const ss = steps();
+      $('top').innerHTML = `<span class="brand">Sketch room</span><div class="steps">${ss.map((s, i) => `${i ? '<span class="sep"></span>' : ''}<button class="st ${i === S.step ? 'on' : i < S.step ? 'done' : ''}" data-step="${i}"><b>${i < S.step ? '✓' : i + 1}</b>${STEP_NAME[s]}</button>`).join('')}</div>
+    <div class="coach">${COACH[stepName()]}</div>
+    <button class="btn ib" id="undo" ${PAST.length ? '' : 'disabled'} title="Undo (⌘Z)">↶</button><button class="btn ib" id="redo" ${FUT.length ? '' : 'disabled'} title="Redo (⇧⌘Z)">↷</button>
+    <button class="btn" id="back" ${S.step ? '' : 'disabled'}>Back</button><button class="btn pri" id="nextS" ${S.step < ss.length - 1 ? '' : 'disabled'}>${S.step < ss.length - 1 ? 'Next: ' + STEP_NAME[ss[S.step + 1]] + ' →' : 'Done'}</button>`;
+    }
+    function renderLeft() {
+      const sn = stepName(), libOn = ['draw', 'place', 'fit'].includes(sn);
+      let h = `<h3>Primitives</h3><div class="lib ${libOn ? '' : 'off'}">${LIB.map(([k, i, l]) => `<div class="li" data-kind="${k}"><span>${i}</span>${l}</div>`).join('')}</div>`;
+      if (sn === 'zones') h += `<h3>Start from</h3><div class="tpl">${Object.entries(TEMPLATES).map(([k, t]) => `<button data-tpl="${k}"><span class="mini">${t.zones.map((z) => `<i style="grid-column:span ${z[1]};${z[3] ? 'height:20px' : ''}"></i>`).join('')}</span>${t.name}</button>`).join('')}</div>`;
+      h += `<h3>Layers</h3><div class="tree">`;
+      if (flowView()) {
+        for (const z of S.zones) {
+          h += `<div class="tr ${S.sel === z.id ? 'sel' : ''}" data-sel="${z.id}">▦ ${esc(z.name)} <span class="t">${z.dir === 'row' ? '→' : '↓'}</span><span class="k">${frac(colsAt(z, vpOf(frameW())))}</span></div>`;
+          for (const s of ['start', 'middle', 'end']) for (const id of z.slots[s]) {
+            const it = S.items[id];
+            h += `<div class="tr ${S.sel === id ? 'sel' : ''}" data-sel="${id}" style="padding-left:20px">${it.type === 'line' ? '⇢' : '·'} ${esc(it.name)}<span class="k">${s === 'start' ? (z.dir === 'row' ? 'left' : 'top') : s === 'end' ? (z.dir === 'row' ? 'right' : 'bottom') : 'middle'}</span></div>`;
+            if (it.type === 'line') for (const k of it.kids) h += `<div class="tr ${S.sel === k ? 'sel' : ''}" data-sel="${k}" style="padding-left:34px">· ${esc(S.items[k].name)}</div>`;
+          }
+        }
+      } else for (const it of Object.values(S.items)) if (it.type !== 'line') h += `<div class="tr ${S.sel === it.id ? 'sel' : ''}" data-sel="${it.id}">· ${esc(it.name)}<span class="k">${Math.round(it.x)}, ${Math.round(it.y)}</span></div>`;
+      $('left').innerHTML = h + '</div>';
+    }
+    function sketchCss(it) {
+      const s = it.st; let c = `left:${it.x}px;top:${it.y}px;width:${it.w}px;height:${it.h}px;`;
+      if (s.fs) c += `font-size:${s.fs}px;font-weight:${s.fw || 400};line-height:${s.lh || 1.3};`;
+      if (s.color) c += `color:${s.color};`; if (s.bg) c += `background:${s.bg};`; if (s.r) c += `border-radius:${s.r}px;`;
+      if (it.type === 'image') c += `background:url('${IMG}') center/cover;`;
+      if (it.type === 'icon') c += 'display:grid;place-items:center;';
+      return c;
+    }
+    function renderFrame(opt = {}) {
+      layoutWrap();
+      const sn = stepName(), wrap = $('wrap');
+      if (!flowView()) {
+        let h = `<div class="flabel"><b>Hero</b> <span>960 · free sketch, absolute</span></div><div id="frame" class="sketch" style="height:${S.sketchH}px">`;
+        for (const it of Object.values(S.items)) if (it.type !== 'line') h += `<div class="it t-${it.type} ${S.sel === it.id ? 'sel' : ''}" data-it="${it.id}" style="${sketchCss(it)}">${it.type === 'icon' ? ICON : esc(it.text || '')}</div>`;
+        h += '</div>';
+        wrap.innerHTML = h;
+        if (sn === 'pair') drawPairs();
+        drawSketchSel();
+        return;
+      }
+      const vp = vpOf(frameW());
+      wrap.innerHTML = `${sn === 'fit' ? `<div id="vpbar"><div class="seg">${Object.entries(VP).map(([k, v]) => `<button data-vp="${k}" class="${vp === k ? 'on' : ''}">${v.label} ${v.w}</button>`).join('')}</div><span class="hint">${frameW()}px · editing the <b style="color:var(--tx)">${VP[vp].label}</b> shares</span></div>` : `<div class="flabel"><b>Hero</b> <span>${sn === 'zones' ? 'zones on a 12-column grid' : 'built: CSS grid + flex'}</span></div>`}<div id="frame"></div>`;
+      const fr = $("frame"); if (sn !== "fit") fr.classList.add("editing");
+      const mark = {}; if (S.sel) mark[S.sel] = S.zones.find((z) => z.id === S.sel) ? 'zsel' : 'sel';
+      Object.assign(mark, opt.mark || {});
+      S.zones.forEach((z) => (mark[z.id] = (mark[z.id] || '') + ' edit'));
+      renderBuiltInto(fr, { mark });
+      decorateZones();
+      if (sn === 'fit') {
+        for (const [k, v] of Object.entries(VP)) if (v.max && v.max < frameW()) { const r = document.createElement('div'); r.className = 'ruler'; r.style.left = v.max + 'px'; r.innerHTML = `<span>${v.label} ≤${v.max}</span>`; wrap.appendChild(r); }
+        const g = document.createElement('div'); g.className = 'wgrip'; g.dataset.wgrip = '1'; g.title = 'Drag to try any width'; fr.appendChild(g);
+      }
+    }
+    function decorateZones() {
+      const sn = stepName(), vp = vpOf(frameW());
+      document.querySelectorAll('#frame .zone').forEach((el) => {
+        const z = S.zones.find((q) => q.id === el.dataset.z); if (!z) return;
+        const c = colsAt(z, vp);
+        if (sn === 'zones') {
+          el.insertAdjacentHTML('beforeend', `<div class="ztag" data-ztag="${z.id}">${esc(z.name)} · ${z.dir === 'row' ? '→ line' : '↓ stack'}<button data-zact="split" title="Split in two">Split</button>${S.zones.indexOf(z) < S.zones.length - 1 ? '<button data-zact="merge" title="Merge with the next">Merge →</button>' : ''}<button data-zact="del" title="Remove (its items move to the next zone)">×</button></div>
+        <div class="zgrip" data-zgrip="${z.id}" title="Drag: its share of the width"></div><div class="zgripb" data-zgripb="${z.id}" title="Drag: rows it spans"></div><div class="zfrac" ${c === 12 ? "hidden" : ""}>${frac(c)}${rowsAt(z, vp) > 1 ? ' · ' + rowsAt(z, vp) + ' rows' : ''}</div>`);
+        } else if (sn === 'fit') {
+          el.insertAdjacentHTML('beforeend', `<div class="ztag" data-zsel="${z.id}">${esc(z.name)}</div><div class="zgrip" data-zgrip="${z.id}"></div><div class="zfrac">${frac(c)}${z.cols[vp] != null && vp !== 'desktop' ? ' · ' + VP[vp].label.toLowerCase() : ''}</div>`);
+          // does it wrap here?
+          if (z.dir === 'row') { const its = [...el.querySelectorAll(':scope > .fl, :scope > .slotw > .fl')]; if (its.length > 1 && new Set(its.map((e) => Math.round(e.offsetTop / 8))).size > 1) el.insertAdjacentHTML('beforeend', '<div class="wraps">↩ wraps here</div>'); }
+        } else el.insertAdjacentHTML('beforeend', `<div class="ztag" data-zsel="${z.id}">${esc(z.name)} · ${z.dir === 'row' ? '→' : '↓'} · ${frac(c)}</div>`);
+      });
+      if (S.zones.find((z) => z.id === S.sel) && sn !== 'zones') gapHandles(S.zones.find((z) => z.id === S.sel));
+      const L = S.items[S.sel]; if (L && L.type === 'line') gapHandles(null, L);
+    }
+    const rel = (el) => { const f = $('frame').getBoundingClientRect(), r = el.getBoundingClientRect(); return { x: (r.left - f.left) / SC, y: (r.top - f.top) / SC, w: r.width / SC, h: r.height / SC }; };
+    function gapHandles(z, line) {
+      const fr = $('frame');
+      const groups = line ? [[line.kids, 'row', line.id]] : ['start', 'middle', 'end'].map((s) => [z.slots[s], z.dir, z.id]);
+      for (const [ids, dir, owner] of groups) for (let i = 1; i < ids.length; i++) {
+        const a = fr.querySelector(`[data-i="${ids[i - 1]}"]`), b = fr.querySelector(`[data-i="${ids[i]}"]`); if (!a || !b) continue;
+        const ra = rel(a), rb = rel(b);
+        if (dir === 'row' && Math.abs(rb.y - ra.y) > ra.h) continue; // wrapped onto another line
+        const x = dir === 'row' ? (ra.x + ra.w + rb.x) / 2 : ra.x + Math.min(ra.w, rb.w) / 2, y = dir === 'row' ? ra.y + ra.h / 2 : (ra.y + ra.h + rb.y) / 2;
+        const g = (line || z).gap;
+        fr.insertAdjacentHTML('beforeend', `<div class="gapH ${dir === 'row' ? '' : 'v'}" data-gap="${owner}" data-dir="${dir}" style="left:${x}px;top:${y}px" title="Drag: the space between">${g}</div>`);
+      }
+    }
+    function drawSketchSel() {
+      const it = S.items[S.sel]; if (!it || it.type === 'line') return;
+      const fr = $('frame');
+      const hs = ['heading', 'text', 'link'].includes(it.type) ? ['e', 'w'] : ['e', 'w', 's', 'se'];
+      for (const h of hs) { const x = it.x + (h.includes('e') ? it.w : h.includes('w') ? 0 : it.w / 2), y = it.y + (h.includes('s') ? it.h : it.h / 2); fr.insertAdjacentHTML('beforeend', `<div class="hdl" data-h="${h}" style="left:${x}px;top:${y}px;cursor:${h}-resize"></div>`); }
+    }
+    function neighbourPairs() {
+      const its = Object.values(S.items).filter((i) => i.type !== 'line'), out = [], seen = new Set();
+      const ov = (a1, a2, b1, b2) => Math.min(a2, b2) - Math.max(a1, b1);
+      for (const a of its) {
+        let r = null, rd = 1e9, d = null, dd = 1e9;
+        for (const b of its) {
+          if (b === a) continue;
+          const gx = b.x - (a.x + a.w), gy = b.y - (a.y + a.h);
+          if (gx >= -4 && ov(a.y, a.y + a.h, b.y, b.y + b.h) > 0.3 * Math.min(a.h, b.h) && gx < rd) { rd = gx; r = b; }
+          if (gy >= -4 && ov(a.x, a.x + a.w, b.x, b.x + b.w) > 0.3 * Math.min(a.w, b.w) && gy < dd) { dd = gy; d = b; }
+        }
+        for (const [b, ax] of [[r, 'x'], [d, 'y']]) {
+          if (!b) continue; const k = [a.id, b.id].sort().join('|'); if (seen.has(k)) continue; seen.add(k);
+          out.push({ a: a.id, b: b.id, ax, x: ax === 'x' ? (a.x + a.w + b.x) / 2 : (Math.max(a.x, b.x) + Math.min(a.x + a.w, b.x + b.w)) / 2, y: ax === 'x' ? (Math.max(a.y, b.y) + Math.min(a.y + a.h, b.y + b.h)) / 2 : (a.y + a.h + b.y) / 2 });
+        }
+      }
+      return out;
+    }
+    const linked = (a, b) => S.links.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+    function drawPairs() {
+      const fr = $('frame');
+      for (const g of groupsByLinks()) {
+        if (g.length < 2) continue;
+        const b = bbox(g), its = g.map((i) => S.items[i]), dir = bands(its, 'x').length >= bands(its, 'y').length ? 'side by side' : 'one under the other';
+        fr.insertAdjacentHTML('afterbegin', `<div class="group" style="left:${b.x - 8}px;top:${b.y - 8}px;width:${b.w + 16}px;height:${b.h + 16}px"><span>together · ${dir} · ${g.length}</span></div>`);
+      }
+      for (const p of neighbourPairs()) fr.insertAdjacentHTML('beforeend', `<div class="chip ${linked(p.a, p.b) ? 'on' : ''}" data-pair="${p.a}|${p.b}" style="left:${p.x}px;top:${p.y}px" title="${linked(p.a, p.b) ? 'Together: click to separate' : 'Click: keep these together'}">${linked(p.a, p.b) ? '🔗' : '+'}</div>`);
+    }
+
+    /* ========== 5. the panel: visual controls, no interpretation menus ========== */
+    const pic = (bars, o = {}) => `<span class="pic" style="flex-direction:${o.col ? 'column' : 'row'};justify-content:${o.j || 'flex-start'};align-items:${o.a || 'center'};flex-wrap:${o.wrap ? 'wrap' : 'nowrap'}">${bars.map(([w, h]) => `<i style="width:${w}px;height:${h}px"></i>`).join('')}</span>`;
+    const vbtn = (key, val, cur, label, p) => `<button data-set="${key}" data-v="${val}" class="${String(cur) === String(val) ? 'on' : ''}">${p}${label}</button>`;
+    function renderRight() {
+      const tabs = `<div class="tabs"><button data-tab="inspect" class="${S.tab === 'inspect' ? 'on' : ''}">Inspect</button><button data-tab="code" class="${S.tab === 'code' ? 'on' : ''}">Code</button></div>`;
+      let h = '';
+      if (S.tab === 'code') {
+        if (!S.zones.length) h = '<div class="ph"><div class="s">The code appears once the zones exist.</div></div>';
+        else { const b = build({ clean: true }); h = `<div class="ph"><div class="t">What ships</div><div class="s">Zones are a CSS grid, each zone is flex. One @container rule per screen that differs.</div></div><div class="card"><h4>HTML</h4><div class="bd"><pre class="code">${hl(b.html)}</pre></div></div><div class="card"><h4>CSS <span class="r">${b.css.length} rules</span></h4><div class="bd"><pre class="code">${hl(b.css.join('\n\n'), true)}</pre></div></div>`; }
+      } else h = inspect();
+      $('right').innerHTML = tabs + h;
+    }
+    function hl(s, css) {
+      let h = esc(s);
+      return css ? h.replace(/^(\s*)([a-z-]+):/gm, '$1<span class="p">$2</span>:').replace(/(var\(--space-\d+\))/g, '<span class="v">$1</span>').replace(/(@container[^{]*)/g, '<span class="s">$1</span>') : h.replace(/(&lt;\/?)([a-z0-9]+)/g, '$1<span class="s">$2</span>');
+    }
+    function inspect() {
+      const sn = stepName(), z = S.zones.find((q) => q.id === S.sel), it = S.items[S.sel];
+      if (!z && !it) {
+        const tips = {
+          draw: 'Drag a primitive onto the frame: a dashed box shows exactly where it lands. Move with the mouse, resize with the handles. Double-click text to edit it.',
+          pair: 'The round chips sit between neighbours. Link two and they share a container: they wrap and move as one. Leave them apart and each lives on its own.',
+          zones: 'Each tile is a container on a 12-column grid. Drag its right edge for its share (1/4, 1/3, 1/2…), its bottom edge for the rows it spans. ⇹ splits, ⊕ merges, drag a label to reorder.',
+          place: 'Drag an item: wells show left, middle and right; the block reflows under your cursor before you drop. Drop beside an item in a stack to put them side by side. Click a zone to see its gaps.',
+          fit: 'Pick Tablet or Phone, then drag a zone edge: that share applies to this screen and smaller. The yellow tag tells you where a line wraps.',
+        };
+        return `<div class="ph"><div class="t">${STEP_NAME[sn]}</div><div class="s">${tips[sn]}</div></div>
+      <div class="card"><h4>Keys</h4><div class="bd hint">⌘Z / ⇧⌘Z undo, redo · Delete removes · Esc selects the container · ←/→ with nothing selected: switch variant</div></div>`;
+      }
+      if (z) {
+        const vp = vpOf(frameW()), row = z.dir === 'row';
+        const fr = (v) => [3, 4, 6, 8, 9, 12].map((n) => `<button data-span="${v}" data-v="${n}" class="${colsAt(z, v) === n ? 'on' : ''}" style="min-width:0;padding:4px 6px">${frac(n)}</button>`).join('');
+        return `<div class="ph"><div class="t">▦ ${esc(z.name)}</div><div class="s">A container. ${zoneItems(z).length} item${zoneItems(z).length === 1 ? '' : 's'}.</div></div>
+    <div class="card"><h4>Its items go</h4><div class="bd"><div class="vis">
+      ${vbtn('dir', 'row', z.dir, 'Side by side', pic([[8, 12], [8, 12], [8, 12]]))}${vbtn('dir', 'col', z.dir, 'One under the other', pic([[24, 4], [24, 4], [24, 4]], { col: 1 }))}</div>
+      <div class="vis">${row ? vbtn('align', 'start', z.align, 'Tops', pic([[6, 14], [6, 8], [6, 11]], { a: 'flex-start' })) + vbtn('align', 'center', z.align, 'Middles', pic([[6, 14], [6, 8], [6, 11]])) + vbtn('align', 'end', z.align, 'Bottoms', pic([[6, 14], [6, 8], [6, 11]], { a: 'flex-end' })) + vbtn('align', 'stretch', z.align, 'Same height', pic([[6, 18], [6, 18], [6, 18]]))
+            : vbtn('align', 'start', z.align, 'Left', pic([[26, 4], [16, 4], [20, 4]], { col: 1, a: 'flex-start' })) + vbtn('align', 'center', z.align, 'Centred', pic([[26, 4], [16, 4], [20, 4]], { col: 1 })) + vbtn('align', 'end', z.align, 'Right', pic([[26, 4], [16, 4], [20, 4]], { col: 1, a: 'flex-end' })) + vbtn('align', 'stretch', z.align, 'Full width', pic([[34, 4], [34, 4], [34, 4]], { col: 1 }))}</div>
+      ${row ? `<div class="vis">${vbtn('wrap', 'true', z.wrap, 'Wrap when tight', pic([[10, 5], [10, 5], [10, 5], [10, 5]], { wrap: 1 }))}${vbtn('wrap', 'false', z.wrap, 'Always one line', pic([[7, 10], [7, 10], [7, 10], [7, 10]]))}</div>` : ''}
+      <div class="row"><label>Space</label><div class="vis">${[0, 8, 12, 16, 24, 32].map((g) => `<button data-set="gap" data-v="${g}" class="${z.gap === g ? 'on' : ''}" style="min-width:0;padding:4px 7px">${g}</button>`).join('')}</div></div>
+      <span class="hint">Or drag the pink handles between items on the canvas.</span></div></div>
+    <div class="card"><h4>Its share of the width <span class="r">twelfths</span></h4><div class="bd">
+      ${['desktop', 'tablet', 'phone'].map((v) => `<div class="row"><label style="${v === vp ? 'color:var(--tx);font-weight:600' : ''}">${VP[v].label}</label><div class="vis" style="gap:3px">${fr(v)}</div></div>`).join('')}
+      <div class="row"><label>Rows</label><div class="vis">${[1, 2, 3].map((n) => `<button data-set="rows" data-v="${n}" class="${rowsAt(z, vp) === n ? 'on' : ''}" style="min-width:0;padding:4px 9px">${n}</button>`).join('')}</div></div>
+      <label class="row"><input type="checkbox" data-hide="phone" ${z.hide.phone ? 'checked' : ''}> Hide on phone</label></div></div>`;
+      }
+      if (it.type === 'line') return `<div class="ph"><div class="t">⇢ ${esc(it.name)}</div><div class="s">Items side by side inside their zone. They wrap together and never split from the zone.</div></div>
+    <div class="card"><h4>Space between</h4><div class="bd"><div class="vis">${[4, 8, 12, 16, 24].map((g) => `<button data-lgap="${g}" class="${it.gap === g ? 'on' : ''}" style="min-width:0;padding:4px 7px">${g}</button>`).join('')}</div><button class="btn" data-unline="${it.id}">Undo the line</button></div></div>`;
+      const zz = zoneOf(lineOf(it.id)?.id || it.id), row = zz?.dir === 'row';
+      return `<div class="ph"><div class="t">${esc(it.name)}</div><div class="s">${it.type}${zz ? ' · in ' + esc(zz.name) : ' · free in the sketch'}</div></div>
+    ${zz && flowView() ? `<div class="card"><h4>Put it</h4><div class="bd"><div class="vis">
+      ${['start', 'middle', 'end'].map((s) => `<button data-slot="${s}" class="${slotOf(zz, lineOf(it.id)?.id || it.id) === s ? 'on' : ''}">${pic(s === 'start' ? [[8, 10]] : [[8, 10]], { j: s === 'start' ? 'flex-start' : s === 'middle' ? 'center' : 'flex-end', col: !row })}${row ? { start: 'Left', middle: 'Middle', end: 'Right' }[s] : { start: 'Top', middle: 'Middle', end: 'Bottom' }[s]}</button>`).join('')}</div></div></div>` : ''}
+    ${zz && flowView() && !['button', 'link', 'icon'].includes(it.type) ? `<div class="card"><h4>Width</h4><div class="bd"><div class="vis">${vbtn('fill', 'false', !!it.fill, 'As drawn, at most', pic([[14, 10]]))}${vbtn('fill', 'true', !!it.fill, 'Fill the space', pic([[36, 10]]))}</div></div></div>` : ''}
+    ${!flowView() ? `<div class="card"><h4>Position <span class="r">sketch only</span></h4><div class="bd hint">${Math.round(it.x)}, ${Math.round(it.y)} · ${Math.round(it.w)} × ${Math.round(it.h)}</div></div>` : ''}`;
+    }
+    $('right').addEventListener('click', (e) => {
+      const t = e.target.closest('button'); if (!t) return;
+      if (t.dataset.tab) { S.tab = t.dataset.tab; return renderRight(); }
+      const z = S.zones.find((q) => q.id === S.sel), it = S.items[S.sel], vp = vpOf(frameW());
+      if (t.dataset.set && z) {
+        const k = t.dataset.set, v = t.dataset.v;
+        if (k === 'rows') return act('Rows', () => (vp === 'desktop' ? (z.rows.desktop = +v) : (z.rows[vp] = +v)));
+        return act({ dir: 'Direction', align: 'Line up', wrap: 'Wrap', gap: 'Space' }[k], () => (z[k] = k === 'gap' ? +v : k === 'wrap' ? v === 'true' : v));
+      }
+      if (t.dataset.set === 'fill' && it) return act('Width', () => (it.fill = t.dataset.v === 'true' || null));
+      if (t.dataset.span && z) return act('Share on ' + VP[t.dataset.span].label, () => (z.cols[t.dataset.span] = +t.dataset.v));
+      if (t.dataset.lgap && it) return act('Space', () => (it.gap = +t.dataset.lgap));
+      if (t.dataset.unline) return act('Undo the line', () => { const L = S.items[t.dataset.unline], zz = zoneOf(L.id), s = slotOf(zz, L.id); zz.slots[s].splice(zz.slots[s].indexOf(L.id), 1, ...L.kids); delete S.items[L.id]; S.sel = null; });
+      if (t.dataset.slot && it) { const host = lineOf(it.id) ? it.id : it.id, zz = zoneOf(lineOf(it.id)?.id || it.id); return act('Put it ' + t.dataset.slot, () => applyMove(lineOf(it.id) ? lineOf(it.id).id : host, { kind: 'slot', z: zz.id, slot: t.dataset.slot, index: 99 })); }
+    });
+    $('right').addEventListener('change', (e) => { const z = S.zones.find((q) => q.id === S.sel); if (e.target.dataset.hide && z) act('Hide on phone', () => (z.hide.phone = e.target.checked)); });
+
+    /* ========== 6. steps ========== */
+    function goStep(i) {
+      const ss = steps(); i = Math.max(0, Math.min(ss.length - 1, i));
+      const from = stepName(); S.step = i; const to = stepName();
+      if (from === 'draw' && to !== 'draw' && S.variant === 'A') {
+        if (!S.zonesBuilt) { S.zones = zonesFromGroups(groupsBySketch()); linesInStacks(); S.zonesBuilt = true; toast('The engine drew zones from your sketch. Reshape them freely.'); }
+        else adoptLoose();
+      }
+      if (from === 'pair' && to !== 'draw' && to !== 'pair') { S.zones = zonesFromGroups(groupsByLinks()); linesInStacks(); toast('Each group became a zone'); }
+      if (S.variant === 'B' && from === 'draw' && to !== 'pair' && to !== 'draw') { S.zones = zonesFromGroups(groupsByLinks()); linesInStacks(); }
+      if (to === 'fit' && from !== 'fit') S.width = 960;
+      S.sel = null; render();
+    }
+    $('top').addEventListener('click', (e) => {
+      const t = e.target.closest('button'); if (!t) return;
+      if (t.dataset.step) goStep(+t.dataset.step);
+      if (t.id === 'nextS') goStep(S.step + 1); if (t.id === 'back') goStep(S.step - 1);
+      if (t.id === 'undo') undo(); if (t.id === 'redo') redo();
+    });
+
+    /* ========== 7. pointer ========== */
+    const inFrame = (cx, cy) => { const r = $('frame').getBoundingClientRect(); return { x: (cx - r.left) / SC, y: (cy - r.top) / SC, inside: cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom }; };
+    function drag(onMove, onUp) { const m = (e) => onMove(e), u = (e) => { removeEventListener('pointermove', m); removeEventListener('pointerup', u); onUp && onUp(e); }; addEventListener('pointermove', m); addEventListener('pointerup', u); }
+    // sketch snapping: 8px grid, edges and centres of the other items and the frame
+    function snapSketch(b, skip) {
+      const xs = [0, 480, 960, 40, 920], ys = [0, S.sketchH / 2];
+      for (const o of Object.values(S.items)) { if (o.type === 'line' || o.id === skip) continue; xs.push(o.x, o.x + o.w / 2, o.x + o.w); ys.push(o.y, o.y + o.h / 2, o.y + o.h); }
+      const g = [];
+      const best = (vals, cands) => { let r = null; for (const [k, v] of vals) for (const c of cands) if (Math.abs(c - v) < 6 && (!r || Math.abs(c - v) < Math.abs(r.d))) r = { d: c - v, c }; return r; };
+      const bx = best([['l', b.x], ['c', b.x + b.w / 2], ['r', b.x + b.w]], xs), by = best([['t', b.y], ['m', b.y + b.h / 2], ['b', b.y + b.h]], ys);
+      b.x = bx ? b.x + bx.d : Math.round(b.x / 8) * 8; b.y = by ? b.y + by.d : Math.round(b.y / 8) * 8;
+      if (bx) g.push(`left:${bx.c}px;top:0;width:1px;height:100%`); if (by) g.push(`left:0;top:${by.c}px;width:100%;height:1px`);
+      return g;
+    }
+    function showGuides(g) { document.querySelectorAll('#frame .guide').forEach((e) => e.remove()); g.forEach((s) => $('frame').insertAdjacentHTML('beforeend', `<div class="guide" style="${s}"></div>`)); }
+    $('stage').addEventListener('pointerdown', (e) => {
+      const t = e.target, sn = stepName();
+      if (t.closest('[data-pair]')) { const [a, b] = t.closest('[data-pair]').dataset.pair.split('|'); return act(linked(a, b) ? 'Separate' : 'Keep together', () => { if (linked(a, b)) S.links = S.links.filter(([x, y]) => !((x === a && y === b) || (x === b && y === a))); else S.links.push([a, b]); }); }
+      if (t.closest('[data-vp]')) { S.width = VP[t.closest('[data-vp]').dataset.vp].w; return flipRender(); }
+      if (t.closest('[data-wgrip]')) return widthDrag(e);
+      if (t.closest('[data-zact]')) return zoneAct(t.closest('[data-zact]').dataset.zact, t.closest('[data-ztag]').dataset.ztag);
+      if (t.closest('[data-zgrip]')) return spanDrag(e, t.closest('[data-zgrip]').dataset.zgrip, 'cols');
+      if (t.closest('[data-zgripb]')) return spanDrag(e, t.closest('[data-zgripb]').dataset.zgripb, 'rows');
+      if (t.closest('[data-ztag]')) return zoneReorder(e, t.closest('[data-ztag]').dataset.ztag);
+      if (t.closest('[data-gap]')) return gapDrag(e, t.closest('[data-gap]'));
+      if (t.closest('.hdl')) return resizeDrag(e, t.closest('.hdl').dataset.h);
+      if (!flowView()) {
+        const el = t.closest('[data-it]');
+        if (el && !el.isContentEditable) { S.sel = el.dataset.it; render(); return moveDrag(e, S.sel); }
+        if (!el) { S.sel = null; render(); }
+        return;
+      }
+      if (sn === 'zones') { const ze = t.closest('[data-z]'); S.sel = ze ? ze.dataset.z : null; return render(); }
+      const fl = t.closest('[data-i]');
+      if (fl) return placeDrag(e, fl.dataset.i, false);
+      const zs = t.closest('[data-zsel]') || t.closest('[data-z]'); S.sel = zs ? zs.dataset.zsel || zs.dataset.z : null; render();
+    });
+    $('stage').addEventListener('dblclick', (e) => {
+      const el = e.target.closest('.frame, #frame.sketch [data-it]') || e.target.closest('#frame.sketch [data-it]'); if (!el || !el.dataset.it) return;
+      const it = S.items[el.dataset.it]; if (!it.text) return;
+      const before = snap(); el.contentEditable = 'true'; el.focus(); document.getSelection().selectAllChildren(el);
+      el.addEventListener('blur', () => { const v = el.textContent.trim(); if (v && v !== it.text) { it.text = v; PAST.push({ s: before, label: 'Edit text' }); } render(); }, { once: true });
+      el.addEventListener('keydown', (k) => { k.stopPropagation(); if (k.key === 'Enter') { k.preventDefault(); el.blur(); } });
+    });
+    function moveDrag(e, id) {
+      const it = S.items[id], p0 = inFrame(e.clientX, e.clientY), o = { x: it.x, y: it.y }, before = snap(); let moved = false;
+      drag((ev) => {
+        const p = inFrame(ev.clientX, ev.clientY); if (!moved && Math.hypot(p.x - p0.x, p.y - p0.y) < 3) return; moved = true;
+        const b = { x: o.x + p.x - p0.x, y: o.y + p.y - p0.y, w: it.w, h: it.h }; const g = ev.altKey ? [] : snapSketch(b, id);
+        it.x = Math.round(b.x); it.y = Math.round(b.y);
+        const el = document.querySelector(`[data-it="${id}"]`); el.style.left = it.x + 'px'; el.style.top = it.y + 'px';
+        document.querySelectorAll('#frame .hdl,#frame .chip,#frame .group').forEach((x) => x.remove()); showGuides(g);
+      }, () => { if (moved) { PAST.push({ s: before, label: 'Move ' + it.name }); FUT.length = 0; } render(); });
+    }
+    function resizeDrag(e, h) {
+      const it = S.items[S.sel], p0 = inFrame(e.clientX, e.clientY), o = { ...it }, before = snap(), ratio = o.w / o.h;
+      drag((ev) => {
+        const p = inFrame(ev.clientX, ev.clientY), dx = p.x - p0.x, dy = p.y - p0.y;
+        if (h.includes('e')) it.w = Math.max(24, Math.round((o.w + dx) / 4) * 4);
+        if (h.includes('w')) { it.w = Math.max(24, Math.round((o.w - dx) / 4) * 4); it.x = o.x + o.w - it.w; }
+        if (h.includes('s')) it.h = Math.max(16, Math.round((o.h + dy) / 4) * 4);
+        if (h === 'se' && it.type === 'image' && !ev.shiftKey) it.h = Math.round(it.w / ratio);
+        renderFrame();
+      }, () => { PAST.push({ s: before, label: 'Resize ' + it.name }); FUT.length = 0; render(); });
+    }
+    // ---- library: the drop is shown before you let go
+    $('left').addEventListener('pointerdown', (e) => {
+      const tp = e.target.closest('[data-tpl]'); if (tp) return act('Template', () => applyTemplate(tp.dataset.tpl, false));
+      const tr = e.target.closest('[data-sel]'); if (tr) { S.sel = tr.dataset.sel; return render(); }
+      const li = e.target.closest('[data-kind]'); if (!li) return;
+      e.preventDefault();
+      const kind = li.dataset.kind, g = $('ghost'); g.textContent = li.textContent.trim();
+      if (flowView()) {
+        // a real item, not yet anywhere: the preview places it where it would land
+        const it = mkItem(kind, { name: DEF[kind] ? li.textContent.trim() : kind });
+        return placeDrag(e, it.id, true);
+      }
+      const d = DEF[kind];
+      drag((ev) => {
+        g.style.display = 'block'; g.style.left = ev.clientX + 12 + 'px'; g.style.top = ev.clientY + 12 + 'px';
+        document.querySelectorAll('#frame .ghostbox').forEach((x) => x.remove());
+        const p = inFrame(ev.clientX, ev.clientY); if (!p.inside) return showGuides([]);
+        const b = { x: p.x - d.w / 2, y: p.y - d.h / 2, w: d.w, h: d.h }; const gd = snapSketch(b, null); showGuides(gd);
+        $('frame').insertAdjacentHTML('beforeend', `<div class="ghostbox" style="left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px">${esc(li.textContent.trim())} · ${d.w}×${d.h}</div>`);
+      }, (ev) => {
+        g.style.display = 'none'; const p = inFrame(ev.clientX, ev.clientY);
+        if (!p.inside) return render();
+        act('Add ' + kind, () => { const b = { x: p.x - d.w / 2, y: p.y - d.h / 2, w: d.w, h: d.h }; snapSketch(b, null); const it = mkItem(kind, { x: Math.round(b.x), y: Math.round(b.y) }); S.sel = it.id; });
+      });
+    });
+    // ---- place: wells (left · middle · right), a live reflow under the cursor, then drop
+    function targetAt(cx, cy, id) {
+      const hit = document.elementsFromPoint(cx, cy);
+      const ze = hit.map((h) => h.closest && h.closest('#frame [data-z]')).find(Boolean); if (!ze) return null;
+      const z = S.zones.find((q) => q.id === ze.dataset.z), row = z.dir === 'row', r = rel(ze), p = inFrame(cx, cy);
+      // beside an item in a stack, or into a line
+      const over = hit.map((h) => h.closest && h.closest('#frame [data-i]')).find((x) => x && x.dataset.i !== id && !x.classList.contains('pv'));
+      if (over) {
+        const oi = S.items[over.dataset.i], L = oi.type === 'line' ? oi : lineOf(oi.id), ro = rel(over);
+        if (L && L.id !== id) { const kids = L.kids.filter((k) => k !== id); let idx = kids.length; kids.forEach((k, j) => { const e = $('frame').querySelector(`[data-i="${k}"]`); if (e && p.x < rel(e).x + rel(e).w / 2 && idx === kids.length) idx = j; }); return { kind: 'line', line: L.id, index: idx, z: z.id, label: `in ${L.name}, position ${idx + 1}` }; }
+        if (!row && oi.type !== 'line') { const f = (p.x - ro.x) / ro.w; if (f < 0.25 || f > 0.75) return { kind: 'beside', ref: oi.id, side: f < 0.25 ? 'before' : 'after', z: z.id, label: `side by side with ${oi.name}` }; }
+      }
+      const t = row ? (p.x - r.x) / r.w : (p.y - r.y) / r.h;
+      const slot = t < 1 / 3 ? 'start' : t > 2 / 3 ? 'end' : 'middle';
+      const list = z.slots[slot].filter((k) => k !== id); let index = list.length;
+      for (let j = 0; j < list.length; j++) { const e = $('frame').querySelector(`[data-i="${list[j]}"]`); if (!e) continue; const q = rel(e); if ((row ? p.x < q.x + q.w / 2 : p.y < q.y + q.h / 2)) { index = j; break; } }
+      const word = row ? { start: 'left', middle: 'middle', end: 'right' } : { start: 'top', middle: 'middle', end: 'bottom' };
+      return { kind: 'slot', z: z.id, slot, index, label: `${z.name} · ${word[slot]}${list.length ? ', position ' + (index + 1) : ''}` };
+    }
+    function drawWells(t) {
+      if (!t) return;
+      const ze = $('frame').querySelector(`[data-z="${t.z}"]`); if (!ze) return;
+      const z = S.zones.find((q) => q.id === t.z), row = z.dir === 'row', r = rel(ze);
+      const word = row ? { start: 'Left', middle: 'Middle', end: 'Right' } : { start: 'Top', middle: 'Middle', end: 'Bottom' };
+      ['start', 'middle', 'end'].forEach((s, i) => {
+        const b = row ? { x: r.x + (r.w / 3) * i, y: r.y - 6, w: r.w / 3, h: r.h + 12 } : { x: r.x - 6, y: r.y + (r.h / 3) * i, w: r.w + 12, h: r.h / 3 };
+        $('frame').insertAdjacentHTML('beforeend', `<div class="well ${t.kind === 'slot' && t.slot === s ? 'on' : ''}" style="left:${b.x + 2}px;top:${b.y}px;width:${b.w - 4}px;height:${b.h}px">${word[s]}</div>`);
+      });
+    }
+    function placeDrag(e, id, isNew) {
+      const g = $('ghost'), before = snap(), sx = e.clientX, sy = e.clientY; let moved = false, cur = null, key = '';
+      const preview = (t) => {
+        const k = JSON.stringify(t); if (k === key) return; key = k;
+        const keep = snap();
+        if (t) applyMove(id, t); else if (isNew) detachItem(id);
+        renderFrame({ mark: { [id]: t ? 'pv' : 'away' } });
+        restore(keep);
+        drawWells(t);
+      };
+      drag((ev) => {
+        if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return; moved = true;
+        let t = targetAt(ev.clientX, ev.clientY, id);
+        // the preview moves things under the cursor: keep the last target while the cursor stays near its zone (no flicker)
+        if (!t && cur) { const ze = $("frame").querySelector(`[data-z="${cur.z}"]`); if (ze) { const r = ze.getBoundingClientRect(), m = 28; if (ev.clientX > r.left - m && ev.clientX < r.right + m && ev.clientY > r.top - m && ev.clientY < r.bottom + m) t = cur; } }
+        cur = t;
+        g.style.display = 'block'; g.style.left = ev.clientX + 14 + 'px'; g.style.top = ev.clientY + 14 + 'px';
+        g.textContent = (S.items[id].name) + (t ? ' → ' + t.label : isNew ? ' · drop on a zone' : ' · back where it was');
+        preview(t);
+      }, () => {
+        g.style.display = 'none';
+        if (!moved) { if (isNew) delete S.items[id]; else S.sel = id; return render(); }
+        if (cur) { applyMove(id, cur); PAST.push({ s: isNew ? JSON.stringify({ ...JSON.parse(before), items: Object.fromEntries(Object.entries(JSON.parse(before).items).filter(([k]) => k !== id)) }) : before, label: (isNew ? 'Add ' : 'Move ') + S.items[id].name }); FUT.length = 0; S.sel = id; }
+        else if (isNew) delete S.items[id];
+        render();
+      });
+    }
+    // ---- zone tiles: share, rows, split, merge, reorder
+    function spanDrag(e, zid, what) {
+      e.stopPropagation();
+      const z = S.zones.find((q) => q.id === zid), before = snap(), vp = stepName() === 'fit' ? vpOf(frameW()) : 'desktop';
+      const ze = $('frame').querySelector(`[data-z="${zid}"]`), r = rel(ze), grid = rel($('frame').querySelector('.hero__grid'));
+      const colW = (grid.w - 80 - 11 * 24) / 12;
+      drag((ev) => {
+        const p = inFrame(ev.clientX, ev.clientY);
+        if (what === 'cols') { const n = Math.max(1, Math.min(12, Math.round((p.x - r.x + 24) / (colW + 24)))); if (n !== colsAt(z, vp)) { z.cols[vp] = n; renderFrame(); } }
+        else { const n = Math.max(1, Math.min(4, Math.round((p.y - r.y) / Math.max(60, r.h / rowsAt(z, vp))))); if (n !== rowsAt(z, vp)) { z.rows[vp] = n; renderFrame(); } }
+      }, () => { PAST.push({ s: before, label: what === 'cols' ? 'Share' : 'Rows' }); FUT.length = 0; render(); });
+    }
+    function zoneAct(a, zid) {
+      const i = S.zones.findIndex((z) => z.id === zid), z = S.zones[i];
+      if (a === 'split') act('Split ' + z.name, () => { const c = z.cols.desktop, n = mkZone({ name: z.name + ' 2', dir: z.dir, align: z.align, gap: z.gap, cols: { desktop: Math.max(1, Math.floor(c / 2)), tablet: null, phone: z.cols.phone }, rows: { ...z.rows } }); z.cols.desktop = Math.max(1, c - n.cols.desktop); n.slots.start = [...z.slots.middle, ...z.slots.end]; z.slots.middle = []; z.slots.end = []; S.zones.splice(i + 1, 0, n); });
+      if (a === 'merge') act('Merge', () => { const n = S.zones[i + 1]; z.slots.end.push(...zoneItems(n)); z.cols.desktop = Math.min(12, z.cols.desktop + n.cols.desktop); S.zones.splice(i + 1, 1); });
+      if (a === 'del') act('Remove zone', () => { const n = S.zones[i + 1] || S.zones[i - 1]; if (n) n.slots.start.push(...zoneItems(z)); else Object.values(S.items).forEach(() => 0); S.zones.splice(i, 1); });
+    }
+    function zoneReorder(e, zid) {
+      const sx = e.clientX; let moved = false, to = null;
+      drag((ev) => {
+        if (!moved && Math.abs(ev.clientX - sx) < 5) return; moved = true;
+        document.querySelectorAll('#frame .dropbar').forEach((x) => x.remove());
+        const ze = document.elementsFromPoint(ev.clientX, ev.clientY).map((h) => h.closest && h.closest('#frame [data-z]')).find(Boolean); if (!ze) return;
+        const r = rel(ze), p = inFrame(ev.clientX, ev.clientY), after = p.x > r.x + r.w / 2;
+        to = { z: ze.dataset.z, after };
+        $('frame').insertAdjacentHTML('beforeend', `<div class="dropbar" style="left:${after ? r.x + r.w + 10 : r.x - 14}px;top:${r.y}px;height:${r.h}px"></div>`);
+      }, () => {
+        if (!moved) { S.sel = zid; return render(); }
+        if (!to || to.z === zid) return render();
+        act('Reorder zones', () => { const z = S.zones.find((q) => q.id === zid); S.zones.splice(S.zones.indexOf(z), 1); const k = S.zones.findIndex((q) => q.id === to.z); S.zones.splice(k + (to.after ? 1 : 0), 0, z); });
+      });
+    }
+    function gapDrag(e, el) {
+      e.stopPropagation();
+      const owner = el.dataset.gap, dir = el.dataset.dir, o = S.zones.find((z) => z.id === owner) || S.items[owner], g0 = o.gap, s0 = dir === 'row' ? e.clientX : e.clientY, before = snap();
+      drag((ev) => { const d = ((dir === 'row' ? ev.clientX : ev.clientY) - s0) / SC; const g = snapTok(Math.max(0, g0 + d)); if (g !== o.gap) { o.gap = g; renderFrame(); } },
+        () => { if (o.gap !== g0) { PAST.push({ s: before, label: 'Space ' + o.gap }); FUT.length = 0; } render(); });
+    }
+    function widthDrag(e) {
+      const s0 = e.clientX, w0 = S.width;
+      drag((ev) => { S.width = Math.max(320, Math.min(1200, Math.round(w0 + (ev.clientX - s0) / SC))); renderFrame(); renderTop(); }, () => render());
+    }
+    function flipRender() {
+      const pos = new Map(); document.querySelectorAll('#frame [data-i]').forEach((el) => pos.set(el.dataset.i, el.getBoundingClientRect()));
+      render();
+      document.querySelectorAll('#frame [data-i]').forEach((el) => { const a = pos.get(el.dataset.i); if (!a) return; const b = el.getBoundingClientRect(); const dx = (a.left - b.left) / SC, dy = (a.top - b.top) / SC; if (Math.abs(dx) + Math.abs(dy) > 1) el.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], { duration: 360, easing: 'cubic-bezier(.2,.75,.2,1)' }); });
+    }
+
+    /* ========== 8. keys, start, sims ========== */
+    addEventListener('keydown', (e) => {
+      if (e.target.closest('input,[contenteditable=true]')) return;
+      const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
+      if (mod && k === 'z') { e.preventDefault(); return e.shiftKey ? redo() : undo(); }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && S.items[S.sel]) { e.preventDefault(); const id = S.sel; return act('Delete', () => { detachItem(id); (S.items[id].kids || []).forEach((c) => delete S.items[c]); delete S.items[id]; S.links = S.links.filter((l) => !l.includes(id)); S.sel = null; }); }
+      if (e.key === 'Escape') { const it = S.items[S.sel]; S.sel = it ? (lineOf(it.id)?.id || zoneOf(it.id)?.id || null) : null; return render(); }
+      if (!S.sel && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) cycle(e.key === 'ArrowLeft' ? -1 : 1);
+    });
+    function cycle(by) {
+      const ks = Object.keys(VARIANTS); S.variant = ks[(ks.indexOf(S.variant) + by + ks.length) % ks.length];
+      const u = new URL(location.href); u.searchParams.set('variant', S.variant); u.searchParams.delete('step'); history.replaceState(null, '', u);
+      start(0);
+    }
+    $('prev').onclick = () => cycle(-1); $('next').onclick = () => cycle(1);
+    addEventListener('resize', () => renderFrame());
+    function start(step) {
+      S.items = {}; S.zones = []; S.links = []; S.sel = null; S.zonesBuilt = false; S.step = 0; PAST.length = 0; FUT.length = 0;
+      seed(); $('vlabel').textContent = VARIANTS[S.variant];
+      render();
+      for (let i = 0; i < step; i++) goStep(S.step + 1);
+    }
+    start(+(P.get('step') || 0));
+    if (P.get('vp')) { S.width = VP[P.get('vp')].w; render(); }
+
+    function sims() {
+      const sim = P.get('sim'), d = S.ids;
+      const fire = (el, type, x, y) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1 }));
+      const at = (el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+      if (sim === 'pair') { S.links = [[d.l1, d.l2], [d.l2, d.l3], [d.l3, d.cta], [d.logo, d.l1], [d.h, d.p], [d.p, d.b1], [d.b1, d.b2]]; render(); }
+      if (sim === 'dragdraw') { const li = document.querySelector('[data-kind="button"]'); const a = at(li); fire(li, 'pointerdown', a.x, a.y); const f = $('frame').getBoundingClientRect(); fire(window, 'pointermove', f.left + 300 * SC, f.top + 430 * SC); fire(window, 'pointermove', f.left + 302 * SC, f.top + 428 * SC); }
+      if (sim === 'dragplace') { const el = $('frame').querySelector(`[data-i="${d.b2}"]`); const a = at(el); fire(el, 'pointerdown', a.x, a.y); const ze = $('frame').querySelector('[data-z]:nth-child(3)') || $('frame').querySelectorAll('[data-z]')[2]; const r = ze.getBoundingClientRect(); fire(window, 'pointermove', r.left + r.width * 0.85, r.top + r.height * 0.7); fire(window, 'pointermove', r.left + r.width * 0.86, r.top + r.height * 0.72); }
+      if (sim === 'dragplace' && !P.get('shot')) { $('out').textContent = 'RESULTS:' + JSON.stringify({ g: $('ghost').textContent }) + ':END'; return; }
+      if (sim === 'zones') { S.sel = S.zones[1]?.id; render(); }
+      if (sim === 'fit') { S.width = 375; S.sel = S.zones[1]?.id; render(); }
+      if (sim === 'code') { S.tab = 'code'; render(); }
+      if (sim === 'selftest') {
+        const R = [], ok = (n, c) => R.push((c ? 'ok ' : 'FAIL ') + n);
+        goStep(1); ok('zones proposed', S.zones.length >= 3); const hd = S.zones.find((z) => z.name === 'Header'); ok('header start/end', hd && hd.slots.start.includes(d.logo) && hd.slots.end.includes(d.cta));
+        ok('buttons became a line', Object.values(S.items).some((i) => i.type === 'line' && i.kids.includes(d.b1) && i.kids.includes(d.b2)));
+        goStep(2); applyMove(d.cta, { kind: 'slot', z: hd.id, slot: 'middle', index: 0 }); ok('middle uses a grid', /1fr auto 1fr/.test(build({ clean: true }).css.join('')));
+        applyMove(d.cta, { kind: 'slot', z: hd.id, slot: 'end', index: 9 }); ok('end uses auto margin', /margin-inline-start: auto/.test(build({ clean: true }).css.join('')));
+        const cp = S.zones.find((z) => z.name === 'Copy'); cp.cols.phone = 12; S.zones.find((z) => z.name === 'Media').cols.phone = 9;
+        ok('phone rule', /@container \(max-width: 480px\)[\s\S]*span 9/.test(build({ clean: true }).css.join('\n')));
+        const L = lineOf(d.b1); applyMove(d.b2, { kind: 'slot', z: cp.id, slot: 'start', index: 0 }); ok('line unwraps at one', !S.items[L.id]);
+        applyMove(d.b2, { kind: 'beside', ref: d.b1, side: 'after', z: cp.id }); ok('beside makes a line', !!lineOf(d.b1) && lineOf(d.b1).kids.join() === [d.b1, d.b2].join());
+        $('out').textContent = 'RESULTS:' + JSON.stringify(R) + ':END'; return;
+      }
+      if (P.get('shot') && !POINTER_SIMS.includes(sim)) setTimeout(() => ($('out').textContent = 'RESULTS:{"ok":true}:END'), 500);
+    }
+    // screenshots: the page reports done first, then the shot tool resizes to 1440; pointer sims run at that size
+    const POINTER_SIMS = ['dragdraw', 'dragplace'];
+    if (P.get('shot') && POINTER_SIMS.includes(P.get('sim'))) {
+      $('out').textContent = 'RESULTS:{"ok":true}:END';
+      addEventListener('resize', function once() { if (innerWidth < 1400) return; removeEventListener('resize', once); setTimeout(sims, 30); });
+    } else sims();
+  </script>
+</body>
+
+</html>

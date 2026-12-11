@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="en">
+
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -43,7 +44,11 @@
       --heo-font: 'Inter var', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
       --heo-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
     }
-    * { box-sizing: border-box; }
+
+    * {
+      box-sizing: border-box;
+    }
+
     body {
       margin: 0;
       min-height: 100vh;
@@ -51,6 +56,7 @@
       color: var(--heo-text);
       font: 12px var(--heo-font);
     }
+
     /* The page behind, and the dialog's backdrop (the large grid map's). */
     .page {
       position: fixed;
@@ -59,9 +65,24 @@
       color: #222;
       font: 14px system-ui;
     }
-    .page .tg { display: grid; grid-template-columns: repeat(3, 120px); gap: 8px; }
-    .page .tg div { padding: 18px; border-radius: 8px; background: #fff; box-shadow: 0 1px 2px #0002; }
-    .page .tg div.sel { outline: 2px solid var(--heo-accent); }
+
+    .page .tg {
+      display: grid;
+      grid-template-columns: repeat(3, 120px);
+      gap: 8px;
+    }
+
+    .page .tg div {
+      padding: 18px;
+      border-radius: 8px;
+      background: #fff;
+      box-shadow: 0 1px 2px #0002;
+    }
+
+    .page .tg div.sel {
+      outline: 2px solid var(--heo-accent);
+    }
+
     .backdrop {
       position: fixed;
       inset: 0;
@@ -72,6 +93,7 @@
       backdrop-filter: blur(3px);
       overflow: auto;
     }
+
     .case {
       position: fixed;
       top: 14px;
@@ -85,6 +107,7 @@
       background: #111;
       box-shadow: 0 4px 14px #0006;
     }
+
     .case button {
       height: 26px;
       padding: 0 12px;
@@ -95,7 +118,11 @@
       font: 11px var(--heo-font);
       cursor: pointer;
     }
-    .case button[aria-pressed='true'] { background: #fff; color: #111; }
+
+    .case button[aria-pressed='true'] {
+      background: #fff;
+      color: #111;
+    }
 
     /* ---- HEO dialog shell (the large map's dialog.modal) ---- */
     .dlg {
@@ -108,7 +135,8 @@
       box-shadow: var(--heo-shadow-lg);
       overflow: hidden;
     }
-    .dlg > header {
+
+    .dlg>header {
       display: flex;
       align-items: center;
       gap: 8px;
@@ -116,10 +144,29 @@
       border-bottom: 1px solid var(--heo-line);
       font-size: 12px;
     }
-    .dlg > header .title { flex: 1 1 auto; min-width: 0; font-weight: 600; }
-    .dlg > header .title .sub { display: block; margin-top: 2px; color: var(--heo-text-dim); font-weight: 400; font-size: 11px; }
-    .dlg .body { display: grid; gap: 12px; padding: 13px; overflow: auto; }
-    .dlg > footer {
+
+    .dlg>header .title {
+      flex: 1 1 auto;
+      min-width: 0;
+      font-weight: 600;
+    }
+
+    .dlg>header .title .sub {
+      display: block;
+      margin-top: 2px;
+      color: var(--heo-text-dim);
+      font-weight: 400;
+      font-size: 11px;
+    }
+
+    .dlg .body {
+      display: grid;
+      gap: 12px;
+      padding: 13px;
+      overflow: auto;
+    }
+
+    .dlg>footer {
       display: flex;
       align-items: center;
       gap: 8px;
@@ -127,160 +174,537 @@
       border-top: 1px solid var(--heo-line);
       background: var(--heo-sunken);
     }
-    .dlg > footer .grow { flex: 1 1 auto; }
-    code, .mono { font-family: var(--heo-mono); font-size: 11px; }
+
+    .dlg>footer .grow {
+      flex: 1 1 auto;
+    }
+
+    code,
+    .mono {
+      font-family: var(--heo-mono);
+      font-size: 11px;
+    }
+
     .icon-btn {
-      display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0;
-      border: 0; border-radius: 5px; background: transparent; color: var(--heo-text-dim); cursor: pointer;
+      display: inline-grid;
+      place-items: center;
+      width: 22px;
+      height: 22px;
+      padding: 0;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--heo-text-dim);
+      cursor: pointer;
     }
-    .icon-btn:hover { background: var(--heo-hover); color: var(--heo-text); }
+
+    .icon-btn:hover {
+      background: var(--heo-hover);
+      color: var(--heo-text);
+    }
+
     .btn {
-      height: 28px; padding: 0 12px; border: 1px solid var(--heo-line-strong); border-radius: var(--heo-r-sm);
-      background: var(--heo-raised); color: var(--heo-text); font: 12px var(--heo-font); cursor: pointer;
+      height: 28px;
+      padding: 0 12px;
+      border: 1px solid var(--heo-line-strong);
+      border-radius: var(--heo-r-sm);
+      background: var(--heo-raised);
+      color: var(--heo-text);
+      font: 12px var(--heo-font);
+      cursor: pointer;
     }
-    .btn.primary { border-color: transparent; background: var(--heo-accent); color: var(--heo-accent-ink); font-weight: 600; }
-    .btn:disabled { border-style: dashed; background: transparent; color: var(--heo-text-dim); cursor: not-allowed; }
-    .check { display: inline-flex; align-items: center; gap: 6px; color: var(--heo-text-dim); font-size: 11px; cursor: pointer; }
-    .check input { accent-color: var(--heo-accent); margin: 0; }
+
+    .btn.primary {
+      border-color: transparent;
+      background: var(--heo-accent);
+      color: var(--heo-accent-ink);
+      font-weight: 600;
+    }
+
+    .btn:disabled {
+      border-style: dashed;
+      background: transparent;
+      color: var(--heo-text-dim);
+      cursor: not-allowed;
+    }
+
+    .check {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--heo-text-dim);
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .check input {
+      accent-color: var(--heo-accent);
+      margin: 0;
+    }
+
     .lab {
-      margin: 0 0 6px; color: var(--heo-text-dim); font-size: 9.5px; font-weight: 600;
-      letter-spacing: 0.04em; text-transform: uppercase; display: flex; justify-content: space-between;
+      margin: 0 0 6px;
+      color: var(--heo-text-dim);
+      font-size: 9.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      display: flex;
+      justify-content: space-between;
     }
-    .hint { margin: 0; color: var(--heo-text-faint); font-size: 10.5px; line-height: 1.45; }
+
+    .hint {
+      margin: 0;
+      color: var(--heo-text-faint);
+      font-size: 10.5px;
+      line-height: 1.45;
+    }
 
     /* The change being placed: the elements and what each gets. */
     .what {
-      display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center;
-      padding: 8px 10px; border-radius: var(--heo-r-sm); background: var(--heo-sunken);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 6px;
+      align-items: center;
+      padding: 8px 10px;
+      border-radius: var(--heo-r-sm);
+      background: var(--heo-sunken);
       box-shadow: inset 0 0 0 1px var(--heo-line);
     }
+
     .what .el {
-      display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px;
-      border-radius: 99px; background: var(--heo-raised); box-shadow: inset 0 0 0 1px var(--heo-line);
-      font-family: var(--heo-mono); font-size: 10.5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 99px;
+      background: var(--heo-raised);
+      box-shadow: inset 0 0 0 1px var(--heo-line);
+      font-family: var(--heo-mono);
+      font-size: 10.5px;
     }
-    .what .el i { font-style: normal; color: var(--heo-accent-text); }
+
+    .what .el i {
+      font-style: normal;
+      color: var(--heo-accent-text);
+    }
+
     .scope {
-      display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px;
-      border-radius: 99px; background: var(--heo-size-bg); color: var(--heo-size); font-size: 10.5px; font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 20px;
+      padding: 0 8px;
+      border-radius: 99px;
+      background: var(--heo-size-bg);
+      color: var(--heo-size);
+      font-size: 10.5px;
+      font-weight: 600;
     }
 
     /* ---- The ladder's look (ladder.ts), widened ---- */
     .uses {
-      flex: 0 0 auto; padding: 0 5px; border-radius: 99px; font: 600 9.5px var(--heo-mono); line-height: 15px;
+      flex: 0 0 auto;
+      padding: 0 5px;
+      border-radius: 99px;
+      font: 600 9.5px var(--heo-mono);
+      line-height: 15px;
     }
-    .uses.one { background: color-mix(in oklab, var(--heo-success) 20%, var(--heo-raised)); color: var(--heo-success); }
-    .uses.many { background: color-mix(in oklab, var(--heo-shared) 20%, var(--heo-raised)); color: var(--heo-shared); }
-    .uses.none { background: color-mix(in oklab, var(--heo-text-dim) 16%, var(--heo-raised)); color: var(--heo-text-dim); }
-    .ladder { display: grid; gap: 3px; }
+
+    .uses.one {
+      background: color-mix(in oklab, var(--heo-success) 20%, var(--heo-raised));
+      color: var(--heo-success);
+    }
+
+    .uses.many {
+      background: color-mix(in oklab, var(--heo-shared) 20%, var(--heo-raised));
+      color: var(--heo-shared);
+    }
+
+    .uses.none {
+      background: color-mix(in oklab, var(--heo-text-dim) 16%, var(--heo-raised));
+      color: var(--heo-text-dim);
+    }
+
+    .ladder {
+      display: grid;
+      gap: 3px;
+    }
+
     .lr {
-      display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 8px;
-      width: 100%; min-height: 34px; padding: 5px 9px; border: 0; border-radius: var(--heo-r-sm);
-      background: transparent; box-shadow: inset 0 0 0 1px var(--heo-line); color: var(--heo-text);
-      font: inherit; text-align: left; cursor: pointer;
+      display: grid;
+      grid-template-columns: 14px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      min-height: 34px;
+      padding: 5px 9px;
+      border: 0;
+      border-radius: var(--heo-r-sm);
+      background: transparent;
+      box-shadow: inset 0 0 0 1px var(--heo-line);
+      color: var(--heo-text);
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
     }
-    .lr:hover { background: var(--heo-hover); }
-    .lr .rd { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--heo-text-dim); }
+
+    .lr:hover {
+      background: var(--heo-hover);
+    }
+
+    .lr .rd {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      box-shadow: inset 0 0 0 1.5px var(--heo-text-dim);
+    }
+
     .lr[aria-checked='true'] {
-      border-radius: var(--heo-r-sm) var(--heo-r-sm) 0 0; background: var(--heo-accent-soft);
+      border-radius: var(--heo-r-sm) var(--heo-r-sm) 0 0;
+      background: var(--heo-accent-soft);
       box-shadow: inset 0 0 0 1px var(--heo-accent-line);
     }
-    .lr[aria-checked='true'] .rd { box-shadow: inset 0 0 0 3.5px var(--heo-accent-text); }
-    .lr[aria-disabled='true'] { cursor: not-allowed; opacity: 0.55; }
-    .lr[aria-disabled='true']:hover { background: transparent; }
-    .lr .nm { display: flex; align-items: center; gap: 6px; min-width: 0; font: 11px var(--heo-mono); }
-    .lr .nm .pl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .lr .nm .kind { color: var(--heo-text-dim); font: 10.5px var(--heo-font); }
-    .lr .on { display: flex; align-items: center; gap: 6px; color: var(--heo-text-dim); font-size: 10.5px; white-space: nowrap; }
-    .cover { display: inline-flex; gap: 2px; }
-    .cover b { width: 8px; height: 8px; border-radius: 2px; background: var(--heo-line-strong); }
-    .cover b.has { background: var(--heo-accent-text); }
+
+    .lr[aria-checked='true'] .rd {
+      box-shadow: inset 0 0 0 3.5px var(--heo-accent-text);
+    }
+
+    .lr[aria-disabled='true'] {
+      cursor: not-allowed;
+      opacity: 0.55;
+    }
+
+    .lr[aria-disabled='true']:hover {
+      background: transparent;
+    }
+
+    .lr .nm {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      font: 11px var(--heo-mono);
+    }
+
+    .lr .nm .pl {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .lr .nm .kind {
+      color: var(--heo-text-dim);
+      font: 10.5px var(--heo-font);
+    }
+
+    .lr .on {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--heo-text-dim);
+      font-size: 10.5px;
+      white-space: nowrap;
+    }
+
+    .cover {
+      display: inline-flex;
+      gap: 2px;
+    }
+
+    .cover b {
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      background: var(--heo-line-strong);
+    }
+
+    .cover b.has {
+      background: var(--heo-accent-text);
+    }
+
     .open {
-      display: grid; gap: 7px; margin: -3px 0 2px; padding: 8px 10px 9px 31px;
+      display: grid;
+      gap: 7px;
+      margin: -3px 0 2px;
+      padding: 8px 10px 9px 31px;
       border-radius: 0 0 var(--heo-r-sm) var(--heo-r-sm);
       background: color-mix(in oklab, var(--heo-accent) 9%, var(--heo-sunken));
       box-shadow: inset 0 0 0 1px var(--heo-accent-line);
     }
-    .res { margin: 0; color: var(--heo-text-dim); font-size: 10.5px; line-height: 1.5; }
-    .res .ok { color: var(--heo-success); }
-    .res .ko { color: var(--heo-warn); }
-    .res .sh { color: var(--heo-shared); }
-    .res b { color: var(--heo-text); font: 500 10.5px var(--heo-mono); }
-    .why { color: var(--heo-text-faint); font-size: 10.5px; }
-    .field {
-      display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px;
-      border: 1px solid var(--heo-line-strong); border-radius: var(--heo-r-sm); background: var(--heo-sunken);
-      font: 11px var(--heo-mono); color: var(--heo-text);
+
+    .res {
+      margin: 0;
+      color: var(--heo-text-dim);
+      font-size: 10.5px;
+      line-height: 1.5;
     }
-    .field .dot { color: var(--heo-accent-text); }
-    .field .ph { color: var(--heo-text-faint); }
-    .link { padding: 0; border: 0; background: none; color: var(--heo-accent-text); font: inherit; text-decoration: underline; cursor: pointer; }
+
+    .res .ok {
+      color: var(--heo-success);
+    }
+
+    .res .ko {
+      color: var(--heo-warn);
+    }
+
+    .res .sh {
+      color: var(--heo-shared);
+    }
+
+    .res b {
+      color: var(--heo-text);
+      font: 500 10.5px var(--heo-mono);
+    }
+
+    .why {
+      color: var(--heo-text-faint);
+      font-size: 10.5px;
+    }
+
+    .field {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 8px;
+      border: 1px solid var(--heo-line-strong);
+      border-radius: var(--heo-r-sm);
+      background: var(--heo-sunken);
+      font: 11px var(--heo-mono);
+      color: var(--heo-text);
+    }
+
+    .field .dot {
+      color: var(--heo-accent-text);
+    }
+
+    .field .ph {
+      color: var(--heo-text-faint);
+    }
+
+    .link {
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--heo-accent-text);
+      font: inherit;
+      text-decoration: underline;
+      cursor: pointer;
+    }
 
     /* ---- B: the per-element table ---- */
-    .two { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 14px; align-items: start; }
-    table.per { width: 100%; border-collapse: collapse; font-size: 11px; }
-    table.per th {
-      padding: 0 8px 6px; color: var(--heo-text-dim); font-size: 9.5px; font-weight: 600;
-      letter-spacing: 0.04em; text-align: left; text-transform: uppercase;
+    .two {
+      display: grid;
+      grid-template-columns: 300px minmax(0, 1fr);
+      gap: 14px;
+      align-items: start;
     }
-    table.per td { padding: 7px 8px; border-top: 1px solid var(--heo-line); vertical-align: top; }
-    table.per td.v { font-family: var(--heo-mono); }
-    table.per .old { color: var(--heo-text-faint); text-decoration: line-through; }
-    .tag { display: inline-block; padding: 0 6px; border-radius: 99px; font-size: 10px; line-height: 16px; white-space: nowrap; }
-    .tag.ok { background: color-mix(in oklab, var(--heo-success) 18%, transparent); color: var(--heo-success); }
-    .tag.ko { background: color-mix(in oklab, var(--heo-warn) 18%, transparent); color: var(--heo-warn); }
-    .tag.add { background: var(--heo-accent-soft); color: var(--heo-accent-text); }
+
+    table.per {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11px;
+    }
+
+    table.per th {
+      padding: 0 8px 6px;
+      color: var(--heo-text-dim);
+      font-size: 9.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-align: left;
+      text-transform: uppercase;
+    }
+
+    table.per td {
+      padding: 7px 8px;
+      border-top: 1px solid var(--heo-line);
+      vertical-align: top;
+    }
+
+    table.per td.v {
+      font-family: var(--heo-mono);
+    }
+
+    table.per .old {
+      color: var(--heo-text-faint);
+      text-decoration: line-through;
+    }
+
+    .tag {
+      display: inline-block;
+      padding: 0 6px;
+      border-radius: 99px;
+      font-size: 10px;
+      line-height: 16px;
+      white-space: nowrap;
+    }
+
+    .tag.ok {
+      background: color-mix(in oklab, var(--heo-success) 18%, transparent);
+      color: var(--heo-success);
+    }
+
+    .tag.ko {
+      background: color-mix(in oklab, var(--heo-warn) 18%, transparent);
+      color: var(--heo-warn);
+    }
+
+    .tag.add {
+      background: var(--heo-accent-soft);
+      color: var(--heo-accent-text);
+    }
+
     .others {
-      margin-top: 8px; padding: 8px 10px; border-radius: var(--heo-r-sm);
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: var(--heo-r-sm);
       background: color-mix(in oklab, var(--heo-shared) 9%, transparent);
       box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--heo-shared) 40%, transparent);
-      color: var(--heo-text); font-size: 11px; line-height: 1.45;
+      color: var(--heo-text);
+      font-size: 11px;
+      line-height: 1.45;
     }
 
     /* ---- C: three answers as tiles, then the one picked ---- */
-    .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .tiles {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+
     .tile {
-      display: grid; gap: 6px; align-content: start; min-height: 112px; padding: 11px;
-      border: 0; border-radius: var(--heo-r-md); background: var(--heo-raised);
-      box-shadow: inset 0 0 0 1px var(--heo-line); color: var(--heo-text); font: inherit; text-align: left; cursor: pointer;
+      display: grid;
+      gap: 6px;
+      align-content: start;
+      min-height: 112px;
+      padding: 11px;
+      border: 0;
+      border-radius: var(--heo-r-md);
+      background: var(--heo-raised);
+      box-shadow: inset 0 0 0 1px var(--heo-line);
+      color: var(--heo-text);
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
     }
-    .tile:hover { background: var(--heo-hover); }
-    .tile[aria-checked='true'] { background: var(--heo-accent-soft); box-shadow: inset 0 0 0 1.5px var(--heo-accent); }
-    .tile[aria-disabled='true'] { opacity: 0.55; cursor: not-allowed; }
-    .tile .t { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 12px; }
-    .tile .d { color: var(--heo-text-dim); font-size: 10.5px; line-height: 1.45; }
-    .tile .art { height: 30px; display: flex; gap: 3px; align-items: flex-end; }
-    .tile .art span { flex: 1; border-radius: 3px; background: var(--heo-line-strong); }
-    .tile .art span.a { background: var(--heo-accent); }
+
+    .tile:hover {
+      background: var(--heo-hover);
+    }
+
+    .tile[aria-checked='true'] {
+      background: var(--heo-accent-soft);
+      box-shadow: inset 0 0 0 1.5px var(--heo-accent);
+    }
+
+    .tile[aria-disabled='true'] {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .tile .t {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-weight: 600;
+      font-size: 12px;
+    }
+
+    .tile .d {
+      color: var(--heo-text-dim);
+      font-size: 10.5px;
+      line-height: 1.45;
+    }
+
+    .tile .art {
+      height: 30px;
+      display: flex;
+      gap: 3px;
+      align-items: flex-end;
+    }
+
+    .tile .art span {
+      flex: 1;
+      border-radius: 3px;
+      background: var(--heo-line-strong);
+    }
+
+    .tile .art span.a {
+      background: var(--heo-accent);
+    }
+
     .detail {
-      display: grid; gap: 8px; padding: 11px; border-radius: var(--heo-r-md);
-      background: var(--heo-sunken); box-shadow: inset 0 0 0 1px var(--heo-line);
+      display: grid;
+      gap: 8px;
+      padding: 11px;
+      border-radius: var(--heo-r-md);
+      background: var(--heo-sunken);
+      box-shadow: inset 0 0 0 1px var(--heo-line);
     }
-    .opts { display: grid; gap: 3px; }
+
+    .opts {
+      display: grid;
+      gap: 3px;
+    }
 
     /* ---- Prototype switcher (not part of the design) ---- */
     .switcher {
-      position: fixed; left: 50%; bottom: 16px; translate: -50% 0; z-index: 10;
-      display: flex; align-items: center; gap: 6px; padding: 5px; border-radius: 99px;
-      background: #fff; color: #111; box-shadow: 0 6px 24px #0007; font: 600 12px system-ui;
+      position: fixed;
+      left: 50%;
+      bottom: 16px;
+      translate: -50% 0;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px;
+      border-radius: 99px;
+      background: #fff;
+      color: #111;
+      box-shadow: 0 6px 24px #0007;
+      font: 600 12px system-ui;
     }
-    .switcher button { width: 30px; height: 30px; border: 0; border-radius: 50%; background: #eee; cursor: pointer; font-size: 14px; }
-    .switcher span { min-width: 280px; text-align: center; }
+
+    .switcher button {
+      width: 30px;
+      height: 30px;
+      border: 0;
+      border-radius: 50%;
+      background: #eee;
+      cursor: pointer;
+      font-size: 14px;
+    }
+
+    .switcher span {
+      min-width: 280px;
+      text-align: center;
+    }
   </style>
 </head>
+
 <body>
   <div class="page">
     <div class="tg">
-      <div class="sel">p1 .card</div><div>p2 .card</div><div>p3 .card</div>
-      <div class="sel">p4 .card .featured</div><div>p5 .card</div><div>p6</div>
-      <div class="sel">p7</div><div>p8 .card</div>
+      <div class="sel">p1 .card</div>
+      <div>p2 .card</div>
+      <div>p3 .card</div>
+      <div class="sel">p4 .card .featured</div>
+      <div>p5 .card</div>
+      <div>p6</div>
+      <div class="sel">p7</div>
+      <div>p8 .card</div>
     </div>
   </div>
   <div class="case" role="group" aria-label="Case">
     <button type="button" data-case="move">Move 3 in the grid (a value each)</button>
     <button type="button" data-case="self">place-self: center (one value for all)</button>
   </div>
-  <div class="backdrop"><div id="root"></div></div>
+  <div class="backdrop">
+    <div id="root"></div>
+  </div>
   <div class="switcher">
     <button type="button" id="prev" aria-label="Previous variant">←</button>
     <span id="label"></span>
@@ -550,4 +974,5 @@
     render();
   </script>
 </body>
+
 </html>
