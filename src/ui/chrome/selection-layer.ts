@@ -1010,7 +1010,9 @@ export class HeoSelectionLayer extends HeoElement {
       // The same toggle as before for one element; with several, another member's thumb moves
       // the open menu to itself rather than closing it.
       const s = this.state.value;
-      const openHere = s.quickMenuOpen && (s.quickMenuAnchor ?? s.selected) === el;
+      // A menu opened at a point (the Layers panel's right-click) is not beside any thumb: a
+      // click on one moves it there rather than closing it.
+      const openHere = s.quickMenuOpen && !s.quickMenuPoint && (s.quickMenuAnchor ?? s.selected) === el;
       this.editor.setQuickMenu(!openHere, el);
     };
     const cancel = (): void => {

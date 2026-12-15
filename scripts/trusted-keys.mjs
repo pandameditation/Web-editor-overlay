@@ -6,8 +6,9 @@
  * calls `window.__heoKeysDone(id)`. Synthetic `KeyboardEvent`s never move focus, so this is the only
  * way a fixture can test where Tab goes.
  *
- * The same call takes `mouse`, a list of `{ type: 'down' | 'move' | 'up' | 'hover', x, y, alt?, ctrl?, meta?, shift? }` in viewport
- * pixels, sent as real left-button input. Synthetic pointer events dispatched at `window` reach a
+ * The same call takes `mouse`, a list of `{ type: 'down' | 'move' | 'up' | 'hover', x, y, alt?, ctrl?, meta?, shift?, button? }` in viewport
+ * pixels, sent as real left-button input (`button: 'right'` for the right one, which opens a
+ * `contextmenu` as a real right-click does). Synthetic pointer events dispatched at `window` reach a
  * listener there whatever stands in between, so a drag that real input cannot do passed anyway.
  */
 
@@ -43,12 +44,13 @@ export async function answerKeys(payload, send) {
   for (const step of Array.isArray(request.mouse) ? request.mouse : []) {
     const type = MOUSE[step.type];
     if (!type) continue;
+    const right = step.button === 'right';
     await send('Input.dispatchMouseEvent', {
       type,
       x: Number(step.x) || 0,
       y: Number(step.y) || 0,
-      button: step.type === 'hover' ? 'none' : 'left',
-      buttons: step.type === 'up' || step.type === 'hover' ? 0 : 1,
+      button: step.type === 'hover' ? 'none' : right ? 'right' : 'left',
+      buttons: step.type === 'up' || step.type === 'hover' ? 0 : right ? 2 : 1,
       clickCount: step.type === 'move' ? 0 : 1,
       // The CDP bit mask: Alt 1, Ctrl 2, Meta 4, Shift 8.
       modifiers: (step.alt ? 1 : 0) | (step.ctrl ? 2 : 0) | (step.meta ? 4 : 0) | (step.shift ? 8 : 0),

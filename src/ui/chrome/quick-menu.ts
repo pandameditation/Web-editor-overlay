@@ -208,6 +208,7 @@ export class HeoQuickMenu extends HeoElement {
         s.canRedo,
         s.selection,
         s.quickMenuAnchor,
+        s.quickMenuPoint,
         s.clipboardSize,
       ] as const,
     shallowArrayEquals,
@@ -253,7 +254,8 @@ export class HeoQuickMenu extends HeoElement {
      */
     const anchor =
       state.quickMenuAnchor && members.includes(state.quickMenuAnchor) ? state.quickMenuAnchor : el;
-    this.#place(anchor);
+    if (state.quickMenuPoint) this.#placeAt(state.quickMenuPoint);
+    else this.#place(anchor);
 
     // A group gets only the actions that have one unambiguous meaning for all of it (DP-6).
     if (members.length > 1) {
@@ -780,6 +782,24 @@ export class HeoQuickMenu extends HeoElement {
         : nothing}</span>
       ${item.hint ? html`<span class="hint">${item.hint}</span>` : nothing}
     </button>`;
+  }
+
+  /**
+   * At a point, as a context menu opens: its top left corner under the pointer, flipped to the
+   * other side of the point when it would run off the right or bottom edge. The Layers panel opens
+   * it this way, because beside the element's thumb could be a screen away from the row clicked,
+   * or under the panel itself.
+   */
+  #placeAt(point: { x: number; y: number }): void {
+    const width = 232;
+    const height = Math.min(innerHeight * 0.7, 460);
+    const left = point.x + width + 8 <= innerWidth ? point.x : point.x - width;
+    // Above the point only when it fits there; otherwise as far up as keeps it all on screen.
+    const top = point.y + height + 8 <= innerHeight
+      ? point.y
+      : point.y - height >= 8 ? point.y - height : innerHeight - height - 8;
+    this.style.left = `${Math.round(Math.min(Math.max(8, left), innerWidth - width - 8))}px`;
+    this.style.top = `${Math.round(Math.min(Math.max(8, top), innerHeight - height - 8))}px`;
   }
 
   /** Anchor beside the thumb, flipping when there is not enough room. */

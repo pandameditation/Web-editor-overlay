@@ -466,6 +466,29 @@ export class HeoTreePanel extends HeoElement {
     engine.selectMany(additive ? [...current, ...range] : range, primary);
   }
 
+  /**
+   * Right-click on a selected row opens the element menu, the one the thumb on the page opens:
+   * for that element alone, or for the whole group when several are selected, whichever member's
+   * row it was. It opens at the pointer, as a context menu does, since beside the element's thumb
+   * may be far from the row. The menu key and Shift+F10 arrive here too, with no pointer position,
+   * so those open it under the row.
+   *
+   * A row that is not selected keeps the browser's own menu: the request was for the selection's
+   * actions, and selecting on a right-click would change the panels' subject as a side effect.
+   */
+  #onRowContextMenu(event: MouseEvent, el: HTMLElement): void {
+    const engine = this.editor;
+    if (!engine.selection.includes(el) && engine.selected !== el) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const fromKeyboard = event.button !== 2 && event.clientX === 0 && event.clientY === 0;
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const point = fromKeyboard
+      ? { x: box.left + 24, y: box.bottom }
+      : { x: event.clientX, y: event.clientY };
+    engine.setQuickMenu(true, el, point);
+  }
+
   #renderRow(row: Row, selected: HTMLElement | null, members: ReadonlySet<HTMLElement>): TemplateResult {
     const el = row.el;
     const tag = el.tagName.toLowerCase();
@@ -490,6 +513,7 @@ export class HeoTreePanel extends HeoElement {
       @pointerenter=${() => this.editor.hover(el)}
       @pointerleave=${() => this.editor.hover(null)}
       @click=${(event: MouseEvent) => this.#onRowClick(event, el)}
+      @contextmenu=${(event: MouseEvent) => this.#onRowContextMenu(event, el)}
       @dblclick=${() => {
         // Expand as well as edit. A double click on a row that has children is
         // just as likely to mean "show me what is in here" as "let me retype the

@@ -839,6 +839,11 @@ export interface EditorState {
   selection: readonly HTMLElement[];
   /** The member whose thumb opened the quick menu. Null means "the primary". */
   quickMenuAnchor: HTMLElement | null;
+  /**
+   * Where the quick menu opens when it was asked for at a point rather than beside a thumb: the
+   * Layers panel's right-click, in viewport pixels. Null means "beside the anchor's thumb".
+   */
+  quickMenuPoint: { x: number; y: number } | null;
   hovered: HTMLElement | null;
   textEditing: HTMLElement | null;
   /*
@@ -1496,6 +1501,7 @@ export class EditorEngine {
       selected: null,
       selection: [],
       quickMenuAnchor: null,
+      quickMenuPoint: null,
       hovered: null,
       textEditing: null,
       dockOpen: false,
@@ -1964,6 +1970,7 @@ export class EditorEngine {
       selection: editing ? this.store.value.selection : [],
       quickMenuOpen: false,
       quickMenuAnchor: null,
+      quickMenuPoint: null,
       insertAnchor: null,
       // The panels are left as they are. Clearing dockOpen here meant Edit off and on again lost
       // the open panel, although the user expects the layout, tabs and sizes to come back as left;
@@ -2270,6 +2277,7 @@ export class EditorEngine {
       selection: next ? ordered : [],
       quickMenuOpen: false,
       quickMenuAnchor: null,
+      quickMenuPoint: null,
       insertAnchor: null,
       aiMenuOpen: false,
       aiOutcome: null,
@@ -8651,10 +8659,15 @@ export class EditorEngine {
 
   /**
    * Open or close the quick menu. `anchor` is the member whose thumb opened it, so the menu sits
-   * beside that thumb; without one it sits by the primary. Closing always forgets the anchor.
+   * beside that thumb; without one it sits by the primary. `point` opens it there instead, as a
+   * context menu does (the Layers panel's right-click). Closing forgets both.
    */
-  setQuickMenu(open: boolean, anchor?: HTMLElement): void {
-    this.store.patch({ quickMenuOpen: open, quickMenuAnchor: open ? (anchor ?? null) : null });
+  setQuickMenu(open: boolean, anchor?: HTMLElement, point?: { x: number; y: number }): void {
+    this.store.patch({
+      quickMenuOpen: open,
+      quickMenuAnchor: open ? (anchor ?? null) : null,
+      quickMenuPoint: open && point ? { x: point.x, y: point.y } : null,
+    });
   }
 
   /* ---------------------------------------------------------------------- */
