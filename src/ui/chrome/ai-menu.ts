@@ -26,7 +26,7 @@ import { field, FormErrors } from '../form-errors.js';
  * explains what the feature does and offers the one action that turns it on.
  *
  * **Ready.** A title row naming the model (a pill that cycles through the providers, beside the
- * settings gear), the input, the one-press requests and Send under it, then the Context section:
+ * settings gear), the input, the suggestions (which fill the box) and Send under it, then the Context section:
  * what the request may see and touch. All of it one click from the prompt, because all of it
  * changes the answer. With several elements selected, the request is made for each of them.
  *
@@ -182,7 +182,7 @@ export class HeoAiMenu extends HeoElement {
         color: var(--heo-text-faint);
       }
 
-      /* The row under the input: the one-press requests, and Send at the end of it. */
+      /* The row under the input: the suggestions, and Send at the end of it. */
       .row {
         display: flex;
         align-items: flex-start;
@@ -218,7 +218,7 @@ export class HeoAiMenu extends HeoElement {
       }
 
       /*
-       * The one-press requests.
+       * The suggestions, which fill the box rather than send.
        *
        * Squarer and slightly larger than the scope chips below, because they do something rather
        * than describe something — two rows of identical pills either side of the box would read
@@ -509,27 +509,37 @@ export class HeoAiMenu extends HeoElement {
     else this.editor.setAiMenu(false);
   };
 
-  /**
-   * Send a request.
-   *
-   * With no argument it sends what is in the box. A quick action passes its own sentence and it
-   * becomes the draft first, deliberately: the box then shows what was actually asked, so the
-   * result can be read against the request and the sentence can be edited and sent again. A
-   * quick action that sent something invisible would make its own outcome unaccountable.
-   */
   /** The request box: something has to be asked. See `form-errors.ts`. */
   protected promptForm = new FormErrors(this, () =>
     this.draft.trim() ? [] : [{ field: 'ai-prompt', message: 'Describe the change you want.' }],
   );
 
-  #send(prompt?: string): void {
+  /** Send what is in the box. */
+  #send(): void {
     if (this.state.value.aiBusy) return;
-    if (prompt !== undefined) this.draft = prompt;
     if (!this.promptForm.submit()) return;
     const asked = this.draft.trim();
     // Kept, not cleared: a request that comes back with nothing useful is one the user wants to
     // rephrase rather than retype.
     void this.editor.promptAi(asked);
+  }
+
+  /**
+   * A suggestion fills the box and stops there: nothing is sent until Send or Enter.
+   *
+   * It used to send at once, so one click spent a request (once per member, in a group) on a
+   * sentence the user had not read. Now it is a starting point to read, adjust or send as is. Focus
+   * goes to the box with the caret at the end, so Enter sends it and typing extends it.
+   */
+  #prefill(prompt: string): void {
+    if (this.state.value.aiBusy) return;
+    this.draft = prompt;
+    void this.updateComplete.then(() => {
+      const box = this.field;
+      if (!box) return;
+      box.focus({ preventScroll: true });
+      box.setSelectionRange(box.value.length, box.value.length);
+    });
   }
 
   override render(): TemplateResult | typeof nothing {
@@ -705,7 +715,7 @@ export class HeoAiMenu extends HeoElement {
 
         <!--
           Below the box, with Send at the end of the row: the box is where the eye lands first,
-          since focus is there, and a one-press request is the alternative to what it holds.
+          since focus is there, and a suggestion fills it for the user to read before sending.
         -->
         <div class="row">
           <div class="quick" role="group" aria-label="Common requests">
@@ -715,7 +725,7 @@ export class HeoAiMenu extends HeoElement {
                 type="button"
                 ?disabled=${busy || missing}
                 title=${action.prompt}
-                @click=${() => this.#send(action.prompt)}
+                @click=${() => this.#prefill(action.prompt)}
               >
                 ${action.label}
               </button>`,

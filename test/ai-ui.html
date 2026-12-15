@@ -1116,49 +1116,56 @@
       }
 
       /* ------------------------------------------------------------------ *
-       * 17. A quick action sends its own sentence, and shows what it sent.
+       * 17. A suggestion fills the box with its sentence, and sends nothing until Send.
+       *
+       * It used to send on the click, spending a request on a sentence nobody had read.
        * ------------------------------------------------------------------ */
-      progress.textContent = 'quickActionsSendTheirOwnPrompt';
+      progress.textContent = 'suggestionsFillTheBoxWithoutSending';
       {
         const menu = () => deepFind('heo-ai-menu')?.shadowRoot;
         const flat = (node) => (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
         const quick = menu()?.querySelector('.quick');
         const buttons = Array.from(quick?.querySelectorAll('button') ?? []);
-        const box = menu()?.querySelector('textarea');
-        // Below the box, where they were moved: the box takes focus, so it is what the eye meets
-        // first, and these are the alternative to what it holds.
-        const belowTheBox = quick && box
-          ? quick.getBoundingClientRect().top >= box.getBoundingClientRect().bottom
+        const box = () => menu()?.querySelector('textarea');
+        // Below the box: the box takes focus, so it is what the eye meets first.
+        const belowTheBox = quick && box()
+          ? quick.getBoundingClientRect().top >= box().getBoundingClientRect().bottom
           : false;
+        const sizeBefore = engine.history.size;
 
         asked.length = 0;
+        box().value = '';
+        box().dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        await frames();
         const shorter = buttons.find((one) => /make shorter/i.test(flat(one)));
         shorter?.click();
         await frames();
+        // Long enough for a scripted reply to have arrived, had anything been sent.
         await wait(150);
+        const filled = box()?.value ?? '';
+        const nothingSent = asked.length === 0 && !engine.store.value.aiBusy && engine.history.size === sizeBefore;
+        const focusedTheBox = menu()?.activeElement === box();
+        const caretAtTheEnd = box()?.selectionStart === filled.length;
 
-        results.quickActionsSendTheirOwnPrompt = {
+        // Then Send sends what the box holds.
+        Array.from(menu()?.querySelectorAll('button') ?? []).find((one) => /send/i.test(flat(one)))?.click();
+        for (let i = 0; i < 60 && (engine.store.value.aiBusy || asked.length === 0); i += 1) await wait(30);
+        await frames();
+
+        results.suggestionsFillTheBoxWithoutSending = {
           labels: buttons.map((one) => flat(one)),
           offersTheNamedTwo: buttons.some((one) => /make shorter/i.test(flat(one))) &&
             buttons.some((one) => /improve writing/i.test(flat(one))),
           belowTheBox,
-          sentSomething: asked.length === 1,
           // A whole instruction, not the label: "Make shorter" alone invites cutting information.
-          sentASentenceNotTheLabel: (asked[0]?.prompt ?? '').length > 40,
-          sentTheRightOne: /shorter/i.test(asked[0]?.prompt ?? ''),
-          saysWhatMustSurvive: /cut words, not information/i.test(asked[0]?.prompt ?? ''),
-          // And the box now holds it, so the result can be read against the request and re-sent.
-          boxShowsWhatWasAsked: (menu()?.querySelector('textarea')?.value ?? '').length > 40,
+          theBoxHoldsTheSentence: filled.length > 40 && /cut words, not information/i.test(filled),
+          nothingWasSent: nothingSent,
+          focusIsInTheBox: focusedTheBox,
+          withTheCaretAtTheEnd: caretAtTheEnd,
+          sendThenSendsIt: asked.length === 1 && asked[0]?.prompt === filled.trim(),
         };
-        const group = results.quickActionsSendTheirOwnPrompt;
-        group.ok =
-          group.offersTheNamedTwo === true &&
-          group.belowTheBox === true &&
-          group.sentSomething === true &&
-          group.sentASentenceNotTheLabel === true &&
-          group.sentTheRightOne === true &&
-          group.saysWhatMustSurvive === true &&
-          group.boxShowsWhatWasAsked === true;
+        const group = results.suggestionsFillTheBoxWithoutSending;
+        group.ok = Object.entries(group).every(([k, v]) => k === 'ok' || k === 'labels' || v === true);
       }
 
       /* ------------------------------------------------------------------ *

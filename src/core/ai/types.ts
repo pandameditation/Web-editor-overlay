@@ -35,7 +35,7 @@ export const AI_SCOPE_LABELS: Record<AiScopeClass, string> = {
 };
 
 /**
- * The requests worth one press.
+ * The requests worth a suggestion: one press fills the box with the sentence, ready to send.
  *
  * Copy edits, and that is not an arbitrary choice of category. They are the three requests whose
  * wording is always the same, whose result needs no context beyond the element's own text, and
