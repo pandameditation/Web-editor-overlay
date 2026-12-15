@@ -120,6 +120,18 @@
         results.beatenElsewhere = {
           staysOneFamily: familyRows() === 'margin,margin-left' && !elsewhereRows(),
           saysWhatWinsOverTheBlock: noteText('.family .side-note') === '.intro wins over this block by the cascade',
+          /*
+           * At Base the side's row shows that winner, as any row: where it comes from, its value, and
+           * where an edit goes. Pinned to its family's block, it kept the inline 20px with a "hidden
+           * by .intro" pill and the inline origin.
+           */
+          theSideShowsTheWinner: (() => {
+            const row = list()?.querySelector('.family .row[data-property="margin-left"]');
+            return noteText('.family .row[data-property="margin-left"] [data-source] .from') === '.intro' &&
+              !row?.querySelector('[data-hidden-by]') && !row?.classList.contains('hidden') &&
+              row?.querySelector('heo-value-field')?.value === '9px' &&
+              /edits \.intro, /.test(row?.querySelector('.dots')?.getAttribute('aria-label') ?? '');
+          })(),
         };
         site.textContent = '.intro { color: #222; }';
         await settle(500);
@@ -343,6 +355,37 @@
             results.promotedShorthand[`${name}SidesComeBackWhenPromoted`] =
               getComputedStyle(one).paddingLeft === '1px' && getComputedStyle(one).paddingRight === '2px';
           }
+        }
+
+        progress.textContent = 'inlineSideOverARuleFamily';
+        /*
+         * The reported case: `.box` holds padding and padding-left, one family; the side is then
+         * written inline, which wins. The side's row shows inline (its origin, its value), not
+         * `.box` with a "hidden by inline style" pill. Its note still says inline wins over the block.
+         */
+        {
+          const box = document.getElementById('b');
+          api.select(box);
+          await settle(400);
+          if (!list()) {
+            sroot().querySelector('heo-section[data-card="spacing"]')?.shadowRoot?.querySelector('.tile')?.click();
+            await settle(200);
+          }
+          const before = familyRows();
+          engine.overrideStyle('padding-left', '5px', box);
+          await settle(400);
+          const row = list()?.querySelector('.row[data-property="padding-left"]');
+          results.inlineSideOverARuleFamily = {
+            startsAsOneFamily: before === 'padding,padding-left',
+            staysListedUnderItsShorthand: familyRows() === 'padding,padding-left',
+            showsInlineAsItsOrigin: noteText('.family .row[data-property="padding-left"] [data-source] .from') === 'inline',
+            withItsValueAndNoHiddenByPill: row?.querySelector('heo-value-field')?.value === '5px' &&
+              !row?.querySelector('[data-hidden-by]') && !row?.classList.contains('hidden'),
+            andEditsInline: /edits inline, /.test(row?.querySelector('.dots')?.getAttribute('aria-label') ?? ''),
+            theNoteSaysInlineWinsOverTheBlock: noteText('.family .side-note') === 'inline style wins over this block by the cascade',
+          };
+          engine.undo();
+          await settle(300);
         }
 
         progress.textContent = 'everyFamily';

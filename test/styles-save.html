@@ -518,9 +518,9 @@
         await settle();
 
         /*
-         * ---- Spacing: its row and its box editor write Base's value where it is written ----
-         * A size in effect now wins padding (its rule is later), yet Base is Base's: it used to
-         * show the size's padding and write the edit into the size's rule.
+         * ---- Spacing: its row and its box editor write where the winning value is written ----
+         * A size in effect now wins padding (its rule is later) over Base's own: at Base the row
+         * shows that winner, so an edit goes into the size's rule, and Base's .card keeps its own.
          */
         const phonePadBefore = phoneCard.style.getPropertyValue('padding');
         const winnerRule = innerWidth < 768 ? phoneCard : tabletCard;
@@ -528,11 +528,13 @@
         const basePadBefore = baseCard.style.getPropertyValue('padding');
         await send(fieldIn('spacing', 'padding'), 'value-change', '5px 6px');
         results.box = {
-          aBaseEditStaysInBaseUnderAWinningSize:
-            baseCard.style.getPropertyValue('padding') === '5px 6px' &&
-            winnerRule.style.getPropertyValue('padding') === winnerPadBefore && !inlineText(second, 'padding') && !anyBox(),
-          // And the row says the size hides it on screen.
-          theRowSaysASizeHidesIt: /^hidden by (≥768px|≤767px)$/.test(rowIn('spacing', 'padding')?.querySelector('[data-hidden-by]')?.textContent.trim() ?? ''),
+          aBaseEditGoesIntoTheSizeThatWins:
+            winnerRule.style.getPropertyValue('padding') === '5px 6px' &&
+            baseCard.style.getPropertyValue('padding') === basePadBefore && !inlineText(second, 'padding') && !anyBox(),
+          // And the row names that size as where it comes from, with no "hidden by" pill.
+          theRowShowsTheSizeThatWins:
+            /^\.card (≥768px|≤767px)$/.test(rowIn('spacing', 'padding')?.querySelector('[data-source] .from')?.textContent.trim() ?? '') &&
+            !rowIn('spacing', 'padding')?.querySelector('[data-hidden-by]'),
         };
         engine.undo();
         await settle();
@@ -542,10 +544,11 @@
           detail: { declarations: { 'padding-top': '3px', 'padding-bottom': '4px' } }, bubbles: true, composed: true,
         }));
         await settle();
+        // Into the size that wins, as the row: Base's .card keeps its padding.
         results.box.theBoxEditorWritesEachSideWhereItIsWritten =
-          baseCard.style.getPropertyValue('padding-top') === '3px' &&
-          baseCard.style.getPropertyValue('padding-bottom') === '4px' &&
-          winnerRule.style.getPropertyValue('padding') === winnerPadBefore &&
+          winnerRule.style.getPropertyValue('padding-top') === '3px' &&
+          winnerRule.style.getPropertyValue('padding-bottom') === '4px' &&
+          baseCard.style.getPropertyValue('padding') === basePadBefore &&
           !inlineText(second, 'padding-top') && engine.history.size === size + 1 && !anyBox();
         engine.undo();
         await settle();

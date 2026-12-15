@@ -235,7 +235,10 @@
         results.menu.aHiddenValueIsStruckThrough =
           rung('.card|base')?.classList.contains('hid') && struck('.card|base') && struck('inline') && !struck('.promo .card|base');
         // Its own field, right under it, holding that place's value: what is edited and where, together.
-        const under = rung('.card|base')?.nextElementSibling;
+        // (Its trash sits between them in the markup, in the column beside the rung.)
+        const under = rung('.card|base')?.nextElementSibling?.matches('.kill')
+          ? rung('.card|base').nextElementSibling.nextElementSibling
+          : rung('.card|base')?.nextElementSibling;
         results.menu.pickedRungOpensItsValueFieldRightUnderIt =
           Boolean(under?.matches('.open')) && under?.querySelector('heo-value-field')?.value === '#1f2937' &&
           pop()?.querySelectorAll('.open').length === 1;
@@ -421,6 +424,95 @@
           await settle();
           engine.setPreviewWidth(null);
           await settle(100);
+        }
+
+        /*
+         * Surgical delete: colour is declared in four places (`.promo .card` !important, inline,
+         * `.card`, `.card` for print). Each set rung has a trash on its own line, one press removes
+         * that declaration and only it, and the menu stays open on the ladder that is left. There
+         * was no way to remove one of several from the menu: only the row's trash, for the one shown.
+         */
+        progress.textContent = 'menu: remove one place';
+        {
+          const confirmRoot = () => deep('heo-confirm-dialog')?.shadowRoot;
+          const killOf = (key) => {
+            const next = rung(key)?.nextElementSibling;
+            return next?.matches('.kill') ? next : null;
+          };
+          const idleKill = () => pop()?.querySelector('.ladder.idles > .kill');
+          await openMenu('color');
+          const set = rungs().filter((one) => one.querySelector('.cv:not(.vacant)')).map((one) => one.dataset.place);
+          const empty = rungs().filter((one) => !one.querySelector('.cv:not(.vacant)')).map((one) => one.dataset.place);
+          const onItsLine = (key) => {
+            const a = rung(key)?.getBoundingClientRect();
+            const b = killOf(key)?.getBoundingClientRect();
+            return Boolean(a && b) && b.left >= a.right && b.top >= a.top - 1 && b.bottom <= a.bottom + 1;
+          };
+          results.menu.everySetRungHasATrashOnItsLine =
+            set.length === 3 && set.every((key) => killOf(key) && onItsLine(key)) && empty.every((key) => !killOf(key));
+          results.menu.theTrashSaysWhatGoesAndFromWhere =
+            killOf('inline')?.getAttribute('aria-label') === 'Remove color from inline style' &&
+            killOf('.card|base')?.getAttribute('aria-label') === 'Remove color from .card' &&
+            /styles 4 elements, so asks first$/.test(killOf('.card|base')?.title ?? '');
+          // The print colour is not in effect here, and is a declaration too: its idle rung has one.
+          results.menu.anIdleRungHasATrashToo =
+            idleKill()?.getAttribute('aria-label') === 'Remove color from .card @media print';
+          // Every value in the ladder ends at the same line, trash or not.
+          const right = (key) => rung(key)?.getBoundingClientRect().right ?? 0;
+          results.menu.rungsWithAndWithoutATrashAlign =
+            Math.abs(right('inline') - right('.featured|base')) < 0.5;
+
+          engine.history.sealStep();
+          const before = engine.history.size;
+          killOf('inline')?.click();
+          await settle();
+          // Only the inline value: the rules keep theirs, one undo entry, and the menu stays on its ladder.
+          results.menu.itsTrashRemovesThatDeclarationAlone =
+            !target.style.getPropertyValue('color') &&
+            ruleOf('.card')?.style.getPropertyValue('color') === 'rgb(31, 41, 55)' &&
+            ruleOf('.promo .card')?.style.getPropertyValue('color') === 'rgb(55, 48, 163)' &&
+            engine.history.size === before + 1 && !confirmRoot()?.querySelector('.btn.danger');
+          results.menu.theMenuStaysOpenWithoutThatRung =
+            Boolean(pop()?.matches(':popover-open')) && !rungs().some((one) => one.dataset.place === 'inline' && one.querySelector('.cv:not(.vacant)')) &&
+            root().activeElement?.matches('[role="radio"]') === true && pop()?.contains(root().activeElement);
+          engine.undo();
+          await settle();
+          results.menu.undoPutsItBack = target.style.getPropertyValue('color') === 'rgb(185, 28, 28)';
+
+          // `.card` styles four cards: as the row's trash, it asks first, and cancelling keeps it.
+          killOf('.card|base')?.click();
+          await settle();
+          const asked = /Remove color from \.card\?/.test(confirmRoot()?.textContent ?? '') && Boolean(confirmRoot()?.querySelector('.btn.danger'));
+          const keptWhileAsking = ruleOf('.card')?.style.getPropertyValue('color') === 'rgb(31, 41, 55)';
+          confirmRoot()?.querySelector('.btn.danger')?.click();
+          await settle();
+          results.menu.aSharedRuleAsksFirstThenRemovesOnlyItsOwn =
+            asked && keptWhileAsking && !ruleOf('.card')?.style.getPropertyValue('color') &&
+            ruleOf('.card')?.style.getPropertyValue('padding') === '12px 16px' &&
+            Boolean(target.style.getPropertyValue('color')) && ruleOf('.promo .card')?.style.getPropertyValue('color') === 'rgb(55, 48, 163)';
+          engine.undo();
+          await settle();
+          if (pop()) await closeMenu();
+        }
+
+        /*
+         * At Base, padding is declared in `.card` and in the size in effect, which wins on screen.
+         * The row shows the winner, as the place it comes from and the place it edits; it used to
+         * keep Base's `.card`, struck, with a "hidden by" pill.
+         */
+        progress.textContent = 'row: shows the winner';
+        {
+          await openCardAround(rowIn('padding'));
+          const row = rowIn('padding');
+          results.menu.aBaseRowShowsTheSizeThatWins =
+            text(row?.querySelector('[data-source] .from')) === `.card ${nowSize}` &&
+            !row?.querySelector('[data-hidden-by]') && !row?.classList.contains('hidden') &&
+            row?.querySelector('heo-value-field')?.value === (below768 ? '10px 12px' : '20px 28px');
+          await openMenu('padding');
+          const checked = rungs().find((one) => radioOf(one)?.getAttribute('aria-checked') === 'true');
+          results.menu.andItsMenuStartsOnThatWinner =
+            Boolean(checked?.querySelector('.now')) && text(checked?.querySelector('.sz')) === nowSize;
+          await closeMenu();
         }
 
         /* ------------------------------------------------------------------ *

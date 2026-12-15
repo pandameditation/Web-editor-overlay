@@ -429,12 +429,16 @@
            */
           rowNamesWhereItEditsAndItsReach:
             Boolean(padRow?.querySelector('.dots [data-source] .from')?.textContent.trim()) &&
-            // Base edits Base's padding, in .card, though the size in effect wins it on screen.
-            /edits \.card, 4 elements\. Show cascade$/.test(padRow?.querySelector('.dots')?.getAttribute('aria-label') ?? '') &&
-            // Its value is still shown, struck, with a pill naming the size that wins on screen.
-            padRow?.querySelector('.dots [data-hidden-by]')?.textContent.trim() === `hidden by ${sideLabel.slice('.card '.length)}` &&
-            padRow?.classList.contains('hidden') && Boolean(padRow?.querySelector('heo-value-field')?.value) &&
-            getComputedStyle(padRow.querySelector('heo-value-field').shadowRoot.querySelector('input')).textDecorationLine === 'line-through' &&
+            /*
+             * Base declares padding in .card, and the size in effect wins it on screen: the row shows
+             * that winner and edits it. It used to keep Base's value, struck, with a "hidden by" pill,
+             * which read as the padding the element has.
+             */
+            padRow?.querySelector('.dots [data-source] .from')?.textContent.trim() === sideLabel &&
+            new RegExp(`edits \\.card ${sideLabel.slice('.card '.length)}, 4 elements\\. Show cascade$`).test(padRow?.querySelector('.dots')?.getAttribute('aria-label') ?? '') &&
+            !padRow?.querySelector('[data-hidden-by]') && !padRow?.classList.contains('hidden') &&
+            padRow?.querySelector('heo-value-field')?.value === getComputedStyle(target).padding &&
+            getComputedStyle(padRow.querySelector('heo-value-field').shadowRoot.querySelector('input')).textDecorationLine === 'none' &&
             padRow?.querySelector('.dots .uses')?.textContent.trim() === '4×' &&
             /edits inline, only this element\. Show cascade$/.test(rowIn('effective', 'font-size')?.querySelector('.dots')?.getAttribute('aria-label') ?? '') &&
             !rowIn('effective', 'font-size')?.querySelector('.dots .uses'),
@@ -448,14 +452,16 @@
         const pickedOf = async (property) => {
           await openDot('effective', property);
           const key = checkedRung()?.dataset.place ?? '';
+          const now = rungsOf().find((one) => one.querySelector('.now'))?.dataset.place ?? '';
           await closePop();
-          return { key };
+          return { key, now };
         };
         const padPicked = await pickedOf('padding');
         const bgPicked = await pickedOf('background-color');
         const sizePicked = await pickedOf('font-size');
         results.effective.theLadderStartsWhereTheValueIsWritten =
-          padPicked.key === '.card|base' &&
+          // Padding's winner is the size in effect, not Base's .card: the ladder starts on it.
+          padPicked.key !== '.card|base' && /^\.card\|/.test(padPicked.key) && padPicked.key === padPicked.now &&
           bgPicked.key === '.card.featured|base' &&
           sizePicked.key === 'inline' &&
           !root().querySelector('.prow .under, .prow .where, .dest-line');
@@ -691,7 +697,9 @@
           const dropper = () => openField()?.shadowRoot?.querySelector('button.sample');
           await openDot('effective', 'padding');
           const current = pop()?.querySelector('.ladder > .lr.win .cv')?.textContent.trim() ?? '';
-          const startsOnASetPlace = checkedRung()?.dataset.place === '.card|base' && !inlinePadding() && !dropper();
+          // On the winner, the size in effect (Base's own .card padding is beaten by it).
+          const startsOnASetPlace = Boolean(checkedRung()?.querySelector('.now')) && /^\.card\|/.test(checkedRung()?.dataset.place ?? '') &&
+            !inlinePadding() && !dropper();
           rungAt('inline')?.click();
           await settle();
           await openField()?.updateComplete;
@@ -972,7 +980,7 @@
          * The element's Base counts properties, not declarations: a colour set by four rules at Base
          * is one property Base supplies, though three of its declarations lose to other Base rules.
          * Counted by declaration, Base read 11/14 for an element Base styled in full. What it does
-         * not supply is what a size on screen overrides, and each such row is struck with its pill.
+         * not supply is what a size on screen overrides, and each such row shows that size, unstruck.
          */
         {
           const model = engine.elementModel(target);
@@ -987,13 +995,15 @@
           const marker = bar()?.querySelector('.base .c')?.textContent.trim() ?? '';
           const expected = byOtherSizes.length ? `${baseProps.size - byOtherSizes.length}/${baseProps.size}` : `${baseProps.size}`;
           await setView('applied');
-          const struck = Array.from(root().querySelectorAll('.applied .row.hidden')).map((row) => row.dataset.property).sort();
+          const struck = Array.from(root().querySelectorAll('.applied .row.hidden')).map((row) => row.dataset.property);
+          const sourceOf = (property) => root().querySelector(`.applied .row[data-property="${property}"] [data-source] .from`)?.textContent.trim() ?? '';
+          const shownFromTheSize = byOtherSizes.every((property) => / (≥|≤)\d+px$/.test(sourceOf(property)));
           await setView('cards');
           results.bar.baseCountsPropertiesNotDeclarations =
             declarations > baseProps.size && marker === expected &&
             /hidden by a size$/.test(bar()?.querySelector('.base')?.title ?? '') === byOtherSizes.length > 0;
-          results.bar.whatASizeTakesFromBaseIsStruck =
-            byOtherSizes.length > 0 && struck.join(',') === [...byOtherSizes].sort().join(',');
+          results.bar.whatASizeTakesFromBaseShowsTheSizeUnstruck =
+            byOtherSizes.length > 0 && struck.length === 0 && shownFromTheSize;
         }
 
         /* ---- states and pseudo-elements, picked on the strip ---- */

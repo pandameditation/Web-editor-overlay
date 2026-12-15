@@ -5,13 +5,13 @@ import { normalizeClassName } from '../../../core/classes.js';
 import { splitImportant } from '../../../core/declaration-list.js';
 import { mediaLabel } from '../../../core/breakpoints.js';
 import { leanBlockSelector } from '../../../core/block-rule-edit.js';
-import { shortLabel } from '../../../core/save-plan.js';
+import { reachText, shortLabel } from '../../../core/save-plan.js';
 import { renderUses } from '../class-editor.js';
 import { buildSuggestions, valueKindFor } from '../../suggestions.js';
 import { displayName, ladderStyles, renderLadder, renderResult } from './ladder.js';
 import { renderPromote } from './promote.js';
 import { conditionKey, conditionName } from './size-strip.js';
-import { readRow, rowIdOf, rowPlace, scopeOfCondition, shownValue, submitNewClassName, type RowSpec } from './property-row.js';
+import { readRow, removeDeclared, removeLabel, rowIdOf, rowPlace, scopeOfCondition, shownValue, submitNewClassName, targetOf, type RowSpec } from './property-row.js';
 import type { StylesHost, StylesUiState } from './types.js';
 
 /**
@@ -72,6 +72,8 @@ export function renderCascadePopover(
       : '.pop .open heo-value-field');
   };
   const draft = host.ui.newClass?.rowId === rowId ? host.ui.newClass.name : '';
+  // How many elements a declaration's block styles: a shared one's trash says so, and asks first.
+  const reachOf = (one: Contribution): number => (one.source.kind === 'rule' ? model.reach(one.source.entry.family) : 1);
 
   return html`<div
     class="pop"
@@ -120,6 +122,29 @@ export function renderCascadePopover(
       },
       form: host.newClassForm,
       field: NEW_CLASS_FIELD,
+    },
+    /*
+     * Surgical: one place's declaration goes, every other place keeps its own, so the next one down
+     * is what applies. A removed rung that was picked is unpicked: its key may name another rung
+     * once it has gone (a second rule of the same class), and the row goes back to its default.
+     */
+    remove: {
+      can: (one) => targetOf(one, element).kind !== 'readonly',
+      label: (one) => removeLabel(property, one),
+      title: (one) => {
+        const reach = reachOf(one);
+        return `${removeLabel(property, one)}${reach > 1 ? `: it styles ${reachText(reach)}, so asks first` : ''}`;
+      },
+      run: (one, place) => {
+        host.engine.cancelPreview();
+        if (place && host.ui.places.get(rowId) === place.key) {
+          const places = new Map(host.ui.places);
+          places.delete(rowId);
+          host.patch({ places });
+        }
+        // Gone at once: focus stays in the menu, on its pick. Asked first: the dialog has it.
+        if (removeDeclared(host, property, element, one, model)) host.focusSelector('.pop [role="radio"][aria-checked="true"]');
+      },
     },
   })}
     ${notes.map((note) => html`<p class="note">${note}</p>`)}

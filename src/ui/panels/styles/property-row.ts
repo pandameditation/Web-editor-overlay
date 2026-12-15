@@ -195,8 +195,8 @@ export const underWidth = (entry: RuleEntry): boolean => entry.media !== null &&
  * Base is the element's style attribute and the rules under no size (another media query, print or
  * a colour scheme, stays Base's); a size is its own rules at rest; a state its own rules under its
  * media. Picking a size used to show every value in effect at its width, Base's included, so it
- * could not be told what the size adds, and at Base a size in effect at the previewed width took
- * over the row: an edit there went into the size's rule.
+ * could not be told what the size adds. (At Base, a size that beats Base's own value on screen is
+ * what the row shows and edits: `readRow`.)
  */
 export function ownUnder(scope: RowScope, model: ElementModel, one: Contribution): boolean {
   if (scope.kind === 'parent') return true;
@@ -247,6 +247,17 @@ export function readRow(spec: RowSpec): {
   const winner = list.applying[0];
   // Only the condition's own value: one it inherits (Base's, under a size) is its placeholder.
   let shown = list.applying.find((one) => ownUnder(scope, model, one));
+  /*
+   * At Base, a value of its own that another place beats on screen (a size in effect now) gives
+   * way to that winner: the row shows, and by default edits, what the element renders with. It
+   * used to keep Base's own value, struck, with a "hidden by" pill, which read as the value the
+   * element has. A property Base does not declare itself still shows nothing of a size's, and
+   * under a size or a state the row stays the condition's own: that is what picking it is for.
+   */
+  if (scope.kind === 'element' && shown && winner && winner !== shown && blockOf(winner) !== blockOf(shown) &&
+    (winner.source.kind === 'inline' || winner.source.entry.state === '')) {
+    shown = winner;
+  }
   let stateTarget: WriteTarget | null = null;
   if (scope.kind === 'state') {
     // The group's own rule: this state under this media, whatever else would also apply then.
@@ -267,9 +278,19 @@ export function readRow(spec: RowSpec): {
    * A side its block declares, under that block's shorthand: the side's own declaration, winning
    * or not. Shown as the shorthand's expansion instead, promoting the shorthand made every side
    * read as the shorthand's value, as though the sides had been rewritten; they had not.
+   *
+   * That is the block's own competition only. At Base, when another block wins the side (inline
+   * over `.prose p`, an important class over inline), the row shows that winner, as every Base
+   * row does: pinned to the block, it kept the beaten value with a "hidden by" pill and the
+   * block's origin. The side's note still says what wins over the block.
    */
   const ownIn = spec.ownIn;
-  if (ownIn) {
+  const wonElsewhere = scope.kind === 'element' && winner !== undefined &&
+    (winner.source.kind === 'inline' || winner.source.entry.state === '') &&
+    !sameTarget(targetOf(winner, spec.element), ownIn ?? { kind: 'readonly', reason: '' });
+  if (ownIn && wonElsewhere) {
+    shown = winner;
+  } else if (ownIn) {
     shown = list.applying.find((one) => !one.via && sameTarget(targetOf(one, spec.element), ownIn)) ?? shown;
   }
   return { list, winner, shown, stateTarget };
@@ -323,7 +344,7 @@ function underCondition(spec: RowSpec, cond: PlaceCondition, one: Contribution):
 /** The places for one row and its pick, built from `placesFor` and the panel's `ui.places`. */
 export function rowPlace(spec: RowSpec, host: StylesHost, rowId = rowIdOf(spec.scope, spec.property, host.element)): RowPlace {
   const cond = rowCondition(spec.scope);
-  const { shown } = readRow(spec);
+  const { shown, winner } = readRow(spec);
   const named = host.ui.newClass?.rowId === rowId ? host.ui.newClass.name : '';
   const places = withNewClassName(placesFor(spec.model, spec.property, cond, spec.element, {
     ownedClass: (name) => host.engine.classes.get(name) ?? null,
@@ -337,12 +358,15 @@ export function rowPlace(spec: RowSpec, host: StylesHost, rowId = rowIdOf(spec.s
   /*
    * A value read from somewhere outside the row's condition (the rule at rest, under a hover) is
    * not where the row writes: that would change the element at rest, or every element the rule
-   * styles. The default place is, as for a new declaration (decision 8).
+   * styles. The default place is, as for a new declaration (decision 8). Except at Base, where a
+   * winner from a size in effect is what the row shows (`readRow`), and so where it writes.
    */
   const picked =
     writable(places.find((place) => place.key === pickedKey)) ??
     (spec.preferInline ? places.find((place) => place.key === 'inline') : undefined) ??
-    (shown && underCondition(spec, cond, shown) ? writable(current ?? undefined) : undefined) ??
+    (shown && (underCondition(spec, cond, shown) || (spec.scope.kind === 'element' && shown === winner))
+      ? writable(current ?? undefined)
+      : undefined) ??
     defaultPlace(spec.model, spec.element, cond, places);
   return { cond, places, current, picked, rowId };
 }
@@ -473,15 +497,23 @@ export function previewChosen(host: StylesHost, spec: RowSpec, picked: Place, te
 }
 
 /**
- * The trash: removes the declaration the row shows, where it is written. One the element alone
- * wears goes at once; one in a rule other elements wear too asks first, since they change with it.
+ * The trash: removes one declaration of the property, where it is written, and nothing else. The
+ * row's removes the one it shows; the cascade menu's, any rung's. One the element alone wears goes
+ * at once; one in a rule other elements wear too asks first, since they change with it. True when
+ * it went at once, false when it asks.
  */
-function removeShown(host: StylesHost, spec: RowSpec, shown: Contribution): void {
-  const { engine, model } = host;
-  const declared = shown.via ?? spec.property;
+export function removeDeclared(
+  host: StylesHost,
+  property: string,
+  element: HTMLElement,
+  shown: Contribution,
+  model: ElementModel = host.model,
+): boolean {
+  const { engine } = host;
+  const declared = shown.via ?? property;
   if (shown.source.kind === 'inline') {
-    engine.overrideStyle(declared, '', spec.element);
-    return;
+    engine.overrideStyle(declared, '', element);
+    return true;
   }
   const entry = shown.source.entry;
   const label = entryLabel(entry);
@@ -489,7 +521,7 @@ function removeShown(host: StylesHost, spec: RowSpec, shown: Contribution): void
   const remove = (): void => engine.removeDeclaration(entry.target, declared);
   if (reach <= 1) {
     remove();
-    return;
+    return true;
   }
   engine.askToConfirm({
     title: `Remove ${declared} from ${label}?`,
@@ -499,6 +531,12 @@ function removeShown(host: StylesHost, spec: RowSpec, shown: Contribution): void
     reversible: true,
     run: remove,
   });
+  return false;
+}
+
+/** The trash's label for a declaration: what goes (the shorthand that supplies it), from where. */
+export function removeLabel(property: string, one: Contribution): string {
+  return `Remove ${one.via ?? property} from ${shortLabel(one)}`;
 }
 
 /**
@@ -750,9 +788,9 @@ export function renderPropertyRow(spec: RowSpec, host: StylesHost): TemplateResu
       ? html`<button
             class="kill tight reset"
             type="button"
-            aria-label=${`Remove ${removable.via ?? property} from ${shortLabel(removable)}`}
-            title=${`Remove ${removable.via ?? property} from ${shortLabel(removable)}`}
-            @click=${() => removeShown(host, spec, removable)}
+            aria-label=${removeLabel(property, removable)}
+            title=${removeLabel(property, removable)}
+            @click=${() => removeDeclared(host, property, element, removable, spec.model)}
           >
             ${icon('trash', 11)}
           </button>`

@@ -5,6 +5,7 @@ import type { Place } from '../../../core/cascade-places.js';
 import type { Contribution } from '../../../core/cascade.js';
 import { shortLabel } from '../../../core/save-plan.js';
 import { field, type FormErrors } from '../../form-errors.js';
+import { renderKill } from '../../kill.js';
 import { renderUses } from '../class-editor.js';
 import '../../controls/value-field.js';
 
@@ -64,6 +65,19 @@ export interface LadderSpec {
     /** The form's field name for the name field. */
     field: string;
   };
+  /**
+   * The trash at the end of a set rung (an idle one too): removes that place's declaration, and
+   * only it, the others staying as they are. Absent (the adder's ladder), no rung has one.
+   */
+  remove?: {
+    /** Whether this declaration can go: one in a read-only block cannot. */
+    can(one: Contribution, place: Place | null): boolean;
+    /** Its label: what goes, and from where. */
+    label(one: Contribution): string;
+    /** Its tooltip: the label, and what else changes with it. */
+    title(one: Contribution): string;
+    run(one: Contribution, place: Place | null): void;
+  };
 }
 
 const isNewClass = (place: Place): boolean => place.key.startsWith('new-class|');
@@ -100,6 +114,23 @@ export function renderLadder(spec: LadderSpec): TemplateResult {
     event.stopPropagation();
     const place = places[(next + places.length) % places.length];
     if (place) spec.onPick(place, true);
+  };
+
+  /*
+   * On the collapsed line, so one press removes a declaration without opening its rung. A sibling
+   * of the rung, not inside it: a button cannot hold another. A rung with nothing to remove keeps
+   * its column empty, so every value in the ladder ends at the same line, as in the rows.
+   */
+  const trash = (one: Contribution | null, place: Place | null): TemplateResult | typeof nothing => {
+    const remove = spec.remove;
+    if (!remove || !one || !remove.can(one, place)) return nothing;
+    return renderKill({
+      label: remove.label(one),
+      title: remove.title(one),
+      tight: true,
+      size: 11,
+      onClick: () => remove.run(one, place),
+    });
   };
 
   const rung = (place: Place): TemplateResult => {
@@ -154,16 +185,17 @@ export function renderLadder(spec: LadderSpec): TemplateResult {
         ${currentValue(place)}
         ${now}
       </button>
+      ${trash(place.declared, place)}
       ${on ? html`<div class="open">${spec.open(place)}</div>` : nothing}`;
   };
 
   return html`<div class="orderhint"><span>${spec.label}</span><span>applies</span></div>
-    <div class="ladder" role="radiogroup" aria-label=${`${spec.label}: where ${spec.property} is written`} @keydown=${onKeydown}>
+    <div class=${`ladder${spec.remove ? ' trims' : ''}`} role="radiogroup" aria-label=${`${spec.label}: where ${spec.property} is written`} @keydown=${onKeydown}>
       ${places.map(rung)}
     </div>
     ${spec.inactive.length
-      ? html`<div class="ladder idles" role="group" aria-label="Not in effect at this width">
-          ${spec.inactive.map((one) => renderIdle(one, spec))}
+      ? html`<div class=${`ladder idles${spec.remove ? ' trims' : ''}`} role="group" aria-label="Not in effect at this width">
+          ${spec.inactive.map((one) => html`${renderIdle(one, spec)}${trash(one, null)}`)}
         </div>`
       : nothing}`;
 }
@@ -236,6 +268,21 @@ export const ladderStyles: CSSResult = css`
   .ladder {
     display: grid;
     gap: 3px;
+  }
+  /*
+   * A ladder whose set rungs carry a trash: rungs, their open editor and the name error in the first
+   * column, each trash beside its rung in the second (the row's 18px trash column).
+   */
+  .ladder.trims {
+    grid-template-columns: minmax(0, 1fr) 18px;
+    column-gap: 3px;
+  }
+  .ladder.trims > * {
+    grid-column: 1;
+  }
+  .ladder.trims > .kill {
+    grid-column: 2;
+    align-self: center;
   }
   /* A rung: radio, place (its size and reach), its value, and the now badge or its room. */
   .lr {
