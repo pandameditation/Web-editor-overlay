@@ -1125,10 +1125,10 @@
         const quick = menu()?.querySelector('.quick');
         const buttons = Array.from(quick?.querySelectorAll('button') ?? []);
         const box = menu()?.querySelector('textarea');
-        // Above the box, because they are an alternative to typing rather than something to do
-        // with what has already been typed.
-        const aboveTheBox = quick && box
-          ? quick.getBoundingClientRect().top < box.getBoundingClientRect().top
+        // Below the box, where they were moved: the box takes focus, so it is what the eye meets
+        // first, and these are the alternative to what it holds.
+        const belowTheBox = quick && box
+          ? quick.getBoundingClientRect().top >= box.getBoundingClientRect().bottom
           : false;
 
         asked.length = 0;
@@ -1141,7 +1141,7 @@
           labels: buttons.map((one) => flat(one)),
           offersTheNamedTwo: buttons.some((one) => /make shorter/i.test(flat(one))) &&
             buttons.some((one) => /improve writing/i.test(flat(one))),
-          aboveTheBox,
+          belowTheBox,
           sentSomething: asked.length === 1,
           // A whole instruction, not the label: "Make shorter" alone invites cutting information.
           sentASentenceNotTheLabel: (asked[0]?.prompt ?? '').length > 40,
@@ -1153,7 +1153,7 @@
         const group = results.quickActionsSendTheirOwnPrompt;
         group.ok =
           group.offersTheNamedTwo === true &&
-          group.aboveTheBox === true &&
+          group.belowTheBox === true &&
           group.sentSomething === true &&
           group.sentASentenceNotTheLabel === true &&
           group.sentTheRightOne === true &&

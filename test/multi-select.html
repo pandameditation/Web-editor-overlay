@@ -581,13 +581,16 @@
         out.menuTopIsFarsClampedTop = menuTop === placed(farTop);
         out.theHeaderCountsTheGroup = (menu().querySelector('.head')?.textContent ?? '').trim() === '2 elements';
         // Single-element items have no one target in a group, so none of them may be offered. The
-        // clipboard items are the exception: they have one meaning for every member.
+        // clipboard items are the exception: they have one meaning for every member, and so does
+        // Edit with AI, which makes the same request of each.
         out.itOffersExactlyTheGroupItems = same(
           menuItems().map((el) => el.dataset.id),
-          ['group-wrap', 'group-save-block', 'group-merge', 'group-delete', 'duplicate', 'copy-element', 'cut', 'paste-below', 'paste-replace', 'undo', 'redo'],
+          ['ai', 'group-wrap', 'group-save-block', 'group-merge', 'group-delete', 'duplicate', 'copy-element', 'cut', 'paste-below', 'paste-replace', 'undo', 'redo'],
         );
         // The group actions sit under Structure, as in the single menu, and Selection follows it.
-        out.theGroupHeadingsAreStructureSelectionOther = same(headings(), ['Structure', 'Selection', 'Other']);
+        // Content comes first, as in the single menu, and holds Edit with AI for the whole group.
+        out.theGroupHeadingsAreContentStructureSelectionOther =
+          same(headings(), ['Content', 'Structure', 'Selection', 'Other']);
         const groupHints = selectionHintsShown();
 
         // The reason is in a tooltip, in the description assistive technology reads, and on screen.
@@ -627,7 +630,7 @@
         await frames();
         out.theSingleMenuPutsClipboardItemsUnderSelection = same(
           menuItems().map((el) => el.dataset.id),
-          ['turn-into', 'text', 'html', 'props', 'styles', 'wrap', 'unwrap', 'extract', 'save-block', 'duplicate', 'copy-element', 'cut', 'paste-below', 'paste-replace', 'up', 'down', 'out', 'in', 'undo', 'redo', 'copy', 'delete'],
+          ['turn-into', 'text', 'ai', 'html', 'props', 'styles', 'wrap', 'unwrap', 'extract', 'save-block', 'duplicate', 'copy-element', 'cut', 'paste-below', 'paste-replace', 'up', 'down', 'out', 'in', 'undo', 'redo', 'copy', 'delete'],
         );
         out.theSingleHeadingsPutSelectionRightAfterStructure =
           same(headings(), ['Content', 'Structure', 'Selection', 'Position', 'Other']);

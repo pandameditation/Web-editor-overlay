@@ -900,6 +900,11 @@ export interface EditorState {
    * different element highlighted is the worst kind of ambiguity in a direct-manipulation tool.
    */
   aiMenuOpen: boolean;
+  /**
+   * The member of a multi-selection the AI menu was opened from (its thumb's menu), so it sits
+   * beside that one. Null means "the primary".
+   */
+  aiMenuAnchor: HTMLElement | null;
   /** Whether the Settings dialog is open. */
   aiSettingsOpen: boolean;
   /**
@@ -1523,6 +1528,7 @@ export class EditorEngine {
       clipboardSize: 0,
       insertAnchor: null,
       aiMenuOpen: false,
+      aiMenuAnchor: null,
       aiSettingsOpen: false,
       settingsCategory: 'general',
       aiOutcome: null,
@@ -2280,6 +2286,7 @@ export class EditorEngine {
       quickMenuPoint: null,
       insertAnchor: null,
       aiMenuOpen: false,
+      aiMenuAnchor: null,
       aiOutcome: null,
       ...(primaryChanged ? { revision: current.revision + 1 } : {}),
     });
@@ -5364,9 +5371,21 @@ export class EditorEngine {
    * first" and "that provider needs a key" are both fixable in one click from here, and finding
    * out after watching a spinner is the version of this that feels broken.
    */
-  async promptAi(prompt: string, el = this.store.value.selected): Promise<RunOutcome | null> {
+  async promptAi(
+    prompt: string,
+    /**
+     * What to edit: one element, or several. Defaults to the selection, so a multi-selection gets
+     * the request once per member, as one run and one undo step. See `AiAgent.runEach`.
+     */
+    target: HTMLElement | readonly HTMLElement[] | null = this.store.value.selection.length > 1
+      ? this.store.value.selection
+      : this.store.value.selected,
+  ): Promise<RunOutcome | null> {
     const asked = prompt.trim();
     if (!asked) return null;
+    const members = target instanceof HTMLElement ? [target] : target ? [...target] : [];
+    const editable = members.filter((one) => isMutable(one));
+    const el = editable[0] ?? null;
     if (!isMutable(el)) {
       this.notify('Select an element first.', 'info');
       return null;
@@ -5391,15 +5410,17 @@ export class EditorEngine {
      * the gap between them was a bug.
      */
     const scope = this.store.value.aiContextScope;
-    const context = renderAiContext(
+    // Built per element, when the run reaches it: in a group, an earlier member's change can be
+    // part of what a later one is shown (a shared class, the parent's layout).
+    const contextOf = (one: HTMLElement): string => renderAiContext(
       buildAiContext(
-        el,
+        one,
         {
           classes: this.classes,
           rules: this.rules,
           // The value being dragged in a field is paint, not state, so the model is told what the
           // element actually declares. Same subtraction the Styles panel makes.
-          preview: this.previewTarget?.el === el ? this.previewTarget : null,
+          preview: this.previewTarget?.el === one ? this.previewTarget : null,
         },
         scope,
       ),
@@ -5409,12 +5430,15 @@ export class EditorEngine {
     // account of this one, and leaving it up while the new one streams reads as its result.
     this.store.patch({ aiBusy: true, aiOutcome: null });
     try {
-      const outcome = await this.runAiOperations(
-        transport({ set, prompt: asked, context, signal: controller.signal }),
-        asked,
-        el,
-        scope,
-      );
+      const outcome = editable.length > 1
+        ? await this.#runAiEach(editable, asked, scope, (one) =>
+          transport({ set, prompt: asked, context: contextOf(one), signal: controller.signal }))
+        : await this.runAiOperations(
+          transport({ set, prompt: asked, context: contextOf(el), signal: controller.signal }),
+          asked,
+          el,
+          scope,
+        );
       this.store.patch({ aiOutcome: outcome });
       if (outcome) this.#announceAiOutcome(outcome);
       return outcome;
@@ -5465,13 +5489,15 @@ export class EditorEngine {
   }
 
   /**
-   * Open or close the AI menu on the selection.
+   * Open or close the AI menu on the selection: one element, or every member of a group.
    *
    * Closing clears the transcript, which is the whole reason this is a method rather than a
    * `patch` from the component: the account of the last run is only meaningful beside the
    * element it changed, so putting the menu away is also the moment to forget it.
+   *
+   * `anchor` is the member it opens beside, when it was opened from that member's thumb menu.
    */
-  setAiMenu(open: boolean): void {
+  setAiMenu(open: boolean, anchor?: HTMLElement): void {
     if (open && !this.store.value.selected) {
       this.notify('Select an element first.', 'info');
       return;
@@ -5479,6 +5505,7 @@ export class EditorEngine {
     this.endTextEdit(true);
     this.store.patch({
       aiMenuOpen: open,
+      aiMenuAnchor: open ? (anchor ?? null) : null,
       quickMenuOpen: false,
       ...(open ? {} : { aiOutcome: null, aiSettingsOpen: false }),
     });
@@ -5575,6 +5602,29 @@ export class EditorEngine {
       },
     });
     return outcome;
+  }
+
+  /** A group's run: the same request per member, one transcript, one undo step. */
+  async #runAiEach(
+    members: readonly HTMLElement[],
+    prompt: string,
+    scope: AiContextScope,
+    operationsFor: (element: HTMLElement) => AsyncIterable<unknown>,
+  ): Promise<RunOutcome> {
+    this.endTextEdit(true);
+    return this.ai.runEach({
+      elements: members,
+      prompt,
+      operationsFor,
+      editable: (one) => isMutable(one),
+      scope,
+      host: {
+        classes: this.classes,
+        rules: this.rules,
+        history: this.history,
+        changed: () => this.#bumpRevision(),
+      },
+    });
   }
 
   /**

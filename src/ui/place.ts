@@ -200,7 +200,16 @@ export class PopoverPlacer {
    * Null means "leave the last placement alone" — either a placement is already in flight, or there
    * is no popover to place. Callers should treat it as a no-op rather than clearing the style.
    */
-  style(popup: HTMLElement | null, request: Omit<PlaceRequest, 'popup' | 'content'>): string | null {
+  style(
+    popup: HTMLElement | null,
+    request: Omit<PlaceRequest, 'popup' | 'content'>,
+    /**
+     * The content's natural height, for a popover whose own scrollHeight cannot report it: one that
+     * scrolls inside a child (a fixed header over a scrolling body) has no overflow of its own, so
+     * its scrollHeight is the height it was last capped to and growing content was never measured.
+     */
+    measure: (popup: HTMLElement) => number = (one) => one.scrollHeight,
+  ): string | null {
     if (this.#placing) return null;
     this.#placing = true;
     try {
@@ -214,7 +223,7 @@ export class PopoverPlacer {
        */
       const rewidthed = box && this.#width !== null && Math.abs(box.width - this.#width) > 0.5;
       if (popup && box && (this.#content === null || rewidthed)) {
-        this.#content = popup.scrollHeight || null;
+        this.#content = measure(popup) || null;
         this.#width = box.width;
       }
       return anchoredStyle({

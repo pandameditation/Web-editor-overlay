@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>The AI menu: opened from the thumb's menu, for a group, and its layout</title>
+  <style>
+    body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+    /* In from the left and down a little, so the popover has room beside or below the members. */
+    main { margin: 60px 0 0 280px; width: 320px; }
+    p { margin: 6px 0; padding: 6px; background: #eef2ff; }
+    #report { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <main id="main">
+    <p id="a">First.</p>
+    <p id="b">Second.</p>
+    <p id="c">Third.</p>
+  </main>
+  <div id="report">
+    <pre id="progress">start</pre>
+    <pre id="out">pending</pre>
+  </div>
+  <script src="settle.js"></script>
+  <script type="module">
+    (async () => {
+      const errors = [];
+      addEventListener('error', (e) => errors.push('error: ' + e.message));
+      addEventListener('unhandledrejection', (e) => errors.push('rejection: ' + String(e.reason)));
+      const progress = (name) => { document.getElementById('progress').textContent = name; };
+      const settle = () => HeoSettle.quiet(60);
+      const byId = (id) => document.getElementById(id);
+      const flat = (node) => (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
+      const results = {};
+      try {
+        const { mount } = await import('../dist/html-editor-overlay.js');
+        /*
+         * A scripted provider. Each request recolours the element it was asked about, named by the
+         * id in its context, so a group run can be checked member by member. `failWith` makes the
+         * next request break the way a network error does.
+         */
+        const asked = [];
+        let failWith = null;
+        const api = mount({
+          theme: 'dark', presets: false, detectScriptContent: false,
+          aiTransport: (request) => {
+            asked.push({ prompt: request.prompt, context: request.context });
+            const failure = failWith;
+            return (async function* () {
+              await HeoSettle.fixed(10); // a reply arrives later, never in the same task
+              if (failure) throw new Error(failure);
+              yield { op: 'setStyles', declarations: { color: 'rgb(20, 80, 160)' } };
+              yield { op: 'summary', text: 'Recoloured it.' };
+            })();
+          },
+        });
+        const engine = api.engine;
+        api.setEditing(true);
+        await engine.whenReady();
+        await settle();
+        const overlay = () => document.querySelector('html-editor-overlay > heo-overlay').shadowRoot;
+        const quick = () => overlay().querySelector('heo-quick-menu')?.shadowRoot;
+        const menu = () => overlay().querySelector('heo-ai-menu')?.shadowRoot;
+        const item = (id) => quick()?.querySelector(`.item[data-id="${id}"]`);
+        const providers = [
+          { id: 'p-one', label: 'First provider', model: 'model-one' },
+          { id: 'p-two', label: 'Second provider', model: 'model-two' },
+          { id: 'p-three', label: 'Third provider', model: 'model-three' },
+        ];
+        const upsert = (one) => engine.ai.upsert({
+          ...one, transport: 'local', provider: 'openai', baseURL: 'http://localhost:11434/v1',
+        });
+
+        progress('single');
+        const single = {};
+        upsert(providers[0]);
+        engine.select(byId('a')); await settle();
+        engine.setQuickMenu(true, byId('a')); await settle();
+        single.theThumbMenuOffersEditWithAi = Boolean(item('ai')) && /Edit with AI/.test(flat(item('ai')));
+        item('ai')?.click(); await settle();
+        single.itOpensTheAiMenu = engine.store.value.aiMenuOpen === true;
+        single.andPutsTheThumbMenuAway = engine.store.value.quickMenuOpen === false;
+        const header = () => menu()?.querySelector('header');
+        single.theTitleSaysEditWithAi = /^Edit with AI/.test(flat(header()?.querySelector('.title')));
+        single.theHeaderNamesTheElement = /#a/.test(flat(header()?.querySelector('.target')));
+        // The reported label is gone: where the key lives is the pill's tooltip now.
+        single.theTransportLabelIsGone = !/in this page/i.test(flat(menu()));
+        const pill = () => header()?.querySelector('.model');
+        single.thePillNamesTheModel = flat(pill()) === 'model-one';
+        // One provider: nothing to cycle, so not a button.
+        single.withOneProviderThePillIsNotAButton = pill()?.localName === 'span';
+        const gear = () => header()?.querySelector('button[aria-label="Settings"]');
+        single.theSettingsGearIsInTheHeader = Boolean(gear());
+        single.andSitsRightAfterThePill = pill()?.nextElementSibling === gear();
+        // Below the box: the one-press requests, then the Context section.
+        const box = menu()?.querySelector('textarea')?.getBoundingClientRect();
+        const chips = menu()?.querySelector('.quick')?.getBoundingClientRect();
+        const context = menu()?.querySelector('.context');
+        single.theSuggestionsAreBelowTheBox = Boolean(box && chips) && chips.top >= box.bottom;
+        single.contextIsASection = flat(context?.querySelector('.group')) === 'Context'
+          && Boolean(context?.querySelector('.scopes .scope'));
+        single.theChipsAreInsideContext = flat(context).includes('This element') && flat(context).includes('Classes');
+        single.contextIsBelowTheSuggestions = Boolean(chips && context)
+          && context.getBoundingClientRect().top >= chips.bottom;
+        results.single = single;
+
+        progress('cycle');
+        const cycle = {};
+        upsert(providers[1]); upsert(providers[2]);
+        engine.ai.activate('p-one');
+        await settle();
+        cycle.withSeveralThePillIsAButton = pill()?.localName === 'button';
+        pill()?.click(); await settle();
+        cycle.aClickGoesToTheNext = engine.ai.active?.id === 'p-two' && flat(pill()) === 'model-two';
+        pill()?.click(); await settle();
+        pill()?.click(); await settle();
+        cycle.andWrapsAtTheEnd = engine.ai.active?.id === 'p-one';
+        pill()?.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true, shiftKey: true }));
+        await settle();
+        cycle.shiftClickGoesBackAndWraps = engine.ai.active?.id === 'p-three';
+        cycle.theTooltipSaysWhichProviderAndHow = /Third provider/.test(pill()?.title ?? '')
+          && /Shift\+click/.test(pill()?.title ?? '');
+        engine.ai.activate('p-one');
+        engine.setAiMenu(false); await settle();
+        results.cycle = cycle;
+
+        progress('group');
+        const group = {};
+        const members = [byId('a'), byId('b'), byId('c')];
+        engine.selectMany(members, byId('a')); await settle();
+        engine.setQuickMenu(true, byId('c')); await settle();
+        group.theGroupMenuOffersEditWithAi = Boolean(item('ai'));
+        item('ai')?.click(); await settle();
+        group.itOpensForTheGroup = engine.store.value.aiMenuOpen === true && engine.selection.length === 3;
+        group.theHeaderCountsTheGroup = flat(header()?.querySelector('.target')) === '3 elements';
+        group.theElementChipSaysEach = /Each element/.test(flat(menu()?.querySelector('.context')));
+        // Beside the member whose thumb opened it, not the primary.
+        group.itIsAnchoredToThatMember = engine.store.value.aiMenuAnchor === byId('c');
+        const sizeBefore = engine.history.size;
+        asked.length = 0;
+        const field = menu()?.querySelector('textarea');
+        field.value = 'make it blue';
+        field.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        await settle();
+        menu()?.querySelector('button.send')?.click();
+        for (let i = 0; i < 100 && (engine.store.value.aiBusy || !engine.store.value.aiOutcome); i += 1) {
+          await HeoSettle.fixed(20); // polling a scripted run to its end
+        }
+        await settle();
+        group.oneRequestPerMember = asked.length === 3;
+        group.eachRequestWasAboutItsOwnMember = ['a', 'b', 'c']
+          .every((id, index) => (asked[index]?.context ?? '').includes(`"id": "${id}"`) || (asked[index]?.context ?? '').includes(`#${id}`));
+        group.everyMemberChanged = members.every((el) => /20, 80, 160/.test(el.getAttribute('style') ?? ''));
+        // One step for the group, as every other group action is.
+        group.oneUndoEntry = engine.history.size === sizeBefore + 1;
+        const outcome = engine.store.value.aiOutcome;
+        group.theTranscriptSaysWhichMember = (outcome?.entries ?? []).length === 3
+          && outcome.entries.every((entry, index) => entry.text.includes(`#${['a', 'b', 'c'][index]}`));
+        engine.undo(); await settle();
+        group.oneUndoTakesTheWholeGroupBack = members.every((el) => !/20, 80, 160/.test(el.getAttribute('style') ?? ''));
+        results.group = group;
+
+        progress('error room');
+        const room = {};
+        engine.setAiMenu(false); await settle();
+        engine.select(byId('b')); await settle();
+        engine.setAiMenu(true); await settle();
+        const popBefore = menu()?.querySelector('.pop')?.getBoundingClientRect();
+        failWith = 'Could not reach the provider: the network request failed (502 Bad Gateway). '
+          + 'Check that the model server is running and that its address in Settings is right.';
+        const field2 = menu()?.querySelector('textarea');
+        field2.value = 'make it blue';
+        field2.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        await settle();
+        menu()?.querySelector('button.send')?.click();
+        for (let i = 0; i < 100 && (engine.store.value.aiBusy || !engine.store.value.aiOutcome); i += 1) {
+          await HeoSettle.fixed(20); // polling a scripted run to its end
+        }
+        await settle();
+        failWith = null;
+        const pop = menu()?.querySelector('.pop');
+        const body = menu()?.querySelector('.body');
+        const log = menu()?.querySelector('.log');
+        room.theFailureIsReported = /502 Bad Gateway/.test(flat(log));
+        room.belowTheContextSection = Boolean(log && menu()?.querySelector('.context'))
+          && log.getBoundingClientRect().top >= menu().querySelector('.context').getBoundingClientRect().bottom;
+        // Re-measured when the error arrived: it used to keep the height from before Send.
+        room.thePopoverGrewForIt = Boolean(pop && popBefore) && pop.getBoundingClientRect().height > popBefore.height + 10;
+        // All of it reachable: in view, or in view once the body is scrolled to the end.
+        body.scrollTop = body.scrollHeight;
+        await settle();
+        const popBox = pop.getBoundingClientRect();
+        const logBox = log.getBoundingClientRect();
+        room.theWholeErrorCanBeRead = logBox.bottom <= popBox.bottom + 1 && logBox.height > 20;
+        room.andThePopoverStaysOnScreen = popBox.top >= 0 && popBox.bottom <= innerHeight;
+        results.room = room;
+      } catch (e) {
+        errors.push('exception: ' + (e && e.message));
+      }
+      const failed = Object.entries(results)
+        .filter(([, group]) => group && typeof group === 'object')
+        .filter(([, group]) => Object.values(group).some((value) => value === false))
+        .map(([name]) => name);
+      results.failed = failed;
+      results.ok = failed.length === 0 && errors.length === 0;
+      results.__errors = errors;
+      document.getElementById('out').textContent = 'RESULTS:' + JSON.stringify(results, null, 1) + ':END';
+    })();
+  </script>
+</body>
+</html>

@@ -653,6 +653,56 @@ export class AiAgent {
     return outcome;
   }
 
+  /**
+   * The same request for each member of a multi-selection, as one run.
+   *
+   * One exchange per member, in order, each with its own stream: the model is shown one element at
+   * a time, exactly as for a single selection, so what it may change and what the broker holds it
+   * to stay per element. Everything lands in one `AiRun`, so the group's changes are one transcript
+   * and one undo step, like every other group action.
+   *
+   * A member an earlier one removed (a parent's text rewritten over it) is reported and passed
+   * over. A failure stops the run: a network error on the first member would only repeat on the
+   * rest, and each attempt costs a request.
+   */
+  async runEach(options: {
+    elements: readonly HTMLElement[];
+    prompt: string;
+    /** The stream for one member, asked for only when the run reaches it. */
+    operationsFor: (element: HTMLElement) => AsyncIterable<unknown>;
+    host: SessionHost;
+    /** Whether a member can still be edited when the run reaches it. */
+    editable: (element: HTMLElement) => boolean;
+    scope: AiContextScope;
+  }): Promise<RunOutcome> {
+    const [first] = options.elements;
+    const run = new AiRun(first, options.prompt, options.host, options.elements);
+    this.#run = run;
+    this.#emit();
+    for (const element of options.elements) {
+      if (run.aborted) break;
+      if (!element.isConnected || !options.editable(element)) {
+        run.skip(element, 'no longer on the page, so it was not edited.');
+        continue;
+      }
+      run.focus(element);
+      try {
+        for await (const raw of options.operationsFor(element)) {
+          if (run.aborted) break;
+          await run.offer(this.review(raw, element, options.scope));
+        }
+      } catch (error) {
+        // Recorded, as in `run`, and the rest of the group is not asked.
+        run.fail(error);
+        break;
+      }
+    }
+    const outcome = run.finish();
+    this.#run = null;
+    this.#emit();
+    return outcome;
+  }
+
   /* ---------------------------------------------------------------------- */
 
   onChange(listener: () => void): () => void {

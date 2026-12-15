@@ -25,9 +25,10 @@ import { field, FormErrors } from '../form-errors.js';
  * model attached would send somebody's page somewhere without being asked. So the empty state
  * explains what the feature does and offers the one action that turns it on.
  *
- * **Ready.** An input, and under it the controls that decide what a request means — which
- * provider, and what it is allowed to touch. Both are one click from the prompt because both
- * change the answer.
+ * **Ready.** A title row naming the model (a pill that cycles through the providers, beside the
+ * settings gear), the input, the one-press requests and Send under it, then the Context section:
+ * what the request may see and touch. All of it one click from the prompt, because all of it
+ * changes the answer. With several elements selected, the request is made for each of them.
  *
  * **Afterwards.** The run's own account of itself: what it did, what it declined, and what
  * reached past this element. That last part is why the transcript exists rather than a toast —
@@ -70,35 +71,94 @@ export class HeoAiMenu extends HeoElement {
         }
       }
 
+      /*
+       * The title row: what this is, what it edits, and which model answers. Stays put while the
+       * body scrolls, so the model and its settings are always one click away.
+       */
       header {
+        flex: 0 0 auto;
         display: flex;
         align-items: center;
         gap: 6px;
-        padding: 9px 10px 0;
-        color: var(--heo-text-dim);
-        font-size: 10.5px;
+        min-height: 36px;
+        padding: 6px 6px 6px 10px;
+        border-bottom: 1px solid var(--heo-line);
       }
-      header .who {
+      header .title {
         display: inline-flex;
+        flex: 0 0 auto;
         align-items: center;
-        gap: 4px;
-        min-width: 0;
+        gap: 6px;
+        color: var(--heo-text);
+        font-size: 12px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      header .title svg {
         color: var(--heo-accent);
-        font-family: var(--heo-mono);
-        font-size: 10px;
+      }
+      /* What it edits, in the quick menu's head ink: the element's label, or how many. */
+      header .target {
+        flex: 0 1 auto;
+        min-width: 0;
         overflow: hidden;
+        color: var(--heo-text-dim);
+        font-family: var(--heo-mono);
+        font-size: 10.5px;
         text-overflow: ellipsis;
         white-space: nowrap;
       }
       header .spacer {
         flex: 1 1 auto;
       }
+      /*
+       * The model, as a pill that cycles: the unit chip of a length field, the same size, fill and
+       * ink, and the same gesture (a click for the next, Shift+click for the previous). With one
+       * provider there is nothing to cycle, so it is the same pill as a plain label.
+       */
+      .model {
+        flex: 0 1 auto;
+        min-width: 0;
+        max-width: 150px;
+        height: 20px;
+        padding: 0 6px;
+        overflow: hidden;
+        border: 0;
+        border-radius: 5px;
+        background: var(--heo-hover);
+        color: var(--heo-text-dim);
+        font-family: var(--heo-mono);
+        font-size: 10px;
+        line-height: 20px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      button.model {
+        cursor: pointer;
+      }
+      button.model:hover:not(:disabled) {
+        background: var(--heo-active);
+        color: var(--heo-text);
+      }
+      button.model:disabled {
+        cursor: not-allowed;
+      }
+
+      /*
+       * The body scrolls, not the popover: with the title fixed above it, a long transcript or an
+       * error from the network is scrolled to rather than cut off at the popover's edge.
+       */
+      .body {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+      }
 
       form {
         display: flex;
         flex-direction: column;
         gap: 7px;
-        padding: 8px 10px 10px;
+        padding: 10px 10px 10px;
       }
       textarea {
         width: 100%;
@@ -122,25 +182,39 @@ export class HeoAiMenu extends HeoElement {
         color: var(--heo-text-faint);
       }
 
-      /* The row under the input: settings, provider, send. Everything that decides what
-         pressing Send means, in the order it is decided in. */
+      /* The row under the input: the one-press requests, and Send at the end of it. */
       .row {
         display: flex;
-        align-items: center;
+        align-items: flex-start;
         gap: 6px;
       }
-      .row .spacer {
+      .row .quick {
         flex: 1 1 auto;
+        min-width: 0;
       }
-      select {
-        max-width: 132px;
-        padding: 3px 5px;
-        border: 1px solid var(--heo-line);
-        border-radius: var(--heo-r-sm);
-        background: var(--heo-sunken);
+      .row .send {
+        flex: 0 0 auto;
+        margin-left: auto;
+      }
+
+      /*
+       * The section heading, in the quick menu's: this popover opens from that menu, and the two
+       * label their sections alike.
+       */
+      .context {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        margin: 3px -10px 0;
+        padding: 8px 10px 0;
+        border-top: 1px solid var(--heo-line);
+      }
+      .group {
         color: var(--heo-text-dim);
-        font: inherit;
-        font-size: 10.5px;
+        font-size: 9.5px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
       }
 
       /*
@@ -237,13 +311,8 @@ export class HeoAiMenu extends HeoElement {
       .intro {
         padding: 4px 10px 12px;
       }
-      .intro h3 {
-        margin: 4px 0 5px;
-        font-size: 12.5px;
-        font-weight: 600;
-      }
       .intro p {
-        margin: 0 0 10px;
+        margin: 8px 0 10px;
         color: var(--heo-text-dim);
         font-size: 11px;
         line-height: 1.55;
@@ -254,7 +323,6 @@ export class HeoAiMenu extends HeoElement {
         flex-direction: column;
         gap: 5px;
         padding: 0 10px 10px;
-        overflow-y: auto;
       }
       .said {
         margin: 0 0 3px;
@@ -317,6 +385,9 @@ export class HeoAiMenu extends HeoElement {
     (s) =>
       [
         s.selected,
+        // A group's menu says how many it edits, and sits by the member it was opened from.
+        s.selection,
+        s.aiMenuAnchor,
         s.aiMenuOpen,
         s.aiSettingsOpen,
         s.aiOutcome,
@@ -366,22 +437,52 @@ export class HeoAiMenu extends HeoElement {
     this.field?.focus({ preventScroll: true });
   }
 
+  /** What the content was last measured with, so a change to any of it is measured again. */
+  #measuredFor: readonly unknown[] = [];
+
   override updated(changed: Map<string, unknown>): void {
-    // The transcript arriving changes the height, so the measurement has to be retaken — a run
-    // that adds four lines to the popover would otherwise overflow the box it was placed in.
-    if (changed.has('draft') || changed.has('state')) this.#placer.invalidate();
+    /*
+     * The transcript arriving changes the height, so the measurement has to be retaken — a run
+     * that adds four lines to the popover would otherwise overflow the box it was placed in.
+     *
+     * By the fields that change the content, compared here. This used to test changed.has('state'),
+     * which never holds: the store controller is not a reactive property, so only the draft ever
+     * re-measured, and an error arriving after Send was cut off at the height measured before it.
+     */
+    const s = this.state.value;
+    const content = [s.aiOutcome, s.aiBusy, s.aiContextScope, s.registry, s.selection, s.aiMenuAnchor];
+    if (changed.has('draft') || !shallowArrayEquals(content, this.#measuredFor)) {
+      this.#measuredFor = content;
+      this.#placer.invalidate();
+    }
     this.#position();
   }
 
+  /** The element the popover sits by: the member it was opened from, or the primary. */
+  #anchor(): HTMLElement | null {
+    const { selected, selection, aiMenuAnchor } = this.state.value;
+    return aiMenuAnchor && aiMenuAnchor.isConnected && selection.includes(aiMenuAnchor) ? aiMenuAnchor : selected;
+  }
+
   #position(): void {
-    const selected = this.state.value.selected;
-    if (!selected?.isConnected) return;
-    const box = visualBox(selected);
-    const style = this.#placer.style(this.renderRoot.querySelector<HTMLElement>('.pop'), {
-      anchor: new DOMRect(box.left, box.top, box.width, box.height),
-      minWidth: 320,
-      estimate: 220,
-    });
+    const anchor = this.#anchor();
+    if (!anchor?.isConnected) return;
+    const box = visualBox(anchor);
+    const style = this.#placer.style(
+      this.renderRoot.querySelector<HTMLElement>('.pop'),
+      {
+        anchor: new DOMRect(box.left, box.top, box.width, box.height),
+        minWidth: 320,
+        estimate: 220,
+      },
+      // The title and the body's full height: the body scrolls, so the popover never overflows.
+      (pop) => {
+        const head = pop.querySelector('header')?.offsetHeight ?? 0;
+        const body = pop.querySelector<HTMLElement>('.body')?.scrollHeight ?? 0;
+        // The 1px border, top and bottom.
+        return head + body + 2;
+      },
+    );
     if (style !== null) this.popStyle = style;
   }
 
@@ -441,7 +542,7 @@ export class HeoAiMenu extends HeoElement {
      * Two passes rather than one because the popover does not exist until it renders, which is
      * the same reason every other popover here places twice.
      */
-    const box = visualBox(selected);
+    const box = visualBox(this.#anchor() ?? selected);
     const style =
       this.popStyle ||
       anchoredStyle({
@@ -460,9 +561,76 @@ export class HeoAiMenu extends HeoElement {
      * anyway. Configuring a provider is a task of its own, not a step inside this prompt, so it
      * belongs at the overlay root beside every other dialog. See `overlay-root`.
      */
+    const configured = this.editor.ai.configured;
     return html`<div class="pop surface" style=${style} @pointerdown=${(e: Event) => e.stopPropagation()}>
-      ${this.editor.ai.configured ? this.#renderReady(selected) : this.#renderIntro()}
+      ${this.#renderHeader(configured)}
+      <div class="body">${configured ? this.#renderReady() : this.#renderIntro()}</div>
     </div>`;
+  }
+
+  /** What this popover edits: the element, or how many when it edits a group. */
+  #targetLabel(): string {
+    const { selected, selection } = this.state.value;
+    const members = selection.filter((one) => one.isConnected);
+    if (members.length > 1) return `${members.length} elements`;
+    return selected ? labelFor(selected) : '';
+  }
+
+  /**
+   * The title, what it edits, the model and its settings. The model and the gear only once there
+   * is a provider: before that the body's own button is the way in.
+   */
+  #renderHeader(configured: boolean): TemplateResult {
+    const busy = this.state.value.aiBusy;
+    const set = this.editor.ai.active;
+    const sets = this.editor.ai.list();
+    const status = set ? this.editor.ai.keyStatus(set.id) : null;
+    // Where the key lives was the header's whole text; it is the pill's tooltip now, beside the
+    // model it is about.
+    const where = set ? describeTransport(set, status?.persistence ?? 'none').detail : '';
+    const cycles = sets.length > 1;
+    const tip = set
+      ? `${set.label}: ${set.model}. ${where}${cycles ? ' Click for the next provider, Shift+click for the previous.' : ''}`
+      : '';
+    return html`<header>
+      <span class="title">${icon('sparkle', 12)} Edit with AI</span>
+      <span class="target" title=${this.#targetLabel()}>${this.#targetLabel()}</span>
+      <span class="spacer"></span>
+      ${configured && set
+        ? cycles
+          ? html`<button
+              class="model"
+              type="button"
+              aria-label=${`Model: ${set.model}, from ${set.label}. Switch provider`}
+              title=${tip}
+              ?disabled=${busy}
+              @click=${(event: MouseEvent) => this.#cycleProvider(event.shiftKey ? -1 : 1)}
+            >
+              ${set.model}
+            </button>`
+          : html`<span class="model" title=${tip}>${set.model}</span>`
+        : nothing}
+      ${configured
+        ? html`<button
+            class="btn icon ghost sm"
+            type="button"
+            aria-label="Settings"
+            title="Providers, keys and what the AI may change"
+            @click=${() => this.editor.setAiSettings(true)}
+          >
+            ${icon('settings', 12)}
+          </button>`
+        : nothing}
+    </header>`;
+  }
+
+  /** The next provider in the user's order (or the previous), wrapping at either end. */
+  #cycleProvider(step: 1 | -1): void {
+    const sets = this.editor.ai.list();
+    if (sets.length < 2) return;
+    const at = Math.max(0, sets.findIndex((one) => one.id === this.editor.ai.active?.id));
+    const next = sets[(at + step + sets.length) % sets.length];
+    this.editor.ai.activate(next.id);
   }
 
   /**
@@ -473,10 +641,10 @@ export class HeoAiMenu extends HeoElement {
    * immediately, and answering it unprompted is cheaper than being asked.
    */
   #renderIntro(): TemplateResult {
+    const many = this.state.value.selection.length > 1;
     return html`<div class="intro">
-      <h3>${icon('sparkle', 13)} Edit with words</h3>
       <p>
-        Describe a change and it edits this element's text and styles. Bring your own model —
+        Describe a change and it edits ${many ? 'each selected element\'s' : 'this element\'s'} text and styles. Bring your own model —
         nothing is sent anywhere until you set one up.
       </p>
       <button
@@ -489,57 +657,25 @@ export class HeoAiMenu extends HeoElement {
     </div>`;
   }
 
-  #renderReady(el: HTMLElement): TemplateResult {
+  #renderReady(): TemplateResult {
     const busy = this.state.value.aiBusy;
     const outcome = this.state.value.aiOutcome;
     const set = this.editor.ai.active;
-    const sets = this.editor.ai.list();
-    const status = set ? this.editor.ai.keyStatus(set.id) : null;
-    const badge = set ? describeTransport(set, status?.persistence ?? 'none') : null;
     const missing = Boolean(set && !this.editor.ai.ready(set));
+    const many = this.state.value.selection.length > 1;
 
     return html`
-      <header>
-        ${icon('sparkle', 11)}
-        <span>${labelFor(el)}</span>
-        <span class="spacer"></span>
-        ${badge
-        ? html`<span class="who" title=${badge.detail}>${badge.badge}</span>`
-        : nothing}
-      </header>
-
       <form
         @submit=${(event: Event) => {
         event.preventDefault();
         this.#send();
       }}
       >
-        <!--
-          Above the box, not below it.
-
-          These are an alternative to typing, so they belong where the eye arrives before the
-          empty field rather than after it — below the textarea they read as things to do with
-          what you have already written.
-        -->
-        <div class="quick" role="group" aria-label="Common requests">
-          ${AI_QUICK_ACTIONS.map(
-        (action) => html`<button
-              class="chip"
-              type="button"
-              ?disabled=${busy || missing}
-              title=${action.prompt}
-              @click=${() => this.#send(action.prompt)}
-            >
-              ${action.label}
-            </button>`,
-      )}
-        </div>
-
         <textarea
           ${field(this.promptForm, 'ai-prompt', { required: true })}
           .value=${this.draft}
-          placeholder="Describe a change in text or style"
-          aria-label="Describe a change in text or style"
+          placeholder=${many ? 'Describe a change for each of them' : 'Describe a change in text or style'}
+          aria-label=${many ? 'Describe a change for each selected element' : 'Describe a change in text or style'}
           ?disabled=${busy}
           @input=${(event: Event) => {
         this.draft = (event.target as HTMLTextAreaElement).value;
@@ -567,45 +703,30 @@ export class HeoAiMenu extends HeoElement {
             </p>`
         : nothing}
 
+        <!--
+          Below the box, with Send at the end of the row: the box is where the eye lands first,
+          since focus is there, and a one-press request is the alternative to what it holds.
+        -->
         <div class="row">
-          <button
-            class="btn icon ghost"
-            type="button"
-            aria-label="Settings"
-            title="Providers, keys and what the AI may change"
-            @click=${() => this.editor.setAiSettings(true)}
-          >
-            ${icon('settings', 12)}
-          </button>
-
-          <!--
-            Only with a choice to make.
-            One provider and a dropdown holding it is a control that cannot do anything, and
-            the badge in the header already says which one is in use.
-          -->
-          ${sets.length > 1
-        ? html`<select
-                aria-label="Provider"
-                ?disabled=${busy}
-                @change=${(event: Event) =>
-            this.editor.ai.activate((event.target as HTMLSelectElement).value)}
+          <div class="quick" role="group" aria-label="Common requests">
+            ${AI_QUICK_ACTIONS.map(
+          (action) => html`<button
+                class="chip"
+                type="button"
+                ?disabled=${busy || missing}
+                title=${action.prompt}
+                @click=${() => this.#send(action.prompt)}
               >
-                ${sets.map(
-              (one) => html`<option value=${one.id} ?selected=${one.id === set?.id}>
-                      ${one.label}
-                    </option>`,
-            )}
-              </select>`
-        : nothing}
-
-          <span class="spacer"></span>
-
+                ${action.label}
+              </button>`,
+        )}
+          </div>
           ${busy
-        ? html`<button class="btn sm" type="button" @click=${() => this.editor.stopAi()}>
+        ? html`<button class="btn sm send" type="button" @click=${() => this.editor.stopAi()}>
                 ${icon('close', 11)} Stop
               </button>`
         : html`<button
-                class="btn primary sm"
+                class="btn primary sm send"
                 type="submit"
                 ?disabled=${missing}
                 title=${missing ? 'This provider needs an API key first' : 'Send'}
@@ -641,11 +762,15 @@ export class HeoAiMenu extends HeoElement {
     const include = this.state.value.aiContextScope;
     const busy = this.state.value.aiBusy;
 
-    return html`<div class="scopes" role="group" aria-label="What this request may change">
+    return html`<div class="context">
+      <div class="group">Context</div>
+      <div class="scopes" role="group" aria-label="What this request may change">
       ${AI_CONTEXT_LABELS.map((entry) => {
       if (entry.key === 'element') {
+        // A group request describes each member to the model in turn, so the chip says so.
+        const many = this.state.value.selection.length > 1;
         return html`<span class="scope on fixed" title=${entry.hint}>
-            ${icon('check', 9)} ${entry.label}
+            ${icon('check', 9)} ${many ? 'Each element' : entry.label}
           </span>`;
       }
       const key = entry.key;
@@ -666,6 +791,7 @@ export class HeoAiMenu extends HeoElement {
           ${on ? icon('check', 9) : icon('plus', 9)} ${entry.label}
         </button>`;
     })}
+      </div>
     </div>`;
   }
 
@@ -686,17 +812,21 @@ export class HeoAiMenu extends HeoElement {
       (warning) => html`<span class="caveat">${icon('alert', 11)}<span>${warning}</span></span>`,
     )}
 
-      ${outcome.entries.map(
-      (entry) => html`<span class=${`entry ${entry.outcome}`}>
+      ${outcome.entries
+        // A failure is the run's summary and also its last line; said once, as the summary.
+        .filter((entry) => !(outcome.failure && entry.outcome === 'refused' && entry.text === outcome.failure
+          && outcome.summary.startsWith(outcome.failure)))
+        .map(
+          (entry) => html`<span class=${`entry ${entry.outcome}`}>
           <span class="g">${icon(glyph[entry.outcome], 10)}</span>
           <span>
             ${entry.text}
             ${(entry.notes ?? []).length
-          ? html`<span class="note"> — ${(entry.notes ?? []).join('; ')}</span>`
-          : nothing}
+              ? html`<span class="note"> — ${(entry.notes ?? []).join('; ')}</span>`
+              : nothing}
           </span>
         </span>`,
-    )}
+        )}
 
       ${outcome.applied
         ? html`<button

@@ -95,10 +95,18 @@ export interface RunOutcome {
  * Holds the element, the commands applied so far, and the transcript. Created per request and
  * discarded when it finishes: nothing about one run is worth carrying into the next, and a
  * long-lived object holding a detached element is how the editor would leak a page.
+ *
+ * A run over a multi-selection is still one run: the same request is answered once per member,
+ * each answer applied to its own member (see `focus`), and the whole of it is one transcript and
+ * one entry on the undo stack, as every other group action is.
  */
 export class AiRun {
+  /** The first element the run edits; `current` is the one it is editing now. */
   readonly element: HTMLElement;
   readonly prompt: string;
+  /** Every element the run will edit, in order. One for a single element. */
+  readonly members: readonly HTMLElement[];
+  #current: HTMLElement;
 
   #host: SessionHost;
   #commands: Command[] = [];
@@ -111,14 +119,49 @@ export class AiRun {
   #settled = false;
   /** Why the request stopped, when it stopped by breaking rather than by finishing. */
   #failure: string | null = null;
-  /** Text rewritten during this run, so the identity snapshot is taken exactly once. */
-  #textIdentity: IdentityMap | undefined;
-  #textBefore: string | null = null;
+  /**
+   * Text rewritten during this run, per element, so each identity snapshot is taken exactly once.
+   * Per element because a group run rewrites several, each against its own markup.
+   */
+  #textBefore = new Map<HTMLElement, { html: string; identity: IdentityMap }>();
+  /** Each member's closing message, for a group's summary. */
+  #summaries: { element: HTMLElement; text: string }[] = [];
 
-  constructor(element: HTMLElement, prompt: string, host: SessionHost) {
+  constructor(
+    element: HTMLElement,
+    prompt: string,
+    host: SessionHost,
+    members: readonly HTMLElement[] = [element],
+  ) {
     this.element = element;
     this.prompt = prompt;
     this.#host = host;
+    this.members = members.length ? members : [element];
+    this.#current = element;
+  }
+
+  /** The element operations apply to now. */
+  get current(): HTMLElement {
+    return this.#current;
+  }
+
+  /** True when the run edits more than one element, so its transcript says which. */
+  get grouped(): boolean {
+    return this.members.length > 1;
+  }
+
+  /** Move on to the next member of a group run: what is offered from here applies to it. */
+  focus(element: HTMLElement): void {
+    this.#current = element;
+  }
+
+  /**
+   * A member the run could not reach, and why: removed by an earlier member's change (a parent's
+   * text rewritten over it), or not editable. Said rather than skipped silently, so a group run
+   * accounts for every member it was given.
+   */
+  skip(element: HTMLElement, reason: string): void {
+    this.#entries.push({ outcome: 'skipped', text: `${labelFor(element)}: ${reason}` });
   }
 
   get applied(): number {
@@ -158,13 +201,15 @@ export class AiRun {
   async offer(verdict: { ok: true; plan: PlannedOperation } | { ok: false; reason: string }): Promise<void> {
     if (this.#settled || this.#aborted) return;
     if (!verdict.ok) {
-      this.#entries.push({ outcome: 'refused', text: verdict.reason });
+      this.#entries.push({ outcome: 'refused', text: `${this.#who()}${verdict.reason}` });
       return;
     }
     const { plan } = verdict;
 
     if (plan.op.op === 'summary') {
       this.#summary = plan.op.text;
+      this.#summaries = this.#summaries.filter((one) => one.element !== this.#current);
+      this.#summaries.push({ element: this.#current, text: plan.op.text });
       return;
     }
 
@@ -182,27 +227,27 @@ export class AiRun {
     if (!command) {
       this.#entries.push({
         outcome: 'refused',
-        text: `${plan.describe} — the editor could not apply that.`,
+        text: `${this.#who()}${plan.describe} — the editor could not apply that.`,
       });
       return;
     }
 
     const ops = domRecorder.capture(
       () => withoutProvenance(() => command.apply()),
-      shadowRootsOf(this.element),
+      shadowRootsOf(this.#current),
     );
     // An operation that leaves a shape no HTML file can hold is taken back and reported.
     const refusal = refusalFor(ops);
     if (refusal) {
       withoutProvenance(() => domRecorder.ignore(() => revertOps(ops)));
-      this.#entries.push({ outcome: 'refused', text: `${plan.describe} — ${refusal}` });
+      this.#entries.push({ outcome: 'refused', text: `${this.#who()}${plan.describe} — ${refusal}` });
       return;
     }
     this.#journal.push(...ops);
     this.#commands.push(command);
     this.#entries.push({
       outcome: 'done',
-      text: plan.describe,
+      text: `${this.#who()}${plan.describe}`,
       sideEffect: plan.sideEffect,
       notes: [...(plan.removed ?? []), ...(plan.rejected ?? [])].length
         ? [...(plan.removed ?? []), ...(plan.rejected ?? [])]
@@ -260,7 +305,7 @@ export class AiRun {
   outcome(): RunOutcome {
     const applied = this.#entries.filter((entry) => entry.outcome === 'done').length;
     return {
-      summary: this.#summary || this.#standInSummary(applied),
+      summary: this.#groupSummary() || this.#summary || this.#standInSummary(applied),
       entries: [...this.#entries],
       warnings: [...this.#warnings],
       applied,
@@ -282,7 +327,7 @@ export class AiRun {
    * the boundary is the one thing that must have exactly one.
    */
   #build(plan: PlannedOperation): Command | null {
-    const el = this.element;
+    const el = this.#current;
     switch (plan.op.op) {
       case 'setText': {
         /*
@@ -293,12 +338,13 @@ export class AiRun {
          * the state before the first rewrite, not the second, so the first snapshot is the one
          * that survives — and `#textBefore` is what makes the pair consistent.
          */
-        if (this.#textBefore === null) {
-          this.#textBefore = el.innerHTML;
-          this.#textIdentity = captureIdentity(el);
+        let before = this.#textBefore.get(el);
+        if (!before) {
+          before = { html: el.innerHTML, identity: captureIdentity(el) };
+          this.#textBefore.set(el, before);
         }
-        const command = setInnerHTML(el, this.#textBefore, plan.op.html, {
-          before: this.#textIdentity,
+        const command = setInnerHTML(el, before.html, plan.op.html, {
+          before: before.identity,
         });
         command.label = `Rewrite ${labelFor(el)}`;
         // The element is the user's now, whatever the page does next. Said here for the same
@@ -442,8 +488,25 @@ export class AiRun {
   /** The undo label, which is the user's own words back at them, trimmed to fit a tooltip. */
   #label(): string {
     const asked = this.prompt.trim().replace(/\s+/g, ' ');
-    if (!asked) return `AI edit of ${labelFor(this.element)}`;
+    if (!asked) {
+      return this.grouped ? `AI edit of ${this.members.length} elements` : `AI edit of ${labelFor(this.element)}`;
+    }
     return asked.length > 48 ? `AI: ${asked.slice(0, 47)}…` : `AI: ${asked}`;
+  }
+
+  /** In a group run, which member a transcript line is about. Nothing for one element. */
+  #who(): string {
+    return this.grouped ? `${labelFor(this.#current)}: ` : '';
+  }
+
+  /**
+   * A group run's summary: each member's closing message, said once per member that sent one.
+   * One element keeps the model's own sentence as it was.
+   */
+  #groupSummary(): string {
+    if (!this.grouped || !this.#summaries.length) return '';
+    if (this.#failure) return '';
+    return this.#summaries.map((one) => `${labelFor(one.element)}: ${one.text}`).join(' ');
   }
 
   /**

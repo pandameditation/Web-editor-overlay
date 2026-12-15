@@ -273,6 +273,19 @@ export class HeoQuickMenu extends HeoElement {
     const reasonOf = (verdict: { ok: true } | { ok: false; reason: string }): string =>
       verdict.ok ? '' : verdict.reason;
 
+    const anchor = this.#anchor(members);
+    const content: MenuItem[] = [
+      {
+        // The same request for every member, as one run and one undo step.
+        id: 'ai',
+        label: 'Edit with AI…',
+        glyph: 'sparkle',
+        disabled: !members.some((member) => isMutable(member)),
+        reason: 'None of the selected elements can be edited.',
+        run: () => this.editor.setAiMenu(true, anchor),
+      },
+    ];
+
     const structure: MenuItem[] = [
       {
         id: 'group-wrap',
@@ -325,6 +338,8 @@ export class HeoQuickMenu extends HeoElement {
       <div class="head">
         ${icon('cursor', 11)}<span class="name">${members.length} elements</span>
       </div>
+      <div class="group">Content</div>
+      ${content.map((item) => this.#renderItem(item))}
       <div class="group">Structure</div>
       ${structure.map((item) => this.#renderItem(item))}
       <div class="group">Selection</div>
@@ -506,6 +521,16 @@ export class HeoQuickMenu extends HeoElement {
           },
         },
       {
+        id: 'ai',
+        label: 'Edit with AI…',
+        glyph: 'sparkle',
+        disabled: !mutable,
+        reason: NOT_ON_THE_BODY,
+        reasonVisible: false,
+        // Opens beside the element, as the sparkle on its outline does; this menu closes for it.
+        run: () => this.editor.setAiMenu(true, el),
+      },
+      {
         id: 'html',
         label: 'Edit HTML',
         glyph: 'code',
@@ -681,6 +706,12 @@ export class HeoQuickMenu extends HeoElement {
       <div class="group">Other</div>
       ${rest.map((item) => this.#renderItem(item))}
     `;
+  }
+
+  /** The member this menu was opened from, while it is still one; otherwise the primary. */
+  #anchor(members: readonly HTMLElement[]): HTMLElement | undefined {
+    const anchor = this.state.value.quickMenuAnchor;
+    return anchor && members.includes(anchor) ? anchor : undefined;
   }
 
   #renderWrap(target: HTMLElement | readonly HTMLElement[]): TemplateResult {
