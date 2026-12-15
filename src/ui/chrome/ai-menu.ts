@@ -2,6 +2,8 @@ import { css, html, nothing, type TemplateResult } from 'lit';
 import { customElement, query, state } from 'lit/decorators.js';
 import { labelFor, visualBox } from '../../core/dom.js';
 import type { RunOutcome } from '../../core/ai/session.js';
+import type { AiSentRequest } from '../../core/ai/transport.js';
+import { copyToClipboard } from '../../core/design-system.js';
 import { AI_CONTEXT_LABELS, AI_QUICK_ACTIONS, describeTransport } from '../../core/ai/types.js';
 import { listen, unlisten } from '../../core/shield.js';
 import { shallowArrayEquals, StoreController } from '../../core/store.js';
@@ -373,6 +375,66 @@ export class HeoAiMenu extends HeoElement {
         font-size: 10px;
         line-height: 1.5;
       }
+      /*
+       * What was sent, behind a disclosure: the Styles panel's fine-tuning toggle (accent ink, a
+       * chevron, no chrome), since it is extra detail and not part of the run's account.
+       */
+      .more {
+        display: inline-flex;
+        align-self: flex-start;
+        align-items: center;
+        gap: 4px;
+        margin: 2px 0 0;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--heo-accent-text);
+        font: inherit;
+        font-size: 11.5px;
+        cursor: pointer;
+      }
+      .sent {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .request {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .request-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+      .request-head .src {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      /* The messages as text, in the box the prompt is typed in: sunken, ruled, monospace. */
+      pre.sent-text {
+        max-height: 180px;
+        margin: 0 0 4px;
+        padding: 7px 8px;
+        overflow: auto;
+        border: 1px solid var(--heo-line);
+        border-radius: var(--heo-r-sm);
+        background: var(--heo-sunken);
+        color: var(--heo-text-dim);
+        font-family: var(--heo-mono);
+        font-size: 10.5px;
+        line-height: 1.5;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      pre.sent-text:focus-visible {
+        border-color: var(--heo-accent-line);
+      }
       .undo {
         align-self: flex-start;
       }
@@ -391,6 +453,7 @@ export class HeoAiMenu extends HeoElement {
         s.aiMenuOpen,
         s.aiSettingsOpen,
         s.aiOutcome,
+        s.aiRequests,
         s.aiBusy,
         // A fresh object per change, so reference comparison in the slice is enough. Omitting it
         // is the bug that made the menu render stale — see the note on the overlay root's slice.
@@ -404,6 +467,8 @@ export class HeoAiMenu extends HeoElement {
   @state() private draft = '';
   /** Where the popover sits, written from `updated` once its real height is known. */
   @state() private popStyle = '';
+  /** Whether "Sent to the model" is expanded. Kept across runs while the menu stays open. */
+  @state() private sentOpen = false;
 
   @query('textarea') private field?: HTMLTextAreaElement;
 
@@ -450,8 +515,8 @@ export class HeoAiMenu extends HeoElement {
      * re-measured, and an error arriving after Send was cut off at the height measured before it.
      */
     const s = this.state.value;
-    const content = [s.aiOutcome, s.aiBusy, s.aiContextScope, s.registry, s.selection, s.aiMenuAnchor];
-    if (changed.has('draft') || !shallowArrayEquals(content, this.#measuredFor)) {
+    const content = [s.aiOutcome, s.aiRequests, s.aiBusy, s.aiContextScope, s.registry, s.selection, s.aiMenuAnchor];
+    if (changed.has('draft') || changed.has('sentOpen') || !shallowArrayEquals(content, this.#measuredFor)) {
       this.#measuredFor = content;
       this.#placer.invalidate();
     }
@@ -748,7 +813,12 @@ export class HeoAiMenu extends HeoElement {
         ${this.#renderScopes()}
       </form>
 
-      ${outcome ? this.#renderOutcome(outcome) : nothing}
+      ${outcome
+        ? this.#renderOutcome(outcome)
+        // While it waits for a reply, what was sent is already known, and is the thing to check.
+        : this.state.value.aiRequests.length
+          ? html`<div class="log">${this.#renderSent()}</div>`
+          : nothing}
     `;
   }
 
@@ -806,6 +876,69 @@ export class HeoAiMenu extends HeoElement {
   }
 
   /**
+   * Exactly what the model was given, for debugging a request: the system prompt and the message
+   * (the request, then the element's context), one block per element asked about. Collapsed by
+   * default, under the transcript, because it is long and most runs need none of it.
+   */
+  #renderSent(): TemplateResult | typeof nothing {
+    const requests = this.state.value.aiRequests;
+    if (!requests.length) return nothing;
+    const many = requests.length > 1;
+    const open = this.sentOpen;
+    return html`
+      <button
+        class="more"
+        type="button"
+        aria-expanded=${open ? 'true' : 'false'}
+        aria-controls="sent"
+        @click=${() => {
+        this.sentOpen = !open;
+      }}
+      >
+        ${many ? `Sent to the model (${requests.length} requests)` : 'Sent to the model'}
+        ${icon(open ? 'chevronUp' : 'chevronDown', 10)}
+      </button>
+      ${open
+        ? html`<div class="sent" id="sent">
+            ${requests.map((request, index) => this.#renderRequest(request, many ? index + 1 : 0))}
+          </div>`
+        : nothing}
+    `;
+  }
+
+  #renderRequest(request: AiSentRequest, number: number): TemplateResult {
+    const name = number ? `Request ${number}, ${request.target}` : 'Request';
+    return html`<div class="request" data-target=${request.target}>
+      <div class="request-head">
+        <span class="group">${number ? `Request ${number} · ${request.target}` : 'Request'}</span>
+        <span class="src" title=${`${request.provider}: ${request.model}`}>${request.provider} · ${request.model}</span>
+        <button
+          class="btn ghost sm"
+          type="button"
+          aria-label=${`Copy ${name}`}
+          title="Copy the system prompt and the message"
+          @click=${async () => {
+        const ok = await copyToClipboard(sentAsText(request));
+        this.editor.notify(ok ? 'Request copied.' : 'Could not copy.', ok ? 'success' : 'error');
+      }}
+        >
+          ${icon('copy', 11)} Copy
+        </button>
+      </div>
+      ${request.custom
+        ? html`<p class="note">
+            This page uses its own transport. It was given this prompt and context, and may send
+            them differently; these are the messages the built-in one sends.
+          </p>`
+        : nothing}
+      <span class="group">System</span>
+      <pre class="sent-text" tabindex="0" aria-label=${`${name}: system prompt`}>${request.system}</pre>
+      <span class="group">Message</span>
+      <pre class="sent-text" tabindex="0" aria-label=${`${name}: message`}>${request.user}</pre>
+    </div>`;
+  }
+
+  /**
    * The run's account of itself.
    *
    * Ordered by what the reader needs: the summary, then anything that reached past this element,
@@ -852,8 +985,14 @@ export class HeoAiMenu extends HeoElement {
             change${outcome.applied === 1 ? '' : 's'}
           </button>`
         : nothing}
+      ${this.#renderSent()}
     </div>`;
   }
+}
+
+/** One request's messages as plain text, for the clipboard. */
+function sentAsText(request: AiSentRequest): string {
+  return `System:\n${request.system}\n\nMessage:\n${request.user}`;
 }
 
 declare global {

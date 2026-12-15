@@ -287,7 +287,7 @@ import { AiAgent } from './ai/agent.js';
 import { buildAiContext, renderAiContext } from './ai/context.js';
 import { keyVault } from './ai/keys.js';
 import type { RunOutcome } from './ai/session.js';
-import { createTransport, type AiTransport } from './ai/transport.js';
+import { createTransport, requestMessages, type AiSentRequest, type AiTransport } from './ai/transport.js';
 import {
   DEFAULT_AI_CONTEXT_SCOPE,
   type AiContextScope,
@@ -922,6 +922,12 @@ export interface EditorState {
    * next prompt or by closing the menu.
    */
   aiOutcome: RunOutcome | null;
+  /**
+   * What the last request put in front of the model, one entry per element asked about, for the
+   * AI menu's debugging view. Recorded as each request is made, so it shows while a run is still
+   * waiting for a reply, and forgotten with the transcript.
+   */
+  aiRequests: readonly AiSentRequest[];
   /** True while a request is in flight, so the menu can offer Stop instead of Send. */
   aiBusy: boolean;
   /**
@@ -1532,6 +1538,7 @@ export class EditorEngine {
       aiSettingsOpen: false,
       settingsCategory: 'general',
       aiOutcome: null,
+      aiRequests: [],
       aiBusy: false,
       aiContextScope: { ...DEFAULT_AI_CONTEXT_SCOPE },
       htmlPaste: null,
@@ -2288,6 +2295,7 @@ export class EditorEngine {
       aiMenuOpen: false,
       aiMenuAnchor: null,
       aiOutcome: null,
+      aiRequests: [],
       ...(primaryChanged ? { revision: current.revision + 1 } : {}),
     });
     this.#observeSelection(next ? ordered : []);
@@ -5426,15 +5434,36 @@ export class EditorEngine {
       ),
     );
     const transport = this.options.aiTransport ?? this.#aiTransport();
+    const custom = Boolean(this.options.aiTransport);
+    /*
+     * Each request, recorded as it is made: the messages come from the function the transport
+     * builds its body with, so what is shown is what was sent. In a group, a member is recorded
+     * when the run reaches it, so the list grows as the run goes.
+     */
+    const send = (one: HTMLElement): AsyncIterable<unknown> => {
+      const context = contextOf(one);
+      this.store.patch({
+        aiRequests: [
+          ...this.store.value.aiRequests,
+          {
+            target: labelFor(one),
+            provider: set.label,
+            model: set.model,
+            ...requestMessages(set, asked, context),
+            custom,
+          },
+        ],
+      });
+      return transport({ set, prompt: asked, context, signal: controller.signal });
+    };
     // Cleared before the run rather than after: the previous run's account of itself is not an
     // account of this one, and leaving it up while the new one streams reads as its result.
-    this.store.patch({ aiBusy: true, aiOutcome: null });
+    this.store.patch({ aiBusy: true, aiOutcome: null, aiRequests: [] });
     try {
       const outcome = editable.length > 1
-        ? await this.#runAiEach(editable, asked, scope, (one) =>
-          transport({ set, prompt: asked, context: contextOf(one), signal: controller.signal }))
+        ? await this.#runAiEach(editable, asked, scope, send)
         : await this.runAiOperations(
-          transport({ set, prompt: asked, context: contextOf(el), signal: controller.signal }),
+          send(el),
           asked,
           el,
           scope,
@@ -5507,7 +5536,7 @@ export class EditorEngine {
       aiMenuOpen: open,
       aiMenuAnchor: open ? (anchor ?? null) : null,
       quickMenuOpen: false,
-      ...(open ? {} : { aiOutcome: null, aiSettingsOpen: false }),
+      ...(open ? {} : { aiOutcome: null, aiRequests: [], aiSettingsOpen: false }),
     });
   }
 

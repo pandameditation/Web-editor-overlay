@@ -156,6 +156,26 @@
         const outcome = engine.store.value.aiOutcome;
         group.theTranscriptSaysWhichMember = (outcome?.entries ?? []).length === 3
           && outcome.entries.every((entry, index) => entry.text.includes(`#${['a', 'b', 'c'][index]}`));
+        // What was sent, under the Undo button, collapsed until asked for.
+        const more = () => menu()?.querySelector('.log button.more');
+        const undoButton = menu()?.querySelector('.log .undo');
+        group.theSentDisclosureFollowsUndo = Boolean(more() && undoButton)
+          && more().getBoundingClientRect().top >= undoButton.getBoundingClientRect().bottom;
+        group.itCountsTheRequests = /Sent to the model \(3 requests\)/.test(flat(more()));
+        group.itStartsCollapsed = more()?.getAttribute('aria-expanded') === 'false'
+          && !menu()?.querySelector('pre.sent-text');
+        more()?.click(); await settle();
+        const blocks = () => Array.from(menu()?.querySelectorAll('.sent .request') ?? []);
+        group.expandedItShowsOneBlockPerMember = more()?.getAttribute('aria-expanded') === 'true'
+          && blocks().map((b) => b.dataset.target).join(',') === 'p#a,p#b,p#c';
+        // Exactly what the transport was handed: the prompt, then the element's context.
+        group.eachMessageIsWhatWasSent = blocks().length === 3 && blocks().every((b, index) =>
+          b.querySelectorAll('pre.sent-text')[1]?.textContent === `make it blue\n\nThe element:\n${asked[index]?.context}`);
+        group.andTheSystemPromptIsShown = blocks().every((b) =>
+          (b.querySelectorAll('pre.sent-text')[0]?.textContent ?? '').length > 200);
+        // This page supplies its own transport, and the view says what that means.
+        group.itSaysACustomTransportWasUsed = /its own transport/.test(flat(blocks()[0]));
+        group.eachBlockCanBeCopied = blocks().every((b) => /Copy/.test(flat(b.querySelector('.request-head button'))));
         engine.undo(); await settle();
         group.oneUndoTakesTheWholeGroupBack = members.every((el) => !/20, 80, 160/.test(el.getAttribute('style') ?? ''));
         results.group = group;
@@ -193,6 +213,14 @@
         const logBox = log.getBoundingClientRect();
         room.theWholeErrorCanBeRead = logBox.bottom <= popBox.bottom + 1 && logBox.height > 20;
         room.andThePopoverStaysOnScreen = popBox.top >= 0 && popBox.bottom <= innerHeight;
+        // A failed request still shows what it sent, which is when it is most wanted.
+        room.aFailedRunStillShowsWhatWasSent = /^Sent to the model/.test(flat(menu()?.querySelector('.log button.more')));
+        // Collapsed again: the menu was closed and reopened since. One element is one block.
+        menu()?.querySelector('.log button.more')?.click(); await settle();
+        room.theDisclosureIsOneRequest = menu()?.querySelectorAll('.sent .request').length === 1
+          && !/Request 1/.test(flat(menu()?.querySelector('.sent')));
+        engine.setAiMenu(false); await settle();
+        room.closingTheMenuForgetsIt = engine.store.value.aiRequests.length === 0;
         results.room = room;
       } catch (e) {
         errors.push('exception: ' + (e && e.message));

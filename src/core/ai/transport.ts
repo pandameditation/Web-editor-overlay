@@ -35,6 +35,40 @@ export interface AiRequest {
  */
 export type AiTransport = (request: AiRequest) => AsyncIterable<unknown>;
 
+/**
+ * What one request put in front of the model, for the AI menu's "Sent to the model" view.
+ *
+ * The two messages exactly as `bodyFor` writes them, built by the same function, so the view
+ * cannot drift from the request. Never a header: the credential is not part of what the model
+ * reads, and this is shown on screen.
+ */
+export interface AiSentRequest {
+  /** The element the request was about, as its label. */
+  target: string;
+  /** The provider's name and the model asked. */
+  provider: string;
+  model: string;
+  system: string;
+  user: string;
+  /**
+   * True when the embedder supplied its own transport. It was handed the same prompt and context,
+   * and the messages here are what the built-in one would send; it may send them differently.
+   */
+  custom: boolean;
+}
+
+/** The system and user messages for a request, as every dialect and the proxy receive them. */
+export function requestMessages(
+  set: AiProviderSet,
+  prompt: string,
+  context: string,
+): { system: string; user: string } {
+  return {
+    system: [AI_SYSTEM_PROMPT, set.systemPrompt?.trim()].filter(Boolean).join('\n\n'),
+    user: `${prompt.trim()}\n\nThe element:\n${context}`,
+  };
+}
+
 /** Where the proxy route lives, when the dev-server plugin is running. */
 export interface ProxyEndpoint {
   url: string;
@@ -173,8 +207,7 @@ function bodyFor(
   request: AiRequest,
   proxy: ProxyEndpoint | null,
 ): unknown {
-  const system = [AI_SYSTEM_PROMPT, set.systemPrompt?.trim()].filter(Boolean).join('\n\n');
-  const user = `${request.prompt.trim()}\n\nThe element:\n${request.context}`;
+  const { system, user } = requestMessages(set, request.prompt, request.context);
 
   /*
    * The proxy is told what to do, not how.
