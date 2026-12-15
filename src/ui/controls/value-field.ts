@@ -548,6 +548,33 @@ export class HeoValueField extends LitElement {
         align-items: baseline;
         gap: 6px;
       }
+      /*
+       * Back to the list: the chevron of the multi-step popovers (the block search's), cut to the
+       * composer's head. Dim, not faint, as every icon control here (faint read 2.5:1).
+       */
+      .cm-back {
+        display: grid;
+        place-items: center;
+        flex: 0 0 auto;
+        align-self: center;
+        width: 18px;
+        height: 18px;
+        margin-left: -3px;
+        padding: 0;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--heo-text-dim);
+        cursor: pointer;
+      }
+      .cm-back:hover {
+        background: var(--heo-hover);
+        color: var(--heo-text);
+      }
+      .cm-back:focus-visible {
+        outline: 2px solid var(--heo-focus-ring);
+        outline-offset: 1px;
+      }
       .cm-name {
         color: var(--heo-text);
         font-family: var(--heo-mono);
@@ -874,7 +901,20 @@ export class HeoValueField extends LitElement {
     fn: FunctionName;
     parts: string[];
     operators: string[];
+    /**
+     * Opened by itself, because the value is that call: the caret stays in the box, typing there
+     * goes back to the list, and leaving the field closes it. Cleared by the first edit of a part,
+     * from which on it is a composition like any other, with Apply and Cancel the ways out.
+     */
+    auto?: boolean;
   } | null = null;
+  /**
+   * The composer opened by itself once while focus has been in the field: Back, a press on the
+   * chevron, focus coming back to the box from the composer then give the list. Reset when focus
+   * arrives in the box from outside the field (`#onFocus`): a button that removed itself (Apply)
+   * drops focus with no focusout, so focus leaving could not be what resets it.
+   */
+  #autoSpent = false;
 
   @query('input[type="text"]') private textInput!: HTMLInputElement;
   /** The popup is the colour picker rather than the list. */
@@ -1160,7 +1200,45 @@ export class HeoValueField extends LitElement {
    * side, for one. Silent when there is nothing to show, so a caller does not have to ask first.
    */
   openList(): void {
-    if (!this.open && this.#canOpen) this.#openPopup();
+    if (this.open || !this.#canOpen) return;
+    if (!this.#openOnFunction()) this.#openPopup();
+  }
+
+  /**
+   * The function the whole value is, when the composer knows it: `min(980px, 90vw)`, not
+   * `min(1px) max(2px)` nor a value being typed. Only on a field of its own: a composer's part
+   * holding a `calc()` opens the list, not a composer inside the composer.
+   */
+  #valueFunction(): FunctionName | null {
+    if (this.inlineList || this.action || this.#hostFields().length) return null;
+    const text = this.draft.trim();
+    if (!text || text !== this.value.trim() || !this.#functionSuggestions().length) return null;
+    const parsed = parseCssFunction(text, Object.keys(FUNCTIONS));
+    if (!parsed) return null;
+    // The call's own parenthesis has to be the one the value ends on.
+    let depth = 0;
+    for (let index = text.indexOf('('); index < text.length; index += 1) {
+      if (text[index] === '(') depth += 1;
+      else if (text[index] === ')') depth -= 1;
+      if (depth === 0) return index === text.length - 1 ? (parsed.name as FunctionName) : null;
+    }
+    return null;
+  }
+
+  /**
+   * Opening the popup on a value that is a function opens that function's composer, editing it:
+   * a value that is `min(…)` is edited as a min(), not searched for among the tokens. Once per
+   * stay in the field (Back goes to the list, and stays there). True when it opened.
+   */
+  #openOnFunction(): boolean {
+    if (this.#autoSpent) return false;
+    const fn = this.#valueFunction();
+    if (!fn) return false;
+    this.#autoSpent = true;
+    this.picking = false;
+    this.shadowing = false;
+    this.#openComposer(fn, { auto: true });
+    return true;
   }
 
   /**
@@ -1846,7 +1924,7 @@ export class HeoValueField extends LitElement {
    * values — see FUNCTIONS for what differs between them.
    */
   #functionSuggestions(): ValueSuggestion[] {
-    if (!this.isNumeric || this.kind === 'number' || this.fixedUnit) return [];
+    if (!this.#takesFunctions) return [];
     return (Object.keys(FUNCTIONS) as FunctionName[]).map((fn) => {
       const existing = parseCssFunction(this.draft, [fn]);
       return {
@@ -1859,6 +1937,24 @@ export class HeoValueField extends LitElement {
     });
   }
 
+  /**
+   * Whether a function is a value here: a length field, and the margin and padding shorthands
+   * while they hold one value for every side (or none). Those are text fields, since they take one
+   * to four values, so they had no functions at all; `padding: min(2rem, 5vw)` is a padding. With
+   * several values a function would stand in for all of them, so it is not offered then.
+   */
+  get #takesFunctions(): boolean {
+    if (this.kind === 'number' || this.fixedUnit) return false;
+    if (this.isNumeric) return true;
+    if (!BOX_SHORTHANDS.has(this.property)) return false;
+    let depth = 0;
+    for (const ch of this.draft.trim()) {
+      if (ch === '(') depth += 1;
+      else if (ch === ')') depth = Math.max(0, depth - 1);
+      else if (depth === 0 && /\s/.test(ch)) return false;
+    }
+    return true;
+  }
   /**
    * Unit completions for a bare number.
    *
@@ -2174,6 +2270,15 @@ export class HeoValueField extends LitElement {
       @keydown=${this.#onComposerKey}
     >
       <div class="cm-head">
+        <button
+          class="cm-back"
+          type="button"
+          title="Back to values and functions"
+          aria-label="Back to values and functions"
+          @click=${() => this.#backToList()}
+        >
+          ${icon('chevronLeft', 11)}
+        </button>
         <span class="cm-name">${state.fn}()</span>
         <span class="cm-what">${spec.what}</span>
         <button class="mini" type="button" title="Cancel" @click=${() => this.#closeComposer()}>
@@ -2478,6 +2583,8 @@ export class HeoValueField extends LitElement {
 
   #onInput(event: Event): void {
     this.draft = (event.target as HTMLInputElement).value;
+    // Typing in the box is a new value, not an edit of the call: the list, filtered by it.
+    if (this.composer?.auto) this.composer = null;
     if (!this.open && this.#canOpen) this.#openPopup();
     // Pre-highlight the best match, matching the block search popover: typing a
     // few letters of a token name and pressing Enter should pick it.
@@ -2495,7 +2602,10 @@ export class HeoValueField extends LitElement {
     this.#emit('value-input');
   }
 
-  #onFocus(): void {
+  #onFocus(event: FocusEvent): void {
+    const from = event.relatedTarget;
+    if (!(from instanceof Node && (this.shadowRoot?.contains(from) || this.contains(from)))) this.#autoSpent = false;
+    if (!this.open && this.#openOnFunction()) return;
     if (this.filtered.length) this.#openPopup();
   }
 
@@ -2554,7 +2664,11 @@ export class HeoValueField extends LitElement {
        * still equalled the value, announced a revert that rolled the composed preview back off the
        * page. Apply and Cancel are the only two ways out, and both are explicit.
        */
-      if (this.composer) return;
+      if (this.composer) {
+        // One that opened by itself and was not touched goes with the field it opened for.
+        if (this.composer.auto && !this.#hasFocus()) this.closePopup();
+        return;
+      }
       if (!this.#focusKeepsListOpen()) this.closePopup();
       if (this.#hasFocus()) return;
       /*
@@ -2771,7 +2885,7 @@ export class HeoValueField extends LitElement {
     }
     this.picking = false;
     this.shadowing = false;
-    this.#openPopup();
+    if (!this.#openOnFunction()) this.#openPopup();
     this.textInput?.focus();
   }
 
@@ -2861,7 +2975,7 @@ export class HeoValueField extends LitElement {
    * starting again. What is deliberately *not* a seed is the text in the box: reaching the row means
    * having typed a search for it, and `clamp` is not a length. See `seedFor`.
    */
-  #openComposer(fn: FunctionName): void {
+  #openComposer(fn: FunctionName, options: { auto?: boolean } = {}): void {
     const existing = parseCssFunction(this.draft, [fn]);
     /*
      * The search that found the row is discarded with it.
@@ -2872,8 +2986,9 @@ export class HeoValueField extends LitElement {
      */
     if (!existing) this.draft = this.value;
     this.composer = existing
-      ? { fn, parts: existing.parts, operators: existing.operators }
+      ? { fn, parts: existing.parts, operators: existing.operators, auto: options.auto === true }
       : { fn, ...seedFor(fn, this.computed) };
+    if (options.auto) this.#openPopup();
     this.open = true;
     this.highlight = -1;
     /*
@@ -2886,7 +3001,11 @@ export class HeoValueField extends LitElement {
      */
     void this.updateComplete.then(() => {
       this.#positionPopup();
-      const first = this.renderRoot.querySelector<HeoValueField>('.cm-row heo-value-field');
+      /*
+       * Opened by itself, it leaves the caret where the user put it: in the box, whose text they
+       * may have come to retype. Tab goes into the parts.
+       */
+      const first = options.auto ? null : this.renderRoot.querySelector<HeoValueField>('.cm-row heo-value-field');
       first?.focusInput({ select: true });
       // Re-placed once the parts have laid out, since their height is what decides whether the
       // composer flips above the field. Measured afresh: the cached height was read before the
@@ -2897,6 +3016,24 @@ export class HeoValueField extends LitElement {
         this.#placer.invalidate();
         this.#positionPopup();
       });
+    });
+  }
+
+  /**
+   * Back to the list, from a composer: its values, its tokens and the other functions. What was
+   * changed in the composer is dropped, as Cancel drops it, and the popup stays open.
+   */
+  #backToList(): void {
+    if (!this.composer) return;
+    this.composer = null;
+    this.#autoSpent = true;
+    this.highlight = -1;
+    this.#highlightMoved = false;
+    this.dispatchEvent(new CustomEvent('value-revert', { bubbles: true, composed: true }));
+    this.#placer.invalidate();
+    void this.updateComplete.then(() => {
+      this.textInput?.focus();
+      this.#positionPopup();
     });
   }
 
@@ -2917,8 +3054,8 @@ export class HeoValueField extends LitElement {
   }
 
   /** Update the composer and preview the result, the way typing in the field does. */
-  #updateComposer(next: { fn: FunctionName; parts: string[]; operators: string[] }): void {
-    this.composer = next;
+  #updateComposer(next: { fn: FunctionName; parts: string[]; operators: string[]; auto?: boolean }): void {
+    this.composer = { ...next, auto: false };
     this.#painted = true;
     this.dispatchEvent(
       new CustomEvent('value-input', {
@@ -3477,6 +3614,9 @@ const FUNCTIONS: Record<FunctionName, ComposerSpec> = {
  * either side of the value, since one whose three parts are equal is valid and pointless. A calc
  * wants `100% - something`, which is what very nearly every calc in the wild is.
  */
+/** The shorthands whose one value may be a function (`#takesFunctions`). */
+const BOX_SHORTHANDS = new Set(['margin', 'padding']);
+
 function seedFor(fn: FunctionName, computed: string): { parts: string[]; operators: string[] } {
   const base = parseLength(computed.trim()) ?? { number: 18, unit: 'px' };
   const unit = base.unit || 'px';

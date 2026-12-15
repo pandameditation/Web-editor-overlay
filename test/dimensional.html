@@ -550,6 +550,178 @@
         engine.setStyle('width', '', para);
         await frames();
 
+        /*
+         * --- A value that is a function opens on its composer, with a way back to the list. ---
+         * A `min(…)` value is edited as a min(): opening the field (focus, the chevron) used to show
+         * the token list, and the min() had to be found in it and picked to be edited at all. The
+         * chevron at the composer's head goes back to the list, so it does not lock the field.
+         */
+        progress.textContent = 'opensOnItsFunction';
+        engine.setStyle('width', 'min(50%, 300px)', para);
+        await frames();
+        await wait(150);
+        {
+          const box = () => wf().shadowRoot.querySelector('input[type="text"]');
+          const back = () => wf().shadowRoot.querySelector('.popup.composer .cm-head .cm-back');
+          const listShown = () => Boolean(wf().shadowRoot.querySelector('.popup[role="listbox"]')) && !composer(wf());
+          /*
+           * The headless window has no focus, so focus() moves the caret but fires no focus event:
+           * the box is told, as a press from outside the field would tell it.
+           */
+          const enter = () => {
+            box().focus();
+            box().dispatchEvent(new FocusEvent('focus', { relatedTarget: null }));
+          };
+          const settleField = async () => {
+            await wf().updateComplete;
+            await frames();
+            await wait(80);
+          };
+          wf().closePopup();
+          box().blur();
+          await frames();
+          await wait(200);
+          enter();
+          await settleField();
+          results.opensOnItsFunction = {
+            focusOpensTheComposerOnTheValue:
+              Boolean(composer(wf())) && /^min\(\)/.test(wf().shadowRoot.querySelector('.cm-name')?.textContent.trim() ?? '') &&
+              partValues(wf()).join('|') === '50%|300px',
+            // The caret stays in the box: its text may be what the user came to retype.
+            theCaretStaysInTheBox: wf().shadowRoot.activeElement === box(),
+            nothingIsWrittenByOpening: para.style.width === 'min(50%, 300px)',
+            // Left of the name, like the block search's step back, labelled for what it does.
+            hasABackChevronFirstInItsHead:
+              wf().shadowRoot.querySelector('.cm-head')?.firstElementChild === back() &&
+              back()?.getAttribute('aria-label') === 'Back to values and functions' && Boolean(back()?.querySelector('svg')),
+            andItIsSmallerThanTheBlockSearchs: (back()?.getBoundingClientRect().width ?? 99) <= 18,
+          };
+          // A part changed, then Back: the list, and the change dropped as Cancel drops it.
+          await setPart(wf(), 1, '999px');
+          back()?.click();
+          await settleField();
+          const listText = wf().shadowRoot.querySelector('.popup')?.textContent ?? '';
+          Object.assign(results.opensOnItsFunction, {
+            backShowsTheListOfValuesAndFunctions: listShown() && /min\(\) — edit/.test(listText) && /clamp\(\)/.test(listText),
+            andTakesTheCaretToTheBox: wf().shadowRoot.activeElement === box(),
+            andDropsWhatTheComposerChanged: para.style.width === 'min(50%, 300px)' && wf().value === 'min(50%, 300px)',
+          });
+          // The list it went back to is a list like any other: another function can be picked from it.
+          listRows(wf()).find((b) => /^\s*clamp\(\)/.test(b.textContent.trim()))?.click();
+          await settleField();
+          results.opensOnItsFunction.anotherFunctionCanBePickedThere =
+            /^clamp\(\)/.test(wf().shadowRoot.querySelector('.cm-name')?.textContent.trim() ?? '');
+          wf().shadowRoot.querySelector('.cm-head .mini')?.click();
+          await settleField();
+          // Within one stay in the field, the chevron then gives the list: Back is not undone by it.
+          if (!wf().shadowRoot.querySelector('.popup')) wf().shadowRoot.querySelector('[aria-label="Show tokens and values"]')?.click();
+          await settleField();
+          results.opensOnItsFunction.theChevronThenGivesTheList = listShown();
+          wf().closePopup();
+          box().blur();
+          await frames();
+          await wait(200);
+          // Back in the field later: on its composer again. Typing in the box goes to the list.
+          enter();
+          await settleField();
+          const againOnIt = Boolean(composer(wf()));
+          box().value = 'max';
+          box().dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          await settleField();
+          Object.assign(results.opensOnItsFunction, {
+            comingBackOpensItAgain: againOnIt,
+            typingInTheBoxGoesToTheList: listShown(),
+          });
+          // Typed back as it was, and left: the field reverts its preview of "max".
+          box().value = 'min(50%, 300px)';
+          box().dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          await settleField();
+          wf().closePopup();
+          box().blur();
+          box().dispatchEvent(new FocusEvent('focusout', { bubbles: true, composed: true, relatedTarget: null }));
+          await frames();
+          await wait(250);
+          // Left untouched, it closes with the field: no composer standing over the next control.
+          enter();
+          await settleField();
+          const openedOnce = Boolean(composer(wf()));
+          box().blur();
+          box().dispatchEvent(new FocusEvent('focusout', { bubbles: true, composed: true, relatedTarget: null }));
+          await frames();
+          await wait(250);
+          results.opensOnItsFunction.leavingTheFieldClosesIt =
+            openedOnce && !composer(wf()) && para.style.width === 'min(50%, 300px)';
+        }
+        engine.setStyle('width', '', para);
+        await frames();
+
+        /*
+         * --- Spacing: margin and padding take functions too. ---
+         * The shorthands are text fields (one to four values), so they offered no function at all:
+         * `padding: min(2rem, 5vw)` could only be typed. With one value they offer them; with
+         * several, a function would replace every side, so they do not. The box diagram's cells
+         * show a function by its name, and do not step or drag it into a number.
+         */
+        progress.textContent = 'spacingFunctions';
+        {
+          const settleAll = async () => {
+            await panel.updateComplete;
+            await frames();
+            await wait(150);
+          };
+          const offers = async (property) => {
+            const field = fieldFor(property);
+            if (!field) return null;
+            field.closePopup();
+            await field.updateComplete;
+            field.shadowRoot.querySelector('[aria-label="Show tokens and values"]')?.click();
+            await field.updateComplete;
+            await frames();
+            const text = field.shadowRoot.querySelector('.popup')?.textContent ?? '';
+            field.closePopup();
+            await frames();
+            return /min\(\)/.test(text) && /clamp\(\)/.test(text) && /calc\(\)/.test(text);
+          };
+          engine.setStyle('padding', '12px', para);
+          engine.setStyle('margin-top', '4px', para);
+          await settleAll();
+          const oneValue = await offers('padding');
+          const longhand = await offers('margin-top');
+          engine.setStyle('padding', '8px 0', para);
+          await settleAll();
+          const several = await offers('padding');
+          engine.setStyle('padding', 'min(1rem, 4vw)', para);
+          await settleAll();
+          // A shorthand holding a function opens on its composer, like any function value.
+          const box = () => fieldFor('padding')?.shadowRoot.querySelector('input[type="text"]');
+          box()?.focus();
+          box()?.dispatchEvent(new FocusEvent('focus', { relatedTarget: null }));
+          await fieldFor('padding')?.updateComplete;
+          await frames();
+          const composed = fieldFor('padding')?.shadowRoot.querySelector('.popup.composer .cm-row heo-value-field')
+            ? Array.from(fieldFor('padding').shadowRoot.querySelectorAll('.cm-row heo-value-field')).map((f) => f.value).join('|')
+            : '';
+          fieldFor('padding')?.closePopup();
+          box()?.blur();
+          await settleAll();
+          const cell = panel.shadowRoot.querySelector('heo-box-editor')?.shadowRoot.querySelector('input[aria-label="padding top"]');
+          const shownInTheCell = cell?.value;
+          cell?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+          await settleAll();
+          results.spacingFunctions = {
+            aOneValueShorthandOffersThem: oneValue === true,
+            aSideOffersThem: longhand === true,
+            aShorthandWithSeveralValuesDoesNot: several === false,
+            aShorthandFunctionOpensItsComposer: composed === '1rem|4vw',
+            theBoxCellShowsItsName: shownInTheCell === 'min()' && cell?.classList.contains('token') &&
+              /min\(1rem, 4vw\)/.test(cell?.title ?? ''),
+            andAnArrowDoesNotStepItIntoANumber: para.style.paddingTop === 'min(1rem, 4vw)',
+          };
+          engine.setStyle('padding', '', para);
+          engine.setStyle('margin-top', '', para);
+          await settleAll();
+        }
+
         /* ------------------------------------------------------------------ *
          * 6c. The caret lands in the form, and the form lands on screen.
          * ------------------------------------------------------------------ */

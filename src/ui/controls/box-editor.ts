@@ -221,14 +221,15 @@ export class HeoBoxEditor extends LitElement {
     const declared = (this.declared[property] ?? '').trim();
     const computed = (this.computed[property] ?? '').trim();
     const value = declared || '';
-    const isToken = declared.includes('var(--');
-    const classes = ['side', side, declared ? '' : 'inherited', isToken ? 'token' : '']
+    const fn = functionOf(declared);
+    const isToken = !fn && declared.includes('var(--');
+    const classes = ['side', side, declared ? '' : 'inherited', isToken || fn ? 'token' : '']
       .filter(Boolean)
       .join(' ');
 
     return html`<input
       class=${classes}
-      .value=${isToken ? tokenShort(declared) : value}
+      .value=${fn ? `${fn}()` : isToken ? tokenShort(declared) : value}
       placeholder=${short(computed) || '0'}
       spellcheck="false"
       autocomplete="off"
@@ -236,7 +237,7 @@ export class HeoBoxEditor extends LitElement {
       title=${declared
         ? `${property}: ${declared} — drag or type to change`
         : `${property} is ${computed || 'not set'} — drag or type to change`}
-      @pointerdown=${(event: PointerEvent) => this.#onScrub(event, property, declared || computed)}
+      @pointerdown=${(event: PointerEvent) => this.#onScrub(event, property, declared || computed, Boolean(fn))}
       @keydown=${(event: KeyboardEvent) => this.#onKeyDown(event, property)}
       @change=${(event: Event) => this.#commitInput(event, property)}
       @focus=${(event: Event) => this.#onFocus(event, declared, computed)}
@@ -266,6 +267,8 @@ export class HeoBoxEditor extends LitElement {
       return;
     }
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      // A function has no one number to step: stepping wrote 1px over `min(2rem, 5vw)`.
+      if (functionOf(input.value)) return;
       event.preventDefault();
       const step = (event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 10 : 1);
       const parsed = parseLength(input.value) ?? { number: 0, unit: 'px' };
@@ -280,11 +283,13 @@ export class HeoBoxEditor extends LitElement {
     this.#emit(property, input.value);
   }
 
-  #onScrub(event: PointerEvent, property: string, current: string): void {
+  #onScrub(event: PointerEvent, property: string, current: string, isFunction = false): void {
     const input = event.target as HTMLInputElement;
     // Once focused the field behaves as a text input; scrubbing would fight the
     // caret, so only the unfocused state starts a drag.
     if (this.shadowRoot?.activeElement === input) return;
+    // A function side is typed, not dragged: a drag started from 0 and wrote a number over it.
+    if (isFunction) return;
     event.preventDefault();
 
     const start = parseLength(current) ?? { number: 0, unit: 'px' };
@@ -332,6 +337,15 @@ export class HeoBoxEditor extends LitElement {
   }
 }
 
+/**
+ * The function a side's value is (`min`, `clamp`, `calc`), shown as `min()` in its 33px cell, the
+ * whole value in its tooltip and on focus. `var()` is a token, not this. A function holding a
+ * token used to show as that token alone: `min(var(--space-md), 2vw)` read `space-md`.
+ */
+function functionOf(value: string): string | null {
+  const name = /^\s*([a-z-]+)\(/i.exec(value)?.[1]?.toLowerCase() ?? null;
+  return name && name !== 'var' ? name : null;
+}
 /** `var(--space-lg)` shows as `space-lg` so it fits a 46px field. */
 function tokenShort(value: string): string {
   return /var\(\s*--([\w-]+)/.exec(value)?.[1] ?? value;
