@@ -56,6 +56,11 @@ export interface FileHost {
   readBytes?(path: string): Promise<Uint8Array<ArrayBuffer> | null>;
   write(path: string, text: string): Promise<void>;
   /**
+   * The folder holding this file, as a handle a save picker can open in. Only a folder
+   * handed over through the picker has one; a dev server does not.
+   */
+  folderOf?(path: string): Promise<FileSystemDirectoryHandle | null>;
+  /**
    * Write bytes rather than text: a font, a picture, a sound.
    *
    * Separate from `write`, and optional, because every other caller writes source and a host
@@ -268,6 +273,10 @@ class DirectoryHost implements FileHost {
     const at = await this.#locate(path, false);
     if (!at) throw new Error(`${path} is not inside ${this.label}.`);
     await at.dir.removeEntry(at.name);
+  }
+
+  async folderOf(path: string): Promise<FileSystemDirectoryHandle | null> {
+    return (await this.#locate(path, false))?.dir ?? null;
   }
 
   async #put(path: string, body: string | Uint8Array<ArrayBuffer>): Promise<void> {
@@ -680,7 +689,16 @@ export function savePickerAvailable(): boolean {
  * *before* anything is built, and the extension in `suggestedName` is what the caller
  * has already decided the output will be.
  */
-export async function pickSaveTarget(suggestedName: string): Promise<SaveChoice> {
+export async function pickSaveTarget(
+  suggestedName: string,
+  /**
+   * The folder to open in, when the editor holds one: the page's own folder inside a
+   * connected project. A handle is the only way to name a folder here; a `file://` path
+   * from the address bar cannot be passed, so without one the picker reopens wherever the
+   * last export went (remembered by `id`), or the downloads folder the first time.
+   */
+  startIn?: FileSystemDirectoryHandle | null,
+): Promise<SaveChoice> {
   const picker = window as unknown as SavePicker;
   if (typeof picker.showSaveFilePicker !== 'function') return { kind: 'unavailable' };
 
@@ -690,7 +708,7 @@ export async function pickSaveTarget(suggestedName: string): Promise<SaveChoice>
       // where a project folder lives.
       id: 'heo-export',
       suggestedName,
-      startIn: 'downloads',
+      startIn: startIn ?? 'downloads',
       types: [saveType(suggestedName)],
     });
     return { kind: 'chosen', handle, name: handle.name || suggestedName };

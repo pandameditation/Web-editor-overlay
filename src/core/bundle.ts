@@ -752,6 +752,26 @@ export function exportBase(fileName: string): string {
 }
 
 /**
+ * The page's own file name with `-v2` added, as the default name for a copy.
+ *
+ * `landing.html` suggests `landing-v2.html`, so the copy sits next to the original
+ * without replacing it. A URL with no file name (`/`, `/blog/`) is served by its
+ * index, so it becomes `index-v2.html`. Anything unusable falls back to `edited-page`.
+ */
+export function copyNameFor(url: string): string {
+  let last = '';
+  try {
+    const path = decodeURIComponent(new URL(url).pathname);
+    last = path.endsWith('/') ? 'index.html' : (path.split('/').pop() ?? '');
+  } catch {
+    /* not a URL; the fallback below */
+  }
+  if (!/\.html?$/i.test(last)) return 'edited-page.html';
+  const base = exportBase(last);
+  return base === 'edited-page' ? 'edited-page.html' : `${base}-v2.html`;
+}
+
+/**
  * A file's extension, lowercased, for comparing two names.
  *
  * Exists because the one place it is used is a correctness check rather than a display

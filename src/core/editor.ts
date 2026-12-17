@@ -353,6 +353,7 @@ import {
   bundleBlob,
   bundleName,
   canArchive,
+  copyNameFor,
   DEFAULT_BUNDLE_OPTIONS,
   exportBase,
   extensionOf,
@@ -11975,9 +11976,20 @@ export class EditorEngine {
    * again from here — the same thing writing to a project means, reached a different way.
    * That is the whole point of this route existing: a download is not a lesser save.
    */
+  /** The page's own folder inside a connected project, for the save picker to open in. */
+  async #pageFolderHandle(): Promise<FileSystemDirectoryHandle | null> {
+    const project = this.#project;
+    const path = project?.resolve(location.href);
+    if (!project?.folderOf || !path) return null;
+    return project.folderOf(path).catch(() => null);
+  }
+
   async writeBundle(): Promise<BundlePlan | null> {
     const target = this.store.value.exportPrompt
-      ? await pickSaveTarget(bundleName(this.exportFileName, this.bundleShape()))
+      ? await pickSaveTarget(
+        bundleName(this.exportFileName, this.bundleShape()),
+        await this.#pageFolderHandle(),
+      )
       : ({ kind: 'unavailable' } as const);
     // Backing out of the picker is backing out of the save. Writing to the download folder
     // instead would put the file exactly where they declined to put it.
@@ -12083,7 +12095,7 @@ export class EditorEngine {
 
   /** The name the page itself suggests, ignoring anything typed over it. */
   get #pageFileName(): string {
-    return this.options.fileName ?? 'edited-page.html';
+    return this.options.fileName ?? copyNameFor(location.href);
   }
 
   /**

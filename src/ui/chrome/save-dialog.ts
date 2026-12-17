@@ -1496,12 +1496,10 @@ export class HeoSaveDialog extends HeoElement {
       return html`<button
         class="btn primary"
         type="button"
-        ?disabled=${saving || bundling || nothingToDo}
-        title=${nothingToDo
-          ? 'Nothing to write'
-          : this.state.value.exportPrompt
-            ? `Choose where to put ${name}, then write it`
-            : `Write ${name} to your downloads folder`}
+        ?disabled=${saving || bundling}
+        title=${this.state.value.exportPrompt
+          ? `Choose where to put ${name}, then write it`
+          : `Write ${name} to your downloads folder`}
         @click=${() => void this.editor.writeBundle()}
       >
         ${icon('save', 12)} Save ${name}
@@ -1546,12 +1544,8 @@ export class HeoSaveDialog extends HeoElement {
       return html`<button
         class="btn primary"
         type="button"
-        ?disabled=${saving || nothingToDo}
-        title=${records.length === 0
-          ? 'Nothing has changed since the last save'
-          : nothingToDo
-            ? 'Every change is unchecked, so there is nothing to write'
-            : `Choose what travels with ${name} and where it goes`}
+        ?disabled=${saving}
+        title=${`Choose what travels with ${name} and where it goes`}
         @click=${() => this.#openExport()}
       >
         ${icon('code', 12)} Save as HTML ${icon('chevronRight', 11)}

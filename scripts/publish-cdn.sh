@@ -31,11 +31,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if git fetch -q origin "$BRANCH" 2>/dev/null; then
+# Tell "the branch does not exist yet" apart from "the remote could not be reached".
+# Treating a network failure as a missing branch built an unrelated orphan commit,
+# which the remote then rejected as a non-fast-forward.
+set +e
+git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null
+REMOTE_STATUS=$?
+set -e
+if [ "$REMOTE_STATUS" -eq 0 ]; then
+  git fetch -q origin "$BRANCH"
   git worktree add -q --detach "$TMP" "origin/$BRANCH"
-else
+elif [ "$REMOTE_STATUS" -eq 2 ]; then
   git worktree add -q --detach "$TMP"
   (cd "$TMP" && git checkout -q --orphan "cdn-publish-$$" && git rm -rfq .)
+else
+  echo "Could not reach origin (git exit $REMOTE_STATUS). Nothing was published." >&2
+  exit 1
 fi
 
 cp "dist/$FILE" "$TMP/$FILE"

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>Editor overlay — saving a copy with nothing changed</title>
+  <!--
+    Two requests from use. Saving a copy of a page nobody has edited is a real thing to want
+    (to keep it somewhere else), and the button for it used to be disabled until something
+    changed. And the suggested name was always "edited-page"; it is now the page's own name
+    with "-v2", so the copy can sit beside the original without replacing it.
+  -->
+</head>
+
+<body>
+  <main>
+    <h1 id="title">A page nobody has touched</h1>
+  </main>
+  <pre id="progress">start</pre>
+  <pre id="out">pending</pre>
+  <script src="../dist/html-editor-overlay.iife.js"></script>
+  <script>
+    (async () => {
+      const results = {};
+      const progress = document.getElementById('progress');
+      const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const deepQuery = (selector, root = document) => {
+        const found = root.querySelector(selector);
+        if (found) return found;
+        for (const el of root.querySelectorAll('*')) {
+          if (el.shadowRoot) {
+            const inner = deepQuery(selector, el.shadowRoot);
+            if (inner) return inner;
+          }
+        }
+        return null;
+      };
+      const dialog = () => deepQuery('heo-save-dialog')?.shadowRoot;
+      const label = (el) => el?.textContent.replace(/\s+/g, ' ').trim() ?? null;
+
+      const api = window.HtmlEditorOverlay.mount({ theme: 'dark' });
+      const engine = api.engine;
+      api.setEditing(true);
+      await engine.whenReady();
+      await frames();
+
+      progress.textContent = 'name';
+      results.theSuggestedNameIsThePagesOwnWithV2 = {
+        name: engine.exportFileName,
+        ok: engine.exportFileName === 'save-copy-v2.html',
+      };
+
+      progress.textContent = 'dialog';
+      engine.previewSave();
+      for (let i = 0; i < 4; i += 1) await frames();
+      const entry = Array.from(dialog()?.querySelectorAll('footer .btn') ?? []).find((el) =>
+        /^Save as HTML/.test(label(el)),
+      );
+      entry?.click();
+      for (let i = 0; i < 4; i += 1) await frames();
+      await engine.previewBundle();
+      for (let i = 0; i < 4; i += 1) await frames();
+      const primary = dialog()?.querySelector('footer .btn.primary');
+      const plan = engine.store.value.bundlePlan;
+      results.aCopyCanBeSavedWithNothingChanged = {
+        changes: engine.records.length,
+        entryFound: Boolean(entry),
+        primary: label(primary),
+        primaryEnabled: primary ? !primary.disabled : false,
+        planFile: plan?.fileName ?? null,
+        ok:
+          engine.records.length === 0 &&
+          Boolean(primary) &&
+          !primary.disabled &&
+          plan?.fileName === 'save-copy-v2.html',
+      };
+
+      const failed = Object.entries(results)
+        .filter(([, group]) => group && typeof group === 'object')
+        .filter(([, group]) => Object.values(group).some((value) => value === false))
+        .map(([name]) => name);
+      document.getElementById('out').textContent =
+        'RESULTS:' + JSON.stringify({ ...results, failed }, null, 1) + ':END';
+    })().catch((e) => {
+      document.getElementById('out').textContent =
+        'RESULTS:' + JSON.stringify({ threw: String(e.stack || e), failed: ['threw'] }) + ':END';
+    });
+  </script>
+</body>
+
+</html>
