@@ -1,11 +1,12 @@
 import { css, html, nothing, type CSSResult, type TemplateResult } from 'lit';
 import { conditionContext, inactivePlaces, placeConditionKey, placeOutcome, type Place, type PlaceCondition } from '../../../core/cascade-places.js';
 import type { Contribution, ElementModel } from '../../../core/cascade.js';
+import { undeclaredOrigin } from './origin.js';
 import { normalizeClassName } from '../../../core/classes.js';
 import { splitImportant } from '../../../core/declaration-list.js';
 import { mediaLabel } from '../../../core/breakpoints.js';
 import { leanBlockSelector } from '../../../core/block-rule-edit.js';
-import { reachText, shortLabel } from '../../../core/save-plan.js';
+import { reachText } from '../../../core/save-plan.js';
 import { renderUses } from '../class-editor.js';
 import { buildSuggestions, valueKindFor } from '../../suggestions.js';
 import { displayName, ladderStyles, renderLadder, renderResult } from './ladder.js';
@@ -314,19 +315,15 @@ function renderUndeclared(
   inline: boolean,
 ): TemplateResult {
   const resolved = getComputedStyle(element).getPropertyValue(property).trim();
-  const from = model.inheritedFrom(property);
-  const tag = from
-    ? `${from.element.localName}${Array.from(from.element.classList)
-      .filter((name) => !name.startsWith('heo-'))
-      .map((name) => `.${name}`)
-      .join('')}`
-    : '';
+  const origin = undeclaredOrigin(element, model, property);
+  // The origin's name in code ink, inside its sentence.
+  const at = origin.code ? origin.text.indexOf(origin.code) : -1;
+  const sentence = at === -1
+    ? origin.text
+    : html`${origin.text.slice(0, at)}<code>${origin.code}</code>${origin.text.slice(at + origin.code.length)}`;
   return html`<p class="none">
     Nothing declares it for this element${host.previewWidth !== null ? ` at ${host.previewWidth}px` : ''}.
-    It resolves to <code>${resolved || 'nothing'}</code>,
-    ${from
-      ? html`inherited from <code>${tag}</code> (${shortLabel(from.contribution)})`
-      : html`the browser's default`}.
+    It resolves to <code>${resolved || 'nothing'}</code>, ${sentence}.
     ${inline ? 'Typing a value adds it inline.' : nothing}
   </p>`;
 }

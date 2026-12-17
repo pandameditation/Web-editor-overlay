@@ -178,6 +178,13 @@
         reply.theInlineStylesChanged = /margin: 4px/.test(target.getAttribute('style') ?? '') && /color: rgb\(0, 0, 255\)/.test(target.getAttribute('style') ?? '');
         reply.theContentsChanged = target.innerHTML === 'Hi <b>there</b>';
         reply.theMediaRuleWasEditedInPlace = cardRule(true)?.style.getPropertyValue('padding') === '8px';
+        /*
+         * And the Styles panel reads it there. The edit used to reach the CSSOM only, so the page
+         * showed it while the cascade said nothing declared it and called it the browser's default.
+         */
+        const paddingNow = engine.elementModel(target).cascade('padding').applying[0];
+        reply.theCascadeListsTheEditedRule = paddingNow?.value === '8px'
+          && paddingNow.source.kind === 'rule' && paddingNow.source.entry.media === '(max-width: 4000px)';
         reply.theTopLevelRuleWasNot = cardRule(false)?.style.getPropertyValue('padding') === '10px';
         const hover = Array.from(document.styleSheets[0].cssRules).find((r) => r.selectorText === '.card:hover');
         reply.aDroppedDeclarationWasRemoved = hover && !hover.style.getPropertyValue('color');

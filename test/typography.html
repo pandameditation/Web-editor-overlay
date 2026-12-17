@@ -110,7 +110,10 @@
           theWornStyleIsPicked: styleRow('text-heading-1')?.getAttribute('aria-current') === 'true',
           // Then white-space, which the card lists by its CSS name: how the box lays its text out.
           rowsAreNamedForWhatTheyDo: names.join(',') === 'Color,Font,Weight,Style,Line,Align,Case,Size,Line height,Letter spacing,Word spacing,Outline,Outline color,Shadow,white-space',
-          theCssNameIsTheTooltip: typo().querySelector('.row[data-property="letter-spacing"] .name')?.getAttribute('title') === 'letter-spacing',
+          // The name button's own tooltip, which starts with the CSS name and goes on to say where the
+          // value comes from. An inner title on the label used to mask it on hover.
+          theCssNameIsTheTooltip: /^letter-spacing: /.test(typo().querySelector('.row[data-property="letter-spacing"] .dots')?.getAttribute('title') ?? '')
+            && !typo().querySelector('.row[data-property="letter-spacing"] .name')?.hasAttribute('title'),
           alignAndCaseAreSegmented: Boolean(typo().querySelector('.row[data-property="text-align"] heo-segmented')) && Boolean(typo().querySelector('.row[data-property="text-transform"] heo-segmented')),
           shadowMovedHere: Boolean(field('text-shadow')) && !effects?.querySelector('heo-value-field[data-property="text-shadow"]'),
           fontHasThePicker: field('font-family')?.kind === 'font',

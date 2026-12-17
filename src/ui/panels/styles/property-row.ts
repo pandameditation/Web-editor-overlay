@@ -19,6 +19,7 @@ import { buildSuggestions, shadowSwatches, valueKindFor } from '../../suggestion
 import { originPoint } from '../../../core/transform-functions.js';
 import { renderUses } from '../class-editor.js';
 import { conditionParts } from './size-strip.js';
+import { undeclaredOrigin } from './origin.js';
 import type { RowScope, StylesHost } from './types.js';
 
 /**
@@ -731,7 +732,11 @@ export function renderPropertyRow(spec: RowSpec, host: StylesHost): TemplateResu
 
   const removable = shown && targetOf(shown, element).kind !== 'readonly' ? shown : null;
   const where = `${picked.label}${picked.media ? ` ${mediaLabel(picked.media)}` : ''}`;
-  const label = `${property}: ${winner ? `from ${shortLabel(winner)}` : 'not declared for this element'}; edits ${where}, ${picked.reach === 1 ? 'only this element' : reachText(picked.reach)}. Show cascade`;
+  const edits = `edits ${where}, ${picked.reach === 1 ? 'only this element' : reachText(picked.reach)}`;
+  const label = `${property}: ${winner ? `from ${shortLabel(winner)}` : 'not declared for this element'}; ${edits}. Show cascade`;
+  // The tooltip names the sheet too: a selector alone does not say which file holds the rule.
+  const sheet = winner?.source.kind === 'rule' ? ` in ${winner.source.entry.sheetLabel}` : '';
+  const tip = winner ? `${property}: from ${shortLabel(winner)}${sheet}; ${edits}. Show cascade` : label;
   /*
    * Where the value shown comes from, under the name: the rule's selector in the accent, cut to
    * fit, with how many elements that rule styles; "inline" for the element's own style. It is
@@ -742,6 +747,15 @@ export function renderPropertyRow(spec: RowSpec, host: StylesHost): TemplateResu
       ? { label: shortLabel(shown), inline: false, reach: spec.model.reach(shown.source.entry.family) }
       : { label: 'inline', inline: true, reach: 0 }
     : null;
+  /*
+   * Nothing declares it here: the tooltip says where the value comes from, as the cascade menu does.
+   * Worked out on hover or focus rather than on every render, since it walks the stylesheets.
+   */
+  const explainOrigin = (button: HTMLElement): void => {
+    const resolved = getComputedStyle(element).getPropertyValue(property).trim();
+    const origin = undeclaredOrigin(element, spec.model, property);
+    button.title = `${property}: ${resolved || 'nothing'}, ${origin.text}; ${edits}. Show cascade`;
+  };
   // The pill beside the name says where an edit goes, when that is not where the value is.
   const editsElsewhere = !shown || picked !== current;
   // Its own value, in effect on screen and beaten there: by what.
@@ -760,14 +774,16 @@ export function renderPropertyRow(spec: RowSpec, host: StylesHost): TemplateResu
         aria-haspopup="dialog"
         aria-expanded=${expanded ? 'true' : 'false'}
         aria-label=${label}
-        title=${label}
+        title=${tip}
+        @pointerenter=${winner ? nothing : (event: PointerEvent) => explainOrigin(event.currentTarget as HTMLElement)}
+        @focus=${winner ? nothing : (event: FocusEvent) => explainOrigin(event.currentTarget as HTMLElement)}
         @click=${() => {
       host.patch({ popover: expanded ? null : { scope, property, rowId }, menu: null, cardPop: null });
       // Closed by its name, focus is on the name: Safari does not focus a pressed button by itself.
       if (expanded) host.focusSelector(`.row[data-row="${CSS.escape(rowId)}"] .dots`);
     }}
       >
-        <span class="name" title=${spec.label ? property : ''}>
+        <span class="name">
           <span class="line">
             <span class=${spec.label ? `pn label${spec.sub ? ' sub' : ''}` : 'pn'}>${spec.label ?? property}</span>
             ${editsElsewhere && picked.reach > 1 ? renderUses(picked.reach) : nothing}

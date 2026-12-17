@@ -42,7 +42,8 @@ import {
   type IdentityMap,
 } from '../mutations.js';
 import { labelFor } from '../dom.js';
-import { describeRule } from '../sheets.js';
+import { describeRule, rememberRuleDeclarations, ruleDeclarations } from '../sheets.js';
+import { withValue } from '../declaration-list.js';
 import { splitCssPriority } from '../css-paste.js';
 import { noteRuleEdited } from '../viewport.js';
 import type { ChangeRecord, DesignClass, DesignRule } from '../types.js';
@@ -451,6 +452,17 @@ export class AiRun {
       priority: rule.style.getPropertyPriority(property),
     }));
     const at = describeRule(rule);
+    /*
+     * The declaration list the edit produces, kept beside the rule as the Styles panel's own edits
+     * keep it. The CSSOM write is paint only: the panel and the save read this list, and without
+     * it a declaration the AI added rendered on the page while the cascade menu, reading the
+     * authored text, said nothing declared it and called the value the browser's default.
+     */
+    const beforeList = ruleDeclarations(rule);
+    const afterList = pending.reduce(
+      (list, entry) => withValue(list, entry.property, entry.value, entry.priority === 'important'),
+      beforeList,
+    );
 
     const records: ChangeRecord[] = pending.map((entry, index) => ({
       id: nextChangeId(),
@@ -489,6 +501,7 @@ export class AiRun {
           if (entry.value) rule.style.setProperty(entry.property, entry.value, entry.priority);
           else rule.style.removeProperty(entry.property);
         }
+        rememberRuleDeclarations(rule, afterList);
         noteRuleEdited(rule);
       },
       revert: () => {
@@ -496,6 +509,7 @@ export class AiRun {
           if (old.value) rule.style.setProperty(old.property, old.value, old.priority);
           else rule.style.removeProperty(old.property);
         }
+        rememberRuleDeclarations(rule, beforeList);
         noteRuleEdited(rule);
       },
     };

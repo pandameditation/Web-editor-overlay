@@ -511,6 +511,31 @@
         // The undeclared popover, while it is open.
         const defaultText = pop()?.querySelector('.none')?.textContent.replace(/\s+/g, ' ') ?? '';
         await closePop();
+        /*
+         * Written to the CSSOM by something other than the editor (a script, or an AI edit before it
+         * kept the editor's record): the value renders, the editor's reading lists nothing, and the
+         * menu used to call it the browser's default. It names the rule and its sheet instead, and
+         * so does the name's tooltip, on hover.
+         */
+        {
+          const promo = Array.from(document.styleSheets).flatMap((sheet) => {
+            try { return Array.from(sheet.cssRules); } catch { return []; }
+          }).find((rule) => rule.selectorText === '.promo .card');
+          promo.style.setProperty('z-index', '3');
+          engine.notifyStylesChanged?.();
+          await settle();
+          await openDot('layout', 'z-index');
+          const scripted = pop()?.querySelector('.none')?.textContent.replace(/\s+/g, ' ') ?? '';
+          await closePop();
+          const dot = zRow()?.querySelector('.dots');
+          dot?.dispatchEvent(new PointerEvent('pointerenter'));
+          const hoverTip = dot?.getAttribute('title') ?? '';
+          promo.style.removeProperty('z-index');
+          await settle();
+          results.dots.aValueOnlyTheBrowserSeesNamesItsRule =
+            /resolves to 3, set by \.promo \.card in embedded/.test(scripted) && !/browser's default/.test(scripted);
+          results.dots.andTheTooltipSaysSoOnHover = /^z-index: 3, set by \.promo \.card in embedded/.test(hoverTip);
+        }
         const pnLeft = (row) => Math.round(row.querySelector('.pn').getBoundingClientRect().left);
         results.dots.namesAlignSetOrNot =
           pnLeft(zRow()) === pnLeft(rowIn('effective', 'padding')) &&
@@ -991,7 +1016,7 @@
           const model = engine.elementModel(target);
           const atBase = model.entries.filter((entry) => entry.state === '' && model.slotOf(entry) === 'base');
           const baseProps = new Set([...atBase.flatMap((entry) => entry.declarations.map((one) => one.property)),
-            ...model.inline.map((one) => one.property)]);
+          ...model.inline.map((one) => one.property)]);
           const declarations = atBase.reduce((sum, entry) => sum + entry.declarations.length, 0) + model.inline.length;
           const byOtherSizes = [...baseProps].filter((property) => {
             const top = model.cascade(property).applying[0];
@@ -1068,7 +1093,7 @@
           results.dotTarget = {
             theNameIsTheButton: nameInside && (nameBox?.width ?? 0) > 40,
             pressingTheNameOpensTheCascade: openedFromTheName,
-            oneTooltipCoversItAll: /^color: from \.promo \.card; edits \.promo \.card, 4 elements\. Show cascade$/.test(tip) && noInnerTitles,
+            oneTooltipCoversItAll: /^color: from \.promo \.card in embedded; edits \.promo \.card, 4 elements\. Show cascade$/.test(tip) && noInnerTitles,
           };
           results.dotLook = {
             theReachChipIsTheCardHeadersPill: Boolean(chip) && chip.classList.contains('uses') && chip.classList.contains('many') && chip.textContent.trim() === '4×',

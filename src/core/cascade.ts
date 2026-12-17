@@ -1127,6 +1127,94 @@ export function stateRules(el: HTMLElement): AppliedRule[] {
   return legacyRules(el, true);
 }
 
+/**
+ * Where a value comes from when the element model lists nothing declaring it.
+ *
+ * The model reads each rule's declarations as written (the authored text, or the editor's record
+ * of its own edits), because the CSSOM expands shorthands and loses spelling. Anything that wrote
+ * to the CSSOM without that record — a script, a framework, an editor path that forgot it — renders
+ * on the page while the model says nothing declares it, and "the browser's default" was then a
+ * false claim. So the CSSOM is asked directly, as the browser sees it:
+ *
+ * - `rule`: a rule reaching the element now declares it in the CSSOM, but not in what the editor
+ *   reads. The last such rule in cascade order, most specific last.
+ * - `inline`: the element's `style` declares it in the CSSOM only (a longhand of a shorthand).
+ * - `editor`: one of the editor's own sheets, which the cascade inspector hides.
+ * - `unreadable`: nothing readable declares it, and some sheets cannot be read (cross-origin), so
+ *   it may come from one of them.
+ * - `default`: nothing anywhere declares it: the browser's default.
+ */
+export type UnlistedOrigin =
+  | { kind: 'rule'; selector: string; sheet: string; media: string | null; value: string }
+  | { kind: 'inline'; value: string }
+  | { kind: 'editor'; selector: string; value: string }
+  | { kind: 'unreadable'; sheets: string[] }
+  | { kind: 'default' };
+
+export function unlistedOrigin(el: HTMLElement, property: string): UnlistedOrigin {
+  const name = property.trim().toLowerCase();
+  const read = (style: CSSStyleDeclaration): string => {
+    try {
+      return style.getPropertyValue(name).trim();
+    } catch {
+      return '';
+    }
+  };
+  const inline = read(el.style);
+  if (inline) return { kind: 'inline', value: inline };
+  const found = [...walkRules(el)]
+    .filter((entry) => !entry.state && mediaAndSupports(entry, null) && read(entry.rule.style))
+    .sort((a, b) => compareSpecificity(a.specificity, b.specificity) || a.order - b.order)
+    .at(-1);
+  if (found) {
+    return {
+      kind: 'rule',
+      selector: found.selector,
+      sheet: found.sheetLabel,
+      media: found.media,
+      value: read(found.rule.style),
+    };
+  }
+  const unreadable: string[] = [];
+  const visit = (list: CSSRuleList): { selector: string; value: string } | null => {
+    for (const rule of Array.from(list)) {
+      if (rule instanceof CSSStyleRule) {
+        let matches = false;
+        try {
+          matches = el.matches(rule.selectorText);
+        } catch {
+          matches = false;
+        }
+        const value = matches ? read(rule.style) : '';
+        if (value) return { selector: rule.selectorText, value };
+      } else if (rule instanceof CSSMediaRule) {
+        if (!matchMedia(rule.media.mediaText).matches) continue;
+        const inner = visit(rule.cssRules);
+        if (inner) return inner;
+      } else if (rule instanceof CSSGroupingRule) {
+        const inner = visit(rule.cssRules);
+        if (inner) return inner;
+      }
+    }
+    return null;
+  };
+  for (const sheet of Array.from(document.styleSheets)) {
+    let rules: CSSRuleList;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      unreadable.push(sheet.href ? sheetLabel(sheet, sheet.href) : 'a stylesheet');
+      continue;
+    }
+    const internal = sheet.ownerNode instanceof Element && sheet.ownerNode.hasAttribute('data-heo-internal');
+    if (!internal) continue;
+    const hit = visit(rules);
+    if (hit) return { kind: 'editor', ...hit };
+  }
+  if (unreadable.length) return { kind: 'unreadable', sheets: unreadable };
+  return { kind: 'default' };
+}
+
 /** One rule reaching an element, wherever and whenever it applies. See `everyRuleReaching`. */
 export interface ReachingRule {
   rule: CSSStyleRule;
