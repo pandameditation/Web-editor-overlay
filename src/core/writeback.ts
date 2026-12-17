@@ -741,7 +741,13 @@ export function patchDocumentSource(
 ): { html: string; why: string[] } | { why: string[] } {
   const attempt = attemptDocumentPatch(source, subject, documentPath);
   if (attempt.html !== null) return { html: attempt.html, why: attempt.why };
-  if (!attempt.records) return { why: ['nothing in this change set belongs to the markup'] };
+  /*
+   * Nothing to change in the markup: the file as it is, is the answer.
+   *
+   * This used to be a refusal, so a copy saved with no markup edits was rebuilt from the
+   * live page instead, carrying everything the page's scripts had built since loading.
+   */
+  if (!attempt.records) return { html: source, why: [] };
   return { why: attempt.why.length ? attempt.why : ['no change could be placed in the file'] };
 }
 

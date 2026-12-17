@@ -84,6 +84,7 @@ export const FIXTURES = [
   { page: 'test/opaque-origin.html', budget: 45000, strict: true, weight: 1900 },
   { page: 'test/late-connect.html', budget: 30000, strict: true, weight: 1200 },
   { page: 'test/save-copy.html', budget: 30000, weight: 1000 },
+  { page: 'test/bookmarklet-export.html', budget: 30000, strict: true, weight: 1200 },
   { page: 'test/link-newtab.html', budget: 45000, weight: 5800 },
   { page: 'test/element-clipboard.html', budget: 45000, weight: 1200 },
   { page: 'test/escape-commits.html', budget: 45000, weight: 1300 },

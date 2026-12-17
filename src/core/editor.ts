@@ -9243,13 +9243,24 @@ export class EditorEngine {
     }
     try {
       const response = await fetch(location.href, { credentials: 'same-origin' });
-      return response.ok ? await response.text() : null;
+      if (response.ok) return await response.text();
     } catch {
       // An opaque origin, which is every local file opened directly. The folder is the
       // way through, and connecting one runs this again.
-      return null;
     }
+    // The file the user picked for this page, when nothing else can read it.
+    return this.#handedSource;
   }
+
+  /**
+   * The page's HTML as handed over through a file picker.
+   *
+   * Over `file://` without a folder this is the only copy of the source the editor can
+   * have. Without it a saved copy is rebuilt from the live page, which carries whatever the
+   * page's scripts built after loading: a slide deck's navigation dots were written into the
+   * copy, and opening it ran the script again on top of them.
+   */
+  #handedSource: string | null = null;
 
   /**
    * What is known about who renders this element's content, if anything.
@@ -12355,34 +12366,39 @@ export class EditorEngine {
   async exportFromPickedFile(): Promise<void> {
     const picked = await pickTextFile('text/html,.html,.htm');
     if (picked === null) return;
+    await this.useOriginalFile(picked);
+  }
 
-    const name = this.options.fileName ?? 'edited-page.html';
+  /**
+   * Take this text as the page's own HTML file for the rest of the session.
+   *
+   * The export step's "Use the original file" lands here. Rather than downloading on the
+   * spot, the file becomes the source every later read uses: the saved copy is patched from
+   * it, and the comparison that tells authored content from script output runs against it.
+   * Returns false, having said why, when the text cannot be this page's file.
+   */
+  async useOriginalFile(picked: string): Promise<boolean> {
     const expected = documentPath()?.split('/').pop();
     if (!/<html|<body|<!doctype/i.test(picked)) {
-      this.notify('That file is not an HTML document, so there is nothing to patch in it.', 'error');
-      return;
+      this.notify('That file is not an HTML document.', 'error');
+      return false;
     }
-
-    /*
-     * Whether it is *this* page's file is settled by the patch attempt, not guessed at here.
-     *
-     * Every change has to resolve to an element in the text or the attempt fails as a whole, so
-     * the wrong file is refused by the same rule that refuses one which has moved on since. That
-     * is a stronger check than comparing names — a renamed copy passes and a same-named stranger
-     * does not — and it needs no second heuristic kept in step with the first.
-     */
-
+    // Every edit has to land in it, and it has to look like this page: a patch alone accepts
+    // any file once there are no markup edits to place.
     const result = this.exportPatchedHTML(picked);
-    if (!result.patched) {
+    if (!result.patched || !resemblesThisPage(picked)) {
       this.notify(
-        `That file could not be patched: ${result.why[0] ?? 'no change could be placed in it'}. ` +
-        `${expected ? `Is it the ${expected} this page was opened from?` : ''}`,
+        `That file does not match this page${expected ? `. Pick ${expected}` : ''}.`,
         'error',
       );
-      return;
+      return false;
     }
-    downloadText(name, result.html, 'text/html');
-    this.notify(`Exported ${name} from your file, patched in place.`, 'success');
+    this.#handedSource = picked;
+    this.#ownSource = undefined;
+    await this.establishContentBaseline();
+    if (this.store.value.savePreview != null) void this.previewBundle();
+    this.notify('Using your original file. The copy keeps its formatting.', 'success');
+    return true;
   }
 
   /**
@@ -14170,4 +14186,33 @@ function standInAnchor(placeholder: HTMLElement): InsertAnchor | null {
   if (usable(previous)) return { reference: previous, position: 'after' };
   const parent = placeholder.parentElement;
   return parent ? { reference: parent, position: 'lastChild' } : null;
+}
+
+/**
+ * Whether an HTML file plausibly is the one this page was opened from.
+ *
+ * Same title, and nearly every element the file declares (by tag and classes) still on the
+ * page. Script output only ever adds to the page, so the file's elements are a subset of what
+ * is live; a different page fails both tests long before it fails a patch.
+ */
+function resemblesThisPage(html: string): boolean {
+  const parsed = new DOMParser().parseFromString(html, 'text/html');
+  if (parsed.title.trim() !== document.title.trim()) return false;
+  // By tag and by each class on its own, since scripts add classes (a deck marks slides
+  // `visible`) and the file's element has to be recognised under them.
+  const shapes = new Set<string>();
+  for (const el of Array.from(document.body.querySelectorAll('*'))) {
+    shapes.add(el.tagName);
+    for (const name of Array.from(el.classList)) shapes.add(`${el.tagName}.${name}`);
+  }
+  const declared = Array.from(parsed.body.querySelectorAll('*')).filter(
+    (el) => !['SCRIPT', 'STYLE', 'LINK'].includes(el.tagName),
+  );
+  if (!declared.length) return document.body.children.length === 0;
+  const found = declared.filter(
+    (el) =>
+      shapes.has(el.tagName) &&
+      Array.from(el.classList).every((name) => shapes.has(`${el.tagName}.${name}`)),
+  ).length;
+  return found / declared.length >= 0.8;
 }

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>Editor overlay — a copy saved from a bookmarklet, over file://</title>
+  <!--
+    The reported case: a slide deck whose script builds its navigation dots, opened from
+    disk, the editor loaded by the bookmarklet after the page had run, then saved as HTML.
+    The copy came back with the 27 dots already written in, so opening it ran the script
+    again on top of them, and with the bookmarklet's own script tag in its head.
+
+    Strict, so the page cannot read its own file, as for a real user.
+  -->
+</head>
+
+<body>
+  <nav class="nav-dots" aria-label="Slides"></nav>
+  <div class="slide-counter"></div>
+  <main>
+    <section class="slide">
+      <h2>One</h2>
+    </section>
+    <section class="slide">
+      <h2>Two</h2>
+    </section>
+    <section class="slide">
+      <h2>Three</h2>
+    </section>
+  </main>
+  <pre id="progress">start</pre>
+  <pre id="out">pending</pre>
+  <script>
+    // What the deck does: build one dot per slide, write the counter, mark slides seen.
+    const slides = Array.from(document.querySelectorAll('.slide'));
+    for (const slide of slides) {
+      const b = document.createElement('button');
+      b.setAttribute('aria-label', slide.textContent.trim());
+      document.querySelector('.nav-dots').appendChild(b);
+      slide.classList.add('visible');
+    }
+    document.querySelector('.slide-counter').textContent = '1 / ' + slides.length;
+  </script>
+  <script>
+    (async () => {
+      const results = {};
+      const progress = document.getElementById('progress');
+      const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      if (document.readyState !== 'complete') await new Promise((r) => addEventListener('load', r, { once: true }));
+
+      // The bookmarklet, as the README gives it.
+      progress.textContent = 'bookmarklet';
+      await new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = '../dist/html-editor-overlay.iife.js';
+        s.dataset.heo = 'edit';
+        s.onload = resolve;
+        s.onerror = reject;
+        document.head.append(s);
+      });
+      const engine = window.HtmlEditorOverlay.getInstance().engine;
+      await engine.whenReady();
+      await frames();
+
+      progress.textContent = 'export';
+      engine.setBundleOptions({ packaging: 'single' });
+      const plan = await engine.previewBundle();
+      const html = new TextDecoder().decode(plan?.files?.[0]?.bytes ?? new Uint8Array());
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      // Without the file, the copy can only be the live page: the dots are in it, and the
+      // dialog says so. What it must not carry is the bookmarklet's own tag.
+      results.aRebuiltCopyDropsTheBookmarkletTag = {
+        protocol: location.protocol,
+        rebuilt: plan?.patched === false,
+        dotsInTheRebuiltCopy: doc.querySelectorAll('.nav-dots button').length,
+        bookmarkletTagGone: !doc.querySelector('script[data-heo]'),
+        ok: location.protocol === 'file:' && plan?.patched === false && !doc.querySelector('script[data-heo]'),
+      };
+
+      /*
+       * Handing the original file over makes the copy from it instead.
+       *
+       * The fixture's file on disk, rebuilt from the live page by undoing what the deck's
+       * script did. A strict file:// page cannot read itself, which is the point.
+       */
+      progress.textContent = 'originalFile';
+      const pristine = document.documentElement.cloneNode(true);
+      pristine.querySelectorAll('heo-overlay, script[data-heo], [data-heo-internal], [data-heo-generated], style').forEach((el) => el.remove());
+      pristine.querySelectorAll('.nav-dots button').forEach((el) => el.remove());
+      pristine.querySelector('.slide-counter').textContent = '';
+      pristine.querySelectorAll('.slide').forEach((el) => el.classList.remove('visible'));
+      pristine.querySelector('#out').textContent = 'pending';
+      pristine.querySelector('#progress').textContent = 'start';
+      for (const el of [pristine, ...pristine.querySelectorAll('*')]) {
+        for (const name of el.getAttributeNames()) if (name.startsWith('data-heo')) el.removeAttribute(name);
+        if (el.getAttribute('class') === '') el.removeAttribute('class');
+      }
+      const used = await engine.useOriginalFile('<!doctype html>\n' + pristine.outerHTML);
+      const again = await engine.previewBundle();
+      const copy = new DOMParser().parseFromString(
+        new TextDecoder().decode(again?.files?.[0]?.bytes ?? new Uint8Array()), 'text/html');
+      results.withTheOriginalFileTheCopyIsClean = {
+        accepted: used,
+        patched: again?.patched ?? null,
+        dots: copy.querySelectorAll('.nav-dots button').length,
+        counterText: copy.querySelector('.slide-counter')?.textContent ?? null,
+        visibleClasses: copy.querySelectorAll('.slide.visible').length,
+        ok:
+          used === true &&
+          again?.patched === true &&
+          copy.querySelectorAll('.nav-dots button').length === 0 &&
+          copy.querySelector('.slide-counter')?.textContent === '' &&
+          copy.querySelectorAll('.slide.visible').length === 0 &&
+          !copy.querySelector('script[data-heo]'),
+      };
+
+      // A different page's file is refused rather than patched into.
+      results.aStrangersFileIsRefused = {
+        ok: (await engine.useOriginalFile('<!doctype html><html><body><p>Other</p></body></html>')) === false,
+      };
+
+      const failed = Object.entries(results)
+        .filter(([, group]) => group && typeof group === 'object')
+        .filter(([, group]) => Object.values(group).some((value) => value === false))
+        .map(([name]) => name);
+      document.getElementById('out').textContent =
+        'RESULTS:' + JSON.stringify({ ...results, failed }, null, 1) + ':END';
+    })().catch((e) => {
+      document.getElementById('out').textContent =
+        'RESULTS:' + JSON.stringify({ threw: String(e.stack || e), failed: ['threw'] }) + ':END';
+    });
+  </script>
+</body>
+
+</html>

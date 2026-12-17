@@ -1,3 +1,4 @@
+import { INJECTED_ATTR } from '../core/constants.js';
 import type { MountOptions } from '../core/types.js';
 
 /**
@@ -103,6 +104,13 @@ export function autoMountFromScriptTag(host: ScriptTagHost): void {
   if (typeof document === 'undefined') return;
   const tag = loaderTag();
   if (!tag) return;
+  /*
+   * A tag that runs after the page has finished loading was put there by a bookmarklet,
+   * not written in the file, so a saved copy must not carry it. Without this the copy
+   * loaded the editor from the CDN every time it was opened. A tag the page wrote runs
+   * while the document is still loading, and is kept.
+   */
+  if (document.readyState === 'complete') tag.setAttribute(INJECTED_ATTR, '');
   const options = optionsFromAttributes(tag);
   const designSystemUrl = tag.getAttribute('data-design-system');
 

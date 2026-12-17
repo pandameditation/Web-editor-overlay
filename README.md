@@ -190,7 +190,7 @@ For a page you cannot add a script to. Put this in a bookmark's URL field, repla
 the host with wherever you serve the bundle, then click it on any page:
 
 ```js
-javascript:(()=>{const g=window.HtmlEditorOverlay;if(g&&g.getInstance()){g.getInstance().toggleEditing();return}const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/pandameditation/Web-editor-overlay@cdn/html-editor-overlay.iife.js';s.dataset.heo='edit';document.head.append(s)})()
+javascript:(()=>{const g=window.HtmlEditorOverlay;if(g&&g.getInstance()){g.getInstance().toggleEditing();return}const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/pandameditation/Web-editor-overlay@cdn/html-editor-overlay.iife.js';s.dataset.heo='edit';s.dataset.heoInjected='';document.head.append(s)})()
 ```
 
 It is the same mechanism as path 1 — it writes `data-heo="edit"` onto a script tag

@@ -1736,16 +1736,16 @@ export class HeoSaveDialog extends HeoElement {
         ? html`<div class="access blocked">
               <span class="g">${icon('alert', 12)}</span>
               <p>
-                The document is rebuilt from the page rather than patched, so quoting,
-                self-closing tags and letter case are normalised throughout${bundlePlan.why[0]
-            ? html` — ${bundlePlan.why[0]}`
-            : ''}.
-                Handing over the file this page was opened from keeps it as you wrote it.
+                The original file can’t be read, so the copy is rebuilt from the live page.
+                Anything the page’s scripts added (menus, counters, classes) is saved into it
+                and may appear twice when it opens${bundlePlan.why[0]
+            ? html` (${bundlePlan.why[0]})`
+            : ''}. Pick the original file to save a clean copy.
               </p>
               <button
                 class="btn sm"
                 type="button"
-                title="Pick the HTML file this page was opened from, so the export patches it instead"
+                title="Pick the HTML file this page was opened from, so the copy is made from it"
                 @click=${() => void this.editor.exportFromPickedFile()}
               >
                 ${icon('upload', 12)} Use the original file
