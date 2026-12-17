@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>AI edits to keyframes and tokens, where each change is written, and a session that survives closing</title>
+  <style id="page">
+    :root { --brand: rgb(1, 2, 3); }
+    body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+    @keyframes spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    #t { animation: spin 2s linear infinite; color: var(--brand); }
+    #u { border-color: var(--brand); }
+    #report { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <main id="main" style="margin: 60px 0 0 280px; width: 320px">
+    <p id="t">Spinning.</p>
+    <p id="u">Other.</p>
+  </main>
+  <div id="report">
+    <pre id="progress">start</pre>
+    <pre id="out">pending</pre>
+  </div>
+  <script src="settle.js"></script>
+  <script type="module">
+    (async () => {
+      const errors = [];
+      addEventListener('error', (e) => errors.push('error: ' + e.message));
+      addEventListener('unhandledrejection', (e) => errors.push('rejection: ' + String(e.reason)));
+      const progress = (name) => { document.getElementById('progress').textContent = name; };
+      const settle = () => HeoSettle.quiet(60);
+      const byId = (id) => document.getElementById(id);
+      const flat = (node) => (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
+      const results = {};
+      try {
+        const { mount } = await import('../dist/html-editor-overlay.js');
+        const asked = [];
+        let edit = (code) => code;
+        const api = mount({
+          theme: 'dark', presets: false, detectScriptContent: false,
+          aiTransport: (request) => {
+            asked.push(request);
+            const code = /```html\n([\s\S]*?)\n```/.exec(request.context)?.[1] ?? '';
+            const reply = '```html\n' + edit(code) + '\n```';
+            return (async function* () {
+              await HeoSettle.fixed(5); // a reply arrives later, never in the same task
+              yield reply;
+            })();
+          },
+        });
+        const engine = api.engine;
+        api.setEditing(true);
+        await engine.whenReady();
+        engine.ai.upsert({ id: 's', label: 'Scripted', transport: 'local', provider: 'openai', baseURL: 'http://localhost:9/v1', model: 'm' });
+        engine.setAiContextScope('rules', true);
+        const t = byId('t');
+        const overlay = () => document.querySelector('html-editor-overlay > heo-overlay').shadowRoot;
+        const menu = () => overlay().querySelector('heo-ai-menu')?.shadowRoot;
+        const spin = () => Array.from(byId('page').sheet.cssRules).find((r) => r instanceof CSSKeyframesRule && r.name === 'spin');
+        const ask = async (prompt = 'Change it.') => {
+          asked.length = 0;
+          const outcome = await engine.promptAi(prompt, t);
+          await settle();
+          return outcome;
+        };
+        const lastCode = () => /```html\n([\s\S]*?)\n```/.exec(asked.at(-1)?.context ?? '')?.[1] ?? '';
+        const whereOf = (outcome, re) => (outcome?.entries ?? []).find((e) => re.test(e.text))?.where ?? '';
+
+        progress('request');
+        const request = {};
+        await ask();
+        const code = lastCode();
+        request.theKeyframesItPlaysAreSent = /@keyframes spin \{\n  0% \{\n    transform: rotate\(0deg\);/.test(code);
+        request.theTokensItReadsAreSent = /:root \{\n  --brand: rgb\(1, 2, 3\);/.test(code);
+        request.aSharedTokenSaysSo = /Shared: --brand is read elsewhere too/.test(code);
+        results.request = request;
+
+        progress('keyframes');
+        const keyframes = {};
+        // One value in a step: the page's own block, patched where it is.
+        edit = (code) => code.replace('rotate(360deg)', 'rotate(180deg)');
+        const inPlace = await ask();
+        keyframes.aStepValueIsEditedInThePagesBlock = spin()?.findRule('100%')?.style.transform === 'rotate(180deg)'
+          && engine.keyframes.list().length === 0;
+        keyframes.andTheTranscriptSaysWhere = /this page, page · existing rule @keyframes spin/.test(whereOf(inPlace, /keyframes spin/));
+        // The save writes that line of the file: the patch finds `to`, as the file spells it.
+        const exported = engine.exportHTML();
+        keyframes.theSaveWritesThatLine = /to \{ transform: rotate\(180deg\); \}/.test(exported);
+        engine.undo(); await settle();
+        keyframes.undoPutsItBack = spin()?.findRule('100%')?.style.transform === 'rotate(360deg)';
+        // A new animation: the editor's own block, saved with the design system.
+        edit = (code) => code.replace('<p id="t">', '<p id="t" style="animation: pulse 1s infinite">')
+          .replace('</style>', '@keyframes pulse {\n  from { opacity: 1; }\n  to { opacity: 0.4; }\n}\n</style>');
+        const fresh = await ask();
+        keyframes.aNewOneIsAdded = Boolean(engine.keyframes.get('pulse')) && getComputedStyle(t).animationName === 'pulse';
+        keyframes.itIsSavedWithTheDesignSystem = /@keyframes pulse/.test(engine.designSystemParts('all').animations ?? '');
+        keyframes.andSaysItIsANewRule = /design system · new rule @keyframes pulse/.test(whereOf(fresh, /keyframes pulse/));
+        engine.undo(); await settle();
+        keyframes.undoRemovesIt = !engine.keyframes.get('pulse');
+        // A step added to the page's block: the editor's block of that name replaces it.
+        edit = (code) => code.replace('  100% {', '  50% {\n    transform: rotate(90deg);\n  }\n  100% {');
+        const replaced = await ask();
+        keyframes.aNewStepReplacesTheBlock = engine.keyframes.get('spin')?.steps.length === 3
+          && /replaces the page/.test(whereOf(replaced, /keyframes spin/));
+        engine.undo(); await settle();
+        // Left out of the reply, a definition is kept: it is context, not the element's own code.
+        edit = (code) => code.replace(/@keyframes spin \{[\s\S]*?\n\}\n/, '');
+        await ask();
+        keyframes.leftOutItIsKept = spin()?.cssRules.length === 2 && !engine.keyframes.get('spin');
+        results.keyframes = keyframes;
+
+        progress('tokens');
+        const tokens = {};
+        engine.select(t); await settle();
+        engine.setAiMenu(true); await settle();
+        edit = (code) => code.replace('--brand: rgb(1, 2, 3);', '--brand: rgb(9, 9, 9);\n  --accent: rgb(0, 128, 0);');
+        const field = menu()?.querySelector('textarea');
+        field.value = 'retheme';
+        field.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        await settle();
+        menu()?.querySelector('button.send')?.click();
+        for (let i = 0; i < 100 && (engine.store.value.aiBusy || !engine.store.value.aiOutcome); i += 1) await HeoSettle.fixed(20); // a scripted run to its end
+        await settle();
+        tokens.aNewTokenIsAdded = engine.tokens.get('accent')?.value === 'rgb(0, 128, 0)';
+        tokens.aSharedTokenWaits = engine.tokens.get('brand')?.value === 'rgb(1, 2, 3)'
+          && engine.store.value.aiReview.some((one) => one.kind === 'definition' && one.title === '--brand');
+        const card = () => menu()?.querySelector('[data-definition="--brand"]');
+        tokens.itsCardSaysWhereAndHowWidely = /this page, page · existing rule :root/.test(flat(card()?.querySelector('[data-where]')))
+          && Boolean(card()?.querySelector('.uses.many'));
+        card()?.querySelector('[data-apply]')?.click(); await settle();
+        tokens.applyingAsksFirst = /--brand/.test(engine.store.value.confirm?.title ?? '');
+        engine.resolveConfirm(); await settle();
+        tokens.confirmedItIsSetWhereItIsDeclared = getComputedStyle(t).color === 'rgb(9, 9, 9)' && !card();
+        results.tokens = tokens;
+
+        progress('session');
+        const session = {};
+        // Every transcript line names where it was written.
+        session.everyLineSaysWhere = Array.from(menu()?.querySelectorAll('.log .entry.done') ?? [])
+          .every((line) => flat(line.querySelector('[data-where]')).length > 0);
+        menu().querySelector('textarea').value = 'a draft';
+        menu().querySelector('textarea').dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        await settle();
+        const before = flat(menu()?.querySelector('.log'));
+        engine.setAiMenu(false); await settle();
+        engine.setAiMenu(true); await settle();
+        session.reopeningKeepsTheTranscript = flat(menu()?.querySelector('.log')) === before && before.length > 0;
+        session.andTheDraft = menu()?.querySelector('textarea')?.value === 'a draft';
+        session.andWhatWasSent = engine.store.value.aiRequests.length === 1;
+        engine.select(byId('u')); await settle();
+        engine.setAiMenu(true); await settle();
+        session.anotherSelectionStartsClean = !menu()?.querySelector('.log') && menu()?.querySelector('textarea')?.value === '';
+        engine.select(t); await settle();
+        engine.setAiMenu(true); await settle();
+        session.comingBackRestoresIt = flat(menu()?.querySelector('.log')) === before;
+        // The run's Undo is offered only while undo would take that run back.
+        const undoShown = () => Array.from(menu()?.querySelectorAll('.log button') ?? []).some((b) => /^Undo/.test(flat(b)));
+        engine.setStyle('outline', '1px solid red', t);
+        await settle();
+        session.undoIsHiddenOnceSomethingElseWasDone = !undoShown();
+        results.session = session;
+      } catch (e) {
+        errors.push('exception: ' + (e && (e.stack || e.message)));
+      }
+      const failed = Object.entries(results)
+        .filter(([, group]) => group && typeof group === 'object')
+        .filter(([, group]) => Object.values(group).some((value) => value === false))
+        .map(([name]) => name);
+      results.failed = failed;
+      results.ok = failed.length === 0 && errors.length === 0;
+      results.__errors = errors;
+      document.getElementById('out').textContent = 'RESULTS:' + JSON.stringify(results, null, 1) + ':END';
+    })();
+  </script>
+</body>
+</html>

@@ -496,6 +496,10 @@ export class HeoAiMenu extends HeoElement {
         s.aiOutcome,
         s.aiRequests,
         s.aiReview,
+        s.aiDraft,
+        // The run's Undo is offered only while its step is the one undo takes back.
+        s.canUndo,
+        s.revision,
         // The confirmation a shared place asks: the menu stays open beneath it.
         s.confirm,
         s.aiBusy,
@@ -508,7 +512,16 @@ export class HeoAiMenu extends HeoElement {
     shallowArrayEquals,
   );
 
-  @state() private draft = '';
+  /**
+   * What is typed, in the store with the rest of the session, so closing the menu and opening it
+   * again on the same selection finds it where it was left.
+   */
+  private get draft(): string {
+    return this.state.value.aiDraft;
+  }
+  private set draft(text: string) {
+    this.editor.setAiDraft(text);
+  }
   /** Where the popover sits, written from `updated` once its real height is known. */
   @state() private popStyle = '';
   /** Whether "Sent to the model" is expanded. Kept across runs while the menu stays open. */
@@ -561,8 +574,8 @@ export class HeoAiMenu extends HeoElement {
      * re-measured, and an error arriving after Send was cut off at the height measured before it.
      */
     const s = this.state.value;
-    const content = [s.aiOutcome, s.aiRequests, s.aiReview, this.reviewPicks, s.aiBusy, s.aiContextScope, s.registry, s.selection, s.aiMenuAnchor];
-    if (changed.has('draft') || changed.has('sentOpen') || !shallowArrayEquals(content, this.#measuredFor)) {
+    const content = [s.aiDraft, s.aiOutcome, s.aiRequests, s.aiReview, this.reviewPicks, s.aiBusy, s.aiContextScope, s.registry, s.selection, s.aiMenuAnchor];
+    if (changed.has('sentOpen') || !shallowArrayEquals(content, this.#measuredFor)) {
       this.#measuredFor = content;
       this.#placer.invalidate();
     }
@@ -1023,7 +1036,7 @@ export class HeoAiMenu extends HeoElement {
         </span>`,
         )}
 
-      ${outcome.applied
+      ${outcome.applied && (!outcome.label || this.editor.history.undoLabel === outcome.label)
         ? html`<button
             class="btn sm undo"
             type="button"
@@ -1056,7 +1069,7 @@ export class HeoAiMenu extends HeoElement {
     return html`<div class="review" role="group" aria-labelledby="review-heading">
       <div class="group" id="review-heading">Review changes</div>
       <p class="note">
-        These would change other elements too. Pick where each one goes; a shared place asks first.
+        These would change other elements too. Pick where each style goes; anything shared asks first.
       </p>
       ${items.map((item) => this.#renderReviewItem(item, many))}
     </div>`;

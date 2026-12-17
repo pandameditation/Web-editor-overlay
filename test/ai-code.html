@@ -189,21 +189,21 @@
          * so an update goes there, even though the model wrote it inline), the padding at the
          * breakpoint, the hover colour and the ::before content the reply took out.
          */
+        /*
+         * The run ended with the menu closed, so its account went to the selection's kept session:
+         * selecting the element and opening the menu shows it, review and all.
+         */
+        engine.select(target); await settle();
+        engine.setAiMenu(true); await settle();
         const held = () => engine.store.value.aiReview;
         reply.sharedChangesAreHeld = held().map((one) => `${one.change.property}${one.change.state}`).sort().join(',')
           === 'color,color:hover,content::before,padding';
         reply.andNotWritten = !/color/.test(target.getAttribute('style') ?? '')
           && cardRule(true)?.style.getPropertyValue('padding') === '6px'
           && Boolean(hover?.style.getPropertyValue('color')) && Boolean(before?.style.getPropertyValue('content'));
-        reply.theTranscriptSaysSo = (outcome?.warnings ?? []).some((w) => /4 style changes would change elements besides this one/.test(w));
+        reply.theTranscriptSaysSo = (outcome?.warnings ?? []).some((w) => /4 changes would reach elements besides this one/.test(w));
         // The menu draws them, each with the cascade ladder, the shared place picked.
-        // Selected and opened as the user would; selecting clears a run's account, so it is put back.
-        const keptReview = held();
-        engine.select(target); await settle();
-        engine.setAiMenu(true); await settle();
         const menu = () => document.querySelector('html-editor-overlay > heo-overlay').shadowRoot.querySelector('heo-ai-menu')?.shadowRoot;
-        engine.store.patch({ aiOutcome: outcome, aiReview: keptReview });
-        await settle();
         const items = () => Array.from(menu()?.querySelectorAll('.review .pending') ?? []);
         const paddingItem = () => items().find((one) => one.dataset.property === 'padding');
         reply.theMenuListsEachHeldChange = items().length === 4;

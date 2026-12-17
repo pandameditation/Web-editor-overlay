@@ -680,6 +680,16 @@ export type Extraction = ClassExtraction | BlockExtraction;
  * wrong is high enough that the user should look at the number first.
  */
 /** A style change from an AI run, held for review because it would reach other elements. */
+/** What the AI menu shows for one selection, kept while the menu is closed. */
+interface AiSession {
+  aiDraft: string;
+  aiOutcome: RunOutcome | null;
+  aiRequests: readonly AiSentRequest[];
+  aiReview: readonly AiReviewItem[];
+}
+
+const EMPTY_AI_SESSION: AiSession = { aiDraft: '', aiOutcome: null, aiRequests: [], aiReview: [] };
+
 /**
  * A change from an AI run, held for review because it would reach other elements: a style
  * declaration (placed on the cascade ladder), or a definition the element depends on (a
@@ -966,6 +976,8 @@ export interface EditorState {
    * asks first. Forgotten with the transcript.
    */
   aiReview: readonly AiReviewItem[];
+  /** What is typed in the AI menu's box, kept with the rest of its session. */
+  aiDraft: string;
   /** True while a request is in flight, so the menu can offer Stop instead of Send. */
   aiBusy: boolean;
   /**
@@ -1580,6 +1592,7 @@ export class EditorEngine {
       aiOutcome: null,
       aiRequests: [],
       aiReview: [],
+      aiDraft: '',
       aiBusy: false,
       aiContextScope: { ...DEFAULT_AI_CONTEXT_SCOPE },
       htmlPaste: null,
@@ -2328,6 +2341,8 @@ export class EditorEngine {
     // Any selection change not made by the Left/Right walk ends it: a Right after a click
     // must go to the first child, not back to an element left before the click.
     if (!this.#navigating) this.#navTrail = [];
+    // The AI menu's session belongs to the selection it was about: kept for when it comes back.
+    this.#stashAiSession();
     this.store.patch({
       selected: next,
       selection: next ? ordered : [],
@@ -2337,9 +2352,7 @@ export class EditorEngine {
       insertAnchor: null,
       aiMenuOpen: false,
       aiMenuAnchor: null,
-      aiOutcome: null,
-      aiRequests: [],
-      aiReview: [],
+      ...EMPTY_AI_SESSION,
       ...(primaryChanged ? { revision: current.revision + 1 } : {}),
     });
     this.#observeSelection(next ? ordered : []);
@@ -5498,6 +5511,8 @@ export class EditorEngine {
     // account of this one, and leaving it up while the new one streams reads as its result.
     this.store.patch({ aiBusy: true, aiOutcome: null, aiRequests: [], aiReview: [] });
     const review: AiReviewItem[] = [];
+    // The elements the run is about, which is the session its account belongs to.
+    const runKey = this.#aiSessionKey(editable);
     try {
       const outcome = await this.#runAiEach(editable, asked, send, (one, reply) => {
         const request = requests.get(one);
@@ -5508,17 +5523,31 @@ export class EditorEngine {
           return token ? { value: token.value, reach: usage.get(name) ?? 0 } : null;
         });
         return [
-          ...verdicts,
+          ...this.#annotateWhere(verdicts, one),
           ...this.#routeAiStyles(one, styles, scope, review),
           ...this.#routeAiDefinitions(one, definitions, review),
         ];
       });
       if (outcome && review.length) {
         outcome.warnings.push(
-          `${review.length} style change${review.length === 1 ? '' : 's'} would change elements besides this one, so ${review.length === 1 ? 'it waits' : 'they wait'} below for you to pick where ${review.length === 1 ? 'it goes' : 'they go'}.`,
+          `${review.length} change${review.length === 1 ? '' : 's'} would reach elements besides this one, so ${review.length === 1 ? 'it waits' : 'they wait'} below for your review.`,
         );
       }
-      this.store.patch({ aiOutcome: outcome, aiReview: review });
+      /*
+       * Where the account goes: the menu, when it is still showing this run's selection; otherwise
+       * that selection's kept session, so reopening the menu there shows how the run ended.
+       */
+      if (this.store.value.aiMenuOpen && this.#aiSessionKey() === runKey) {
+        this.store.patch({ aiOutcome: outcome, aiReview: review });
+      } else {
+        const kept = this.#aiSessions.get(runKey);
+        this.#aiSessions.set(runKey, {
+          aiDraft: kept?.aiDraft ?? asked,
+          aiRequests: kept?.aiRequests ?? this.store.value.aiRequests,
+          aiOutcome: outcome,
+          aiReview: review,
+        });
+      }
       if (outcome) this.#announceAiOutcome(outcome);
       return outcome;
     } finally {
@@ -5582,12 +5611,44 @@ export class EditorEngine {
       return;
     }
     this.endTextEdit(true);
+    /*
+     * Closing keeps the session — the draft, the transcript, what was sent and what waits for
+     * review — with the selection it was about, and opening on that selection brings it back.
+     * Closing used to forget all of it, so a click away lost a run's account and its review.
+     */
+    if (!open) this.#stashAiSession();
+    const restored = open && !this.store.value.aiMenuOpen ? this.#aiSessions.get(this.#aiSessionKey()) : undefined;
     this.store.patch({
       aiMenuOpen: open,
       aiMenuAnchor: open ? (anchor ?? null) : null,
       quickMenuOpen: false,
-      ...(open ? {} : { aiOutcome: null, aiRequests: [], aiReview: [], aiSettingsOpen: false }),
+      ...(open ? (restored ? { ...restored } : {}) : { ...EMPTY_AI_SESSION, aiSettingsOpen: false }),
     });
+  }
+
+  /** What the AI menu holds for the current selection, kept per selection while the page is open. */
+  readonly #aiSessions = new Map<string, AiSession>();
+
+  /** The selection a session is about: its members, by their stable keys. */
+  #aiSessionKey(members: readonly HTMLElement[] = this.store.value.selection): string {
+    return members.map((one) => elementKey(one)).join('|');
+  }
+
+  /** Keep the current session under its selection, the most recent last; at most 30 are kept. */
+  #stashAiSession(key = this.#aiSessionKey()): void {
+    // Only an open menu holds the live session; a closed one's is already kept.
+    if (!key || !this.store.value.aiMenuOpen) return;
+    const s = this.store.value;
+    const session: AiSession = { aiDraft: s.aiDraft, aiOutcome: s.aiOutcome, aiRequests: s.aiRequests, aiReview: s.aiReview };
+    this.#aiSessions.delete(key);
+    if (!session.aiDraft && !session.aiOutcome && !session.aiRequests.length && !session.aiReview.length) return;
+    this.#aiSessions.set(key, session);
+    while (this.#aiSessions.size > 30) this.#aiSessions.delete(this.#aiSessions.keys().next().value!);
+  }
+
+  /** Type into the AI menu's box. */
+  setAiDraft(text: string): void {
+    if (text !== this.store.value.aiDraft) this.store.patch({ aiDraft: text });
   }
 
   /**
@@ -5729,6 +5790,25 @@ export class EditorEngine {
     if (target?.kind === 'live') return `${this.#ruleFile(target.rule)} · existing rule ${placeName(place)}`;
     const fresh = !target || place.dest.kind !== 'target';
     return `${this.#designSystemFile()} · ${fresh ? 'new rule' : 'existing rule'} ${placeName(place)}`;
+  }
+
+  /** Say where each markup and rule edit read off a reply is written, as the style writes do. */
+  #annotateWhere(verdicts: BrokerVerdict[], element: HTMLElement): BrokerVerdict[] {
+    for (const verdict of verdicts) {
+      if (!verdict.ok || verdict.plan.where) continue;
+      const op = verdict.plan.op;
+      if (op.op === 'setText' || op.op === 'setAttributes' || op.op === 'setClasses') {
+        verdict.plan.where = `this page · markup of ${labelFor(element)}`;
+      } else if (op.op === 'upsertClass') {
+        verdict.plan.where = `${this.#designSystemFile()} · ${this.classes.get(op.name) ? 'existing' : 'new'} rule .${op.name}`;
+      } else if (op.op === 'upsertRule') {
+        const where = op.media ? `${op.selector} at @media ${op.media}` : op.selector;
+        verdict.plan.where = verdict.plan.liveRule
+          ? `${this.#ruleFile(verdict.plan.liveRule)} · existing rule ${where}`
+          : `${this.#designSystemFile()} · ${this.rules.get(designRuleKey(op.selector, op.media ?? null)) ? 'existing' : 'new'} rule ${where}`;
+      }
+    }
+    return verdicts;
   }
 
   /** The file a page rule is in: a stylesheet by name, or this page's own `<style>`. */

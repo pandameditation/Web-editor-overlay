@@ -100,6 +100,8 @@ export interface RunOutcome {
   failure: string | null;
   /** True when nothing was applied, so nothing was committed either. */
   empty: boolean;
+  /** The undo step's label, so a menu reopened later offers Undo only while it is that step. */
+  label?: string;
 }
 
 /**
@@ -328,6 +330,7 @@ export class AiRun {
       aborted: this.#aborted,
       failure: this.#failure,
       empty: this.#commands.length === 0,
+      label: this.#commands.length ? this.#label() : undefined,
     };
   }
 
