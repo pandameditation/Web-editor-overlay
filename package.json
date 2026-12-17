@@ -27,6 +27,7 @@
     "build": "npm run build:lib && npm run build:plugin && npm run types",
     "build:lib": "vite build",
     "build:plugin": "vite build --config vite.plugin.config.ts",
+    "publish:cdn": "bash scripts/publish-cdn.sh",
     "build:capture": "vite build --config vite.capture.config.ts",
     "check:capturesize": "node scripts/check-capture-size.mjs",
     "build:extension": "npm run build:capture && node scripts/build-extension.mjs",
