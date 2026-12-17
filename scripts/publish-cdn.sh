@@ -21,7 +21,14 @@ DIRTY=""
 git diff --quiet HEAD -- src || DIRTY=" (+uncommitted src changes)"
 
 TMP="$(mktemp -d)"
-cleanup() { git worktree remove --force "$TMP" >/dev/null 2>&1 || true; rm -rf "$TMP"; }
+ROOT="$PWD"
+cleanup() {
+  cd "$ROOT"
+  git worktree remove --force "$TMP" >/dev/null 2>&1 || true
+  rm -rf "$TMP"
+  # The first-ever publish creates a throwaway local orphan branch; drop it.
+  git branch -D "cdn-publish-$$" >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
 
 if git fetch -q origin "$BRANCH" 2>/dev/null; then

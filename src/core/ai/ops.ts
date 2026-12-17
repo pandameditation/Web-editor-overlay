@@ -14,6 +14,7 @@
  */
 
 import type { WriteTarget } from '../cascade.js';
+import type { AddDestination } from '../save-plan.js';
 
 /** The edits that may arrive as plain data, and are reviewed as such. */
 export type AiOperation =
@@ -47,6 +48,10 @@ export interface SentRule {
   selector: string;
   /** Enclosing at-rule preludes as rendered, outermost first. */
   context: string[];
+  /** The innermost media query it sits under, as written; null for none. */
+  media: string | null;
+  /** The state or pseudo-element its selector needs (`:hover`, `::before`), or empty. */
+  state: string;
   /** Which switch put it in the request: one of the element's own classes, or another rule. */
   scope: 'classes' | 'rules';
   /** Where an edit to it is written. */
@@ -61,7 +66,13 @@ export type AiEdit =
   /** Set or remove attributes on the selected element. `null` removes. */
   | { op: 'setAttributes'; values: Record<string, string | null> }
   /** Set or remove declarations of a rule that was sent. An empty value removes one. */
-  | { op: 'editRule'; rule: SentRule; declarations: Record<string, string> };
+  | { op: 'editRule'; rule: SentRule; declarations: Record<string, string> }
+  /**
+   * One declaration of the element, written where the Styles panel would write it (see
+   * `route.ts`): the place that declares it now, or the default place for a new one. `remove`
+   * takes it out of that place instead.
+   */
+  | { op: 'writeStyle'; dest: AddDestination; property: string; value: string; remove: boolean; where: string };
 
 /**
  * Which scope each plain-data operation needs.

@@ -190,13 +190,17 @@ For a page you cannot add a script to. Put this in a bookmark's URL field, repla
 the host with wherever you serve the bundle, then click it on any page:
 
 ```js
-javascript:(()=>{const g=window.HtmlEditorOverlay;if(g&&g.getInstance()){g.getInstance().toggleEditing();return}const s=document.createElement('script');s.src='https://YOUR-HOST/html-editor-overlay.iife.js';s.dataset.heo='edit';document.head.append(s)})()
+javascript:(()=>{const g=window.HtmlEditorOverlay;if(g&&g.getInstance()){g.getInstance().toggleEditing();return}const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/pandameditation/Web-editor-overlay@cdn/html-editor-overlay.iife.js';s.dataset.heo='edit';document.head.append(s)})()
 ```
 
 It is the same mechanism as path 1 — it writes `data-heo="edit"` onto a script tag
 it injects — with one addition: clicking it again toggles edit mode instead of
 loading the bundle twice. The bundle registers custom elements, so it is
 one-per-page; a second load would fail on the names already taken.
+
+The URL above is the hosted build: `npm run publish:cdn` builds the IIFE and commits
+it to the orphan `cdn` branch, which jsDelivr serves. To use a build that never
+changes under you, swap `@cdn` for the commit SHA the script prints.
 
 The bundle needs to be reachable over `http(s)`. During development:
 
