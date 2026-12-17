@@ -632,12 +632,12 @@ function unreadable(url: string, kind: AssetKind, project?: FileHost | null): st
   const name = fileNameOf(url);
   try {
     if (new URL(url).origin !== location.origin && location.protocol !== 'file:') {
-      return `${name} is served from another origin, so this page cannot read its bytes.`;
+      return `${name} is on another site, so it cannot be read from here.`;
     }
   } catch {
     /* not a URL worth explaining; the generic answer is below */
   }
-  return `${name} could not be read — the ${kind} may have moved or failed to load.`;
+  return `${name} could not be read. The ${kind} may be missing or moved.`;
 }
 
 /** Every `url()` and `@import` reference in a stylesheet, as written. */

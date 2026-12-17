@@ -47,6 +47,13 @@ export interface FileHost {
   resolve(url: string): string | null;
   /** The file's current text, or null when it is not there. Rejects when the host cannot be reached. */
   read(path: string): Promise<string | null>;
+  /**
+   * The file's bytes, for what is not text: a font, a picture.
+   *
+   * Optional, like `writeBytes`. Over `file://` a sibling cannot be fetched, so without this a
+   * connected folder still could not hand an image or a font to the export.
+   */
+  readBytes?(path: string): Promise<Uint8Array<ArrayBuffer> | null>;
   write(path: string, text: string): Promise<void>;
   /**
    * Write bytes rather than text: a font, a picture, a sound.
@@ -232,6 +239,17 @@ class DirectoryHost implements FileHost {
     try {
       const handle = await at.dir.getFileHandle(at.name);
       return await (await handle.getFile()).text();
+    } catch {
+      return null;
+    }
+  }
+
+  async readBytes(path: string): Promise<Uint8Array<ArrayBuffer> | null> {
+    const at = await this.#locate(path, false);
+    if (!at) return null;
+    try {
+      const handle = await at.dir.getFileHandle(at.name);
+      return new Uint8Array(await (await handle.getFile()).arrayBuffer());
     } catch {
       return null;
     }

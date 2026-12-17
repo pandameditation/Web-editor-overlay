@@ -1131,12 +1131,9 @@ export class HeoSaveDialog extends HeoElement {
     return html`<div class="stranded">
       <h3>
         ${plan.unwritable.length + unplaced.length} change${plan.unwritable.length + unplaced.length === 1 ? '' : 's'
-      } will not reach a file
+      } can’t be saved to files
       </h3>
-      <p>
-        These stay on the page and stay in the generated prompt, so nothing is lost — they
-        just have to be applied by hand or by an agent.
-      </p>
+      <p>Nothing is lost: they stay on the page and in the prompt, to apply by hand or with an agent.</p>
       <ul>
         ${plan.unwritable.map(
         (entry) => html`<li>
@@ -1661,7 +1658,8 @@ export class HeoSaveDialog extends HeoElement {
     const offerArchive = settledPlan
       ? planCanArchive(settledPlan, bundleOptions)
       : canArchive(survey, bundleOptions);
-    const limit = localAssetLimit();
+    // A connected folder is read from disk, so the `file://` limit no longer applies.
+    const limit = this.state.value.project ? null : localAssetLimit();
 
     return html`
       <header>
@@ -1679,10 +1677,8 @@ export class HeoSaveDialog extends HeoElement {
         <div class="body">
           <h2>Save as HTML</h2>
           <p>
-            A copy of this page, with your edits in it. Choose what travels with it and how it is
-            packaged — nothing is written until you press the button below.${this.canPickFolder
-        ? ' To change the files this page is built from instead, go back and connect its folder.'
-        : ''}
+            A copy of this page with your edits. Nothing is written until you press the button
+            below.${this.canPickFolder ? ' To update the original files instead, go back and connect the folder.' : ''}
           </p>
         </div>
         <button
@@ -1698,10 +1694,7 @@ export class HeoSaveDialog extends HeoElement {
       <div class="content">
         <section class="pick">
           <h3 id="heo-export-what">Choose what to embed for offline use</h3>
-          <p class="lead">
-            Ticked means it travels with the page; unticked
-            leaves external links exactly as they are.
-          </p>
+          <p class="lead">Ticked files are included. Unticked ones stay as links.</p>
           <!--
             Fonts sit under Styles because that is where they come from.
 
@@ -1726,11 +1719,23 @@ export class HeoSaveDialog extends HeoElement {
         ? html`<div class="access blocked">
               <span class="g">${icon('alert', 12)}</span>
               <p>
-                ${limit} So a linked file cannot be folded in here, whatever is ticked. What is
-                already written into the page travels with it as it always did — a page with its
-                CSS and JS inline is self-contained already. Serving it, through the Vite plugin
-                or any static server, makes the linked ones readable too.
+                ${limit}
+                ${this.canPickFolder
+            ? 'Connect the page’s folder to include them.'
+            : 'Serve the page over http to include them.'}
               </p>
+              ${this.canPickFolder
+            ? html`<button
+                    class="btn sm"
+                    type="button"
+                    @click=${async () => {
+                // Then read the files again, now that the folder can supply them.
+                if (await this.editor.connectProjectFolder()) void this.editor.previewBundle();
+              }}
+                  >
+                    ${icon('folder', 12)} Connect folder
+                  </button>`
+            : nothing}
             </div>`
         : nothing}
         ${bundlePlan && !bundlePlan.patched
@@ -2036,7 +2041,7 @@ export class HeoSaveDialog extends HeoElement {
       <input
         type="checkbox"
         .checked=${saving}
-        ?disabled=${settled}
+        ?disabled=${settled && !saving}
         @change=${(event: Event) =>
         this.editor.setBundleOptions({ [key]: (event.target as HTMLInputElement).checked })}
       />
@@ -2493,13 +2498,13 @@ export class HeoSaveDialog extends HeoElement {
             class=${`change${included ? '' : ' dropped'}`}
             data-change=${record.id}
             @click=${(event: MouseEvent) => {
-              // The box handles its own click; a drag that selected text (to copy a value) is not a toggle.
-              if ((event.target as Element).closest('.pick')) return;
-              const root = this.renderRoot as ShadowRoot & { getSelection?: () => Selection | null };
-              const selection = root.getSelection?.() ?? getSelection();
-              if (selection && !selection.isCollapsed && selection.toString().trim()) return;
-              this.editor.setChangeIncluded(record.id, !included);
-            }}
+            // The box handles its own click; a drag that selected text (to copy a value) is not a toggle.
+            if ((event.target as Element).closest('.pick')) return;
+            const root = this.renderRoot as ShadowRoot & { getSelection?: () => Selection | null };
+            const selection = root.getSelection?.() ?? getSelection();
+            if (selection && !selection.isCollapsed && selection.toString().trim()) return;
+            this.editor.setChangeIncluded(record.id, !included);
+          }}
           >
             <button
               class="pick"

@@ -381,7 +381,7 @@ export function describeProvenance(provenance: Provenance): string {
         ? `A dependency wrote this content (${where}), so an edit here is undone the next time it runs.`
         : `This content was written by ${where}, so an edit here is undone the next time that code runs.`;
     case 'file':
-      return 'This content is not in the page’s HTML file, so something on the page builds it. An edit here will most likely be replaced, and saving would write the generated markup into your HTML.';
+      return 'This is not in the page’s HTML file, so a script most likely builds it. An edit here may be overwritten and can’t be saved to the file.';
     case 'mirrored':
       return `This element’s text is also in its ${provenance.attribute} attribute, which usually means the attribute is what renders it — if so, an edit here is replaced the next time that code runs.`;
     case 'changed':
@@ -912,19 +912,39 @@ export function establishBaseline(sourceHTML: string): number {
     const wordsAccountedFor = directTextOf(live) === directTextOf(source);
 
     const pool = new Map<string, Element[]>();
+    const shapes = new Map<string, Element[]>();
     for (const child of comparableChildren(source)) {
-      const key = signatureOf(child);
-      const bucket = pool.get(key);
-      if (bucket) bucket.push(child);
-      else pool.set(key, [child]);
+      for (const [map, key] of [[pool, signatureOf(child)], [shapes, shapeOf(child)]] as const) {
+        const bucket = map.get(key);
+        if (bucket) bucket.push(child);
+        else map.set(key, [child]);
+      }
     }
 
     for (const child of comparableChildren(live)) {
       // Neither marked nor descended into. A difference under here is the user's edit,
       // not the page's code, and the file has no opinion worth taking on it.
       if (userOwned.has(child)) continue;
+      /*
+       * Words the user typed into an inline child are part of this element's text too.
+       *
+       * Over `file://` this comparison first runs when the folder is connected, which is
+       * usually after some editing. Retyping an `<em>` changed its paragraph's signature, so
+       * the paragraph matched nothing in the file and was marked as built by the page — and
+       * every later edit inside it was stamped as unable to reach a file. Such an element is
+       * matched by its shape instead, and its text is not held against it.
+       */
+      const owned = carriesOwnedProse(child);
       const byId = child.id ? sourceDocument.getElementById(child.id) : null;
-      const here = byId ?? pool.get(signatureOf(child))?.shift() ?? null;
+      let here = byId ?? pool.get(signatureOf(child))?.shift() ?? null;
+      if (!here && owned) {
+        here = shapes.get(shapeOf(child))?.find((candidate) => !claimed.has(candidate)) ?? null;
+        if (here) {
+          const bucket = pool.get(signatureOf(here));
+          const at = bucket ? bucket.indexOf(here) : -1;
+          if (bucket && at !== -1) bucket.splice(at, 1);
+        }
+      }
       /*
        * An element the editor moved is looked for anywhere in the file, not just here.
        *
@@ -948,7 +968,7 @@ export function establishBaseline(sourceHTML: string): number {
       }
       claimed.add(match);
       // Same element, different words: whatever rewrote them will do it again.
-      if (directTextOf(child) !== directTextOf(match)) {
+      if (!owned && directTextOf(child) !== directTextOf(match)) {
         mark(child, { kind: 'file', confidence: 'likely' });
       }
       walk(child, match);
@@ -995,6 +1015,20 @@ function signatureOf(el: Element): string {
     .sort()
     .join('.');
   return `${el.tagName.toLowerCase()}#${el.id}.${classes}|${directTextOf(el)}`;
+}
+
+/** The signature without the words: what an element is, whatever it now says. */
+function shapeOf(el: Element): string {
+  return signatureOf(el).replace(/\|[\s\S]*$/, '');
+}
+
+/** Whether any of this element's own text sits in an inline child the user has edited. */
+function carriesOwnedProse(el: Element): boolean {
+  for (const child of Array.from(el.children)) {
+    if (!isProseWrapper(child)) continue;
+    if (userOwned.has(child) || carriesOwnedProse(child)) return true;
+  }
+  return false;
 }
 
 /**

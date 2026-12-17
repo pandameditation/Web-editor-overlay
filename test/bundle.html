@@ -808,6 +808,37 @@
       results.untickingAnOptionDoesNotLockIt = toggles;
 
       /*
+       * A ticked box whose files cannot be read can still be unticked.
+       *
+       * The reported bug, over `file://`: ticking Fonts or Images found nothing readable, the
+       * row went disabled with the box still ticked, and it could not be cleared again. The
+       * check above skips disabled rows, which is how it stayed hidden. In the strict run the
+       * linked files are genuinely unreadable, so this is the run that exercises it.
+       */
+      step('untickUnreadable');
+      {
+        const names = ['Styles', 'Fonts', 'Scripts', 'Images'].filter((name) => boxFor(name));
+        const lockedWhileTicked = names.filter((name) => boxFor(name).checked && boxFor(name).disabled);
+        const unreadable = names.find(
+          (name) => boxFor(name).checked && /none readable/.test(rowFor(name)?.textContent ?? ''),
+        );
+        let untick = 'not applicable in this run';
+        if (unreadable) {
+          await clickBox(unreadable);
+          const off = boxFor(unreadable);
+          untick = { row: unreadable, checked: off.checked, disabled: off.disabled };
+          await clickBox(unreadable);
+        }
+        results.aTickedBoxCanAlwaysBeUnticked = {
+          lockedWhileTicked,
+          untick,
+          asExpected:
+            lockedWhileTicked.length === 0 &&
+            (typeof untick === 'string' || (untick.checked === false && untick.disabled === false)),
+        };
+      }
+
+      /*
        * Fonts depend on Styles, and the row says so instead of pretending there are none.
        *
        * A face is named by an at-font-face rule, so embedding one means rewriting the CSS that

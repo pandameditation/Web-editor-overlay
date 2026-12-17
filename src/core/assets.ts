@@ -172,10 +172,7 @@ export function fileNameOf(url: string): string {
  */
 export function localAssetLimit(): string | null {
   if (location.protocol !== 'file:') return null;
-  return (
-    'This page was opened from disk, so every file beside it is its own origin and the ' +
-    'browser will not let the page read one.'
-  );
+  return 'Opened from disk, so the browser blocks reading linked files.';
 }
 
 /**
@@ -242,6 +239,10 @@ export async function fetchAsset(
   project?: FileHost | null,
 ): Promise<AssetBytes | null> {
   const path = project?.resolve(url) ?? null;
+  if (path && project && project.readBytes && !isTextual(mimeOf(url))) {
+    const bytes = await project.readBytes(path).catch(() => null);
+    if (bytes) return { bytes, mime: mimeOf(url) };
+  }
   if (path && project) {
     const text = await project.read(path).catch(() => null);
     /*

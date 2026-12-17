@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>Editor overlay — edit first, connect the folder afterwards, over file://</title>
+  <!--
+    The reported sequence on a page opened from disk: edit an inline element, then connect
+    the folder, then save. Over `file://` the page cannot read its own HTML, so the file
+    comparison first runs at the connection, with the edit already in front of it.
+
+    Before the fix the retyped `<em>` changed its paragraph's text, the paragraph matched
+    nothing in the file, and it was marked as built by a script. The next edit inside it was
+    then listed as unable to reach a file, and the save offered to write 0 files.
+
+    Also covers the images a connected folder could not supply: a `FileHost` read text only,
+    and over `file://` there is no fetch to fall back to.
+
+    Strict, so each file is its own opaque origin, as for a real user.
+  -->
+</head>
+
+<body>
+  <main>
+    <p class="lead">Some words with <em>emphasis here</em> and <strong>bold bit</strong> after.</p>
+    <p>Untouched paragraph.</p>
+    <img src="./late-connect-pic.png" alt="">
+  </main>
+  <pre id="progress">start</pre>
+  <pre id="out">pending</pre>
+  <script src="../dist/html-editor-overlay.iife.js"></script>
+  <script>
+    (async () => {
+      // The file as it is on disk, near enough: taken before the editor touches anything.
+      const source = '<!doctype html>\n' + document.documentElement.outerHTML;
+      const results = {};
+      const progress = document.getElementById('progress');
+      const step = (name) => { progress.textContent = name; };
+      const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const page = decodeURIComponent(location.pathname).split('/').pop();
+      const directory = decodeURIComponent(location.pathname).replace(/[^/]*$/, '');
+      // A one-pixel PNG, served only through the folder.
+      const png = Uint8Array.from(atob(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+      ), (c) => c.charCodeAt(0));
+      const disk = new Map([[page, source]]);
+      const project = {
+        kind: 'directory', label: 'memory',
+        resolve(url) {
+          const path = decodeURIComponent(new URL(url, location.href).pathname);
+          return path.startsWith(directory) ? path.slice(directory.length) : null;
+        },
+        read: async (path) => (disk.has(path) ? disk.get(path) : null),
+        readBytes: async (path) => (path === 'late-connect-pic.png' ? png : null),
+        write: async (path, text) => { disk.set(path, text); },
+        ensureWritable: async () => true,
+        release: async () => { },
+      };
+      const api = window.HtmlEditorOverlay.mount({ theme: 'dark' });
+      const engine = api.engine;
+      api.setEditing(true);
+      await engine.whenReady();
+      await frames();
+      const retype = async (el, text) => {
+        engine.beginTextEdit(el);
+        await frames();
+        el.firstChild.data = text;
+        engine.endTextEdit(true);
+        await frames();
+      };
+      const lead = document.querySelector('.lead');
+
+      step('editThenConnect');
+      await retype(lead.querySelector('em'), 'emphasis edited');
+      await engine.attachProject(project, { quiet: true });
+      await frames();
+      // The edit that used to be refused: made after the comparison ran.
+      await retype(lead.querySelector('strong'), 'bold edited');
+      const plan = await engine.previewWritePlan();
+      const after = (plan?.writes ?? []).find((w) => w.kind === 'document')?.after ?? '';
+      results.editsMadeBeforeConnectingStillSave = {
+        protocol: location.protocol,
+        theParagraph: engine.provenanceOf(lead)?.kind ?? 'unmarked',
+        unwritable: (plan?.unwritable ?? []).map((e) => e.reason.slice(0, 60)),
+        bothEditsAreInTheFile: after.includes('emphasis edited') && after.includes('bold edited'),
+        theRestIsKept: after.includes('Untouched paragraph.'),
+        ok:
+          location.protocol === 'file:' &&
+          engine.provenanceOf(lead) == null &&
+          (plan?.unwritable ?? []).length === 0 &&
+          after.includes('emphasis edited') &&
+          after.includes('bold edited'),
+      };
+
+      step('imageThroughTheFolder');
+      engine.setBundleOptions({ images: true, packaging: 'single' });
+      const bundle = await engine.previewBundle();
+      const html = (bundle?.files ?? []).map((f) => new TextDecoder().decode(f.bytes)).join('');
+      results.aConnectedFolderSuppliesImages = {
+        found: bundle?.found?.image ?? null,
+        omitted: (bundle?.omitted ?? []).map((o) => o.reason),
+        embedded: html.includes('data:image/png;base64,'),
+        ok: (bundle?.omitted ?? []).length === 0 && html.includes('data:image/png;base64,'),
+      };
+
+      const failed = Object.entries(results)
+        .filter(([, group]) => group && typeof group === 'object')
+        .filter(([, group]) => Object.values(group).some((value) => value === false))
+        .map(([name]) => name);
+      document.getElementById('out').textContent =
+        'RESULTS:' + JSON.stringify({ ...results, failed }, null, 1) + ':END';
+    })().catch((e) => {
+      document.getElementById('out').textContent =
+        'RESULTS:' + JSON.stringify({ threw: String(e.stack || e), failed: ['threw'] }) + ':END';
+    });
+  </script>
+</body>
+
+</html>
