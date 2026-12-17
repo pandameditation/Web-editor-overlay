@@ -32,6 +32,7 @@ import { safeCssValue, sanitizeFragmentReporting, type SanitizeReport } from '..
 import { safeSelector } from '../selectors.js';
 import { OPERATION_SCOPE, type AiEdit, type AiOperationName, type SentRule } from './ops.js';
 import type { AddDestination } from '../save-plan.js';
+import type { Command } from '../history.js';
 import {
   AI_CONTEXT_LABELS,
   AI_SCOPE_LABELS,
@@ -76,6 +77,8 @@ export interface PlannedOperation {
   rejected?: string[];
   /** For a rule that already exists in the page's own stylesheets. See `resolveLiveRule`. */
   liveRule?: CSSStyleRule | null;
+  /** Where it is written: the file, and whether into an existing rule or a new one. */
+  where?: string;
 }
 
 export type BrokerVerdict =
@@ -521,6 +524,7 @@ export function planStyleWrite(
   where: string,
   scope: 'element' | AiScopeClass,
   reach: number,
+  file?: string,
 ): BrokerVerdict {
   const remove = !value.trim();
   let written = value;
@@ -541,8 +545,19 @@ export function planStyleWrite(
       describe: remove ? `Remove ${name} from ${where}` : `Set ${name} ${where === 'inline' ? 'inline' : `on ${where}`}`,
       sideEffect: reach > 1 ? `${where} changed — ${reach} elements on this page use it.` : undefined,
       rejected: rejected.length ? rejected : undefined,
+      where: file,
     },
   };
+}
+
+/** A change the engine builds itself (a definition), with the line the transcript shows. */
+export function planCommand(
+  describe: string,
+  build: () => Command | null,
+  where: string,
+  sideEffect?: string,
+): BrokerVerdict {
+  return { ok: true, plan: { op: { op: 'command', build }, scope: 'element', describe, where, sideEffect } };
 }
 
 /** How a sent rule is named in the transcript: its selector, and its condition when it has one. */

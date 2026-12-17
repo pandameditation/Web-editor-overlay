@@ -7,7 +7,7 @@ import { copyToClipboard } from '../../core/design-system.js';
 import { placeOutcome } from '../../core/cascade-places.js';
 import { mediaLabel } from '../../core/breakpoints.js';
 import type { AiReviewItem } from '../../core/editor.js';
-import { cardHeaderStyles } from '../panels/class-editor.js';
+import { cardHeaderStyles, renderUses } from '../panels/class-editor.js';
 import { ladderStyles, renderLadder, renderResult } from '../panels/styles/ladder.js';
 import { AI_CONTEXT_LABELS, AI_QUICK_ACTIONS, describeTransport } from '../../core/ai/types.js';
 import { listen, unlisten } from '../../core/shield.js';
@@ -464,6 +464,12 @@ export class HeoAiMenu extends HeoElement {
         color: var(--heo-text);
         text-overflow: ellipsis;
         white-space: nowrap;
+      }
+      /* Where a change is written: the file, then the existing or new rule. The source line of a
+         Styles panel row, on a line of its own. */
+      .src.where {
+        display: block;
+        overflow-wrap: anywhere;
       }
       .pending .acts {
         display: flex;
@@ -1012,6 +1018,7 @@ export class HeoAiMenu extends HeoElement {
             ${(entry.notes ?? []).length
               ? html`<span class="note"> — ${(entry.notes ?? []).join('; ')}</span>`
               : nothing}
+            ${entry.where ? html`<span class="src where" data-where>${entry.where}</span>` : nothing}
           </span>
         </span>`,
         )}
@@ -1047,7 +1054,7 @@ export class HeoAiMenu extends HeoElement {
     if (!items.length) return nothing;
     const many = new Set(items.map((item) => item.element)).size > 1;
     return html`<div class="review" role="group" aria-labelledby="review-heading">
-      <div class="group" id="review-heading">Review style changes</div>
+      <div class="group" id="review-heading">Review changes</div>
       <p class="note">
         These would change other elements too. Pick where each one goes; a shared place asks first.
       </p>
@@ -1055,7 +1062,38 @@ export class HeoAiMenu extends HeoElement {
     </div>`;
   }
 
+  /**
+   * A definition the element depends on (a `@keyframes`, a design token): it lives in one place,
+   * so there is no ladder, only what changes, where it is written and how widely it is used.
+   */
+  #renderDefinitionItem(item: Extract<AiReviewItem, { kind: 'definition' }>, many: boolean): TemplateResult {
+    return html`<div class="pending" data-review=${item.id} data-definition=${item.title}>
+      <div class="request-head">
+        <span class="mono change" title=${item.title}>${item.title}</span>
+        ${renderUses(item.reach)}
+        ${many ? html`<span class="src">${labelFor(item.element)}</span>` : nothing}
+      </div>
+      <p class="note">${item.summary}.</p>
+      <span class="src where" data-where>${item.where}</span>
+      <div class="acts">
+        <button
+          class="btn sm"
+          type="button"
+          data-apply
+          title=${`Asks first: used ${item.reach} times`}
+          @click=${() => this.editor.applyAiReview(item.id)}
+        >
+          Apply to ${item.reach} uses…
+        </button>
+        <button class="btn ghost sm" type="button" data-skip @click=${() => this.editor.skipAiReview(item.id)}>
+          Skip
+        </button>
+      </div>
+    </div>`;
+  }
+
   #renderReviewItem(item: AiReviewItem, many: boolean): TemplateResult {
+    if (item.kind === 'definition') return this.#renderDefinitionItem(item, many);
     const { places, picked, cond } = this.editor.aiReviewPlaces(item);
     const { property, value } = item.change;
     const key = this.reviewPicks.get(item.id) ?? picked?.key ?? places[0]?.key ?? '';
@@ -1087,6 +1125,7 @@ export class HeoAiMenu extends HeoElement {
             important: /!\s*important\s*$/i.test(value),
             onMakeImportant: () => undefined,
           })}
+            <span class="src where" data-where>${this.editor.placeWhere(place)}</span>
             <div class="acts">
               <button
                 class=${`btn sm ${place.reach > 1 ? '' : 'primary'}`}

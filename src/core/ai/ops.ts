@@ -15,6 +15,7 @@
 
 import type { WriteTarget } from '../cascade.js';
 import type { AddDestination } from '../save-plan.js';
+import type { Command } from '../history.js';
 
 /** The edits that may arrive as plain data, and are reviewed as such. */
 export type AiOperation =
@@ -72,7 +73,12 @@ export type AiEdit =
    * `route.ts`): the place that declares it now, or the default place for a new one. `remove`
    * takes it out of that place instead.
    */
-  | { op: 'writeStyle'; dest: AddDestination; property: string; value: string; remove: boolean; where: string };
+  | { op: 'writeStyle'; dest: AddDestination; property: string; value: string; remove: boolean; where: string }
+  /**
+   * A definition the element depends on (a `@keyframes`, a design token), as a command the engine
+   * builds when the run reaches it. The engine owns the registries these live in.
+   */
+  | { op: 'command'; build: () => Command | null };
 
 /**
  * Which scope each plain-data operation needs.

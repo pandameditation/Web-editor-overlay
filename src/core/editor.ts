@@ -50,7 +50,7 @@ import {
 } from './cascade.js';
 import { escapeRegExp } from './css.js';
 import { contributionLabel, type AddDestination } from './save-plan.js';
-import { conditionMedia, defaultPlace, inlineHandOff, placesFor, previewSlot, slotAtWidth } from './cascade-places.js';
+import { conditionMedia, defaultPlace, inlineHandOff, placesFor, previewSlot, slotAtWidth, type Place } from './cascade-places.js';
 import {
   authoredMediaText,
   authoredPrelude,
@@ -286,8 +286,12 @@ import { installStyleMirror, releaseStyleMirrors } from './mirror.js';
 import { modalOpen } from './modal.js';
 import { collectScriptSources, fetchScriptSource } from './scripts.js';
 import { AiAgent } from './ai/agent.js';
+import { KeyframesRegistry } from './keyframes.js';
+import type { DesignToken } from './types.js';
 import { buildAiCode, planAiReply, renderAiCodeContext, type AiCodeRequest } from './ai/code.js';
-import { planStyleWrite, type BrokerVerdict } from './ai/broker.js';
+import { planCommand, planStyleWrite, type BrokerVerdict } from './ai/broker.js';
+import { collectDefinitions, type DefinitionChange } from './ai/definitions.js';
+import { keyframesText } from './keyframes.js';
 import { aiPlaces, placeName, type AiStyleChange } from './ai/route.js';
 import { keyVault } from './ai/keys.js';
 import type { RunOutcome } from './ai/session.js';
@@ -398,7 +402,7 @@ import {
   type GroupActions,
 } from './group.js';
 import { Store } from './store.js';
-import { TokenRegistry } from './tokens.js';
+import { inferGroup, prettifyTokenName, TokenRegistry } from './tokens.js';
 import { fetchAsset, toDataUrl } from './assets.js';
 import { cssUrls, rewriteCssUrls } from './css-urls.js';
 import {
@@ -676,11 +680,27 @@ export type Extraction = ClassExtraction | BlockExtraction;
  * wrong is high enough that the user should look at the number first.
  */
 /** A style change from an AI run, held for review because it would reach other elements. */
-export interface AiReviewItem {
-  id: string;
-  element: HTMLElement;
-  change: AiStyleChange;
-}
+/**
+ * A change from an AI run, held for review because it would reach other elements: a style
+ * declaration (placed on the cascade ladder), or a definition the element depends on (a
+ * `@keyframes`, a design token), written where it lives once confirmed.
+ */
+export type AiReviewItem =
+  | { kind: 'style'; id: string; element: HTMLElement; change: AiStyleChange }
+  | {
+    kind: 'definition';
+    id: string;
+    element: HTMLElement;
+    /** What it is: `@keyframes spin`, `--brand`. */
+    title: string;
+    /** What changes in it, in a sentence. */
+    summary: string;
+    /** The file, and the existing or new rule it is written to. */
+    where: string;
+    /** How many elements or places it reaches. */
+    reach: number;
+    build: () => Command | null;
+  };
 
 export interface ConfirmRequest {
   title: string;
@@ -1307,6 +1327,8 @@ export class EditorEngine {
    * had nowhere to live except the CSS panel's raw text.
    */
   readonly rules = new RuleRegistry();
+  /** The `@keyframes` the editor owns (an AI run's): saved with the design system. */
+  readonly keyframes = new KeyframesRegistry();
   /** The web fonts the page carries: their files kept with it, their `@font-face` rules managed. */
   readonly fonts = new FontRegistry();
   /**
@@ -1703,6 +1725,7 @@ export class EditorEngine {
     const restoredScope = this.ai.restoreScope();
     if (restoredScope) this.store.patch({ aiContextScope: restoredScope });
     this.#listeners.push(this.ai.onChange(() => this.#bumpRegistry()));
+    this.#listeners.push(this.keyframes.onChange(() => this.#bumpRegistry()));
     this.#listeners.push(keyVault.onChange(() => this.#bumpRegistry()));
     // The seed may already have set some, synchronously above, or may set them a tick from now.
     const syncSettings = (): void => {
@@ -1852,6 +1875,7 @@ export class EditorEngine {
     this.tokens.destroy();
     this.classes.destroy();
     this.rules.destroy();
+    this.keyframes.destroy();
     this.fonts.destroy();
     this.library.destroy();
     this.ai.destroy();
@@ -5453,7 +5477,7 @@ export class EditorEngine {
     const send = (one: HTMLElement): AsyncIterable<string> => {
       // The value being dragged in a field is paint, not state: the model is shown what is declared.
       const preview = this.previewTarget?.el === one ? this.previewTarget : null;
-      const request = buildAiCode(one, scope, preview);
+      const request = buildAiCode(one, scope, preview, collectDefinitions(one, { tokens: this.tokens, keyframes: this.keyframes }));
       requests.set(one, request);
       const context = renderAiCodeContext(request);
       this.store.patch({
@@ -5478,8 +5502,16 @@ export class EditorEngine {
       const outcome = await this.#runAiEach(editable, asked, send, (one, reply) => {
         const request = requests.get(one);
         if (!request) throw new Error('The request for this element was lost, so nothing was changed.');
-        const { verdicts, styles } = planAiReply(request, reply, scope);
-        return [...verdicts, ...this.#routeAiStyles(one, styles, scope, review)];
+        const usage = this.tokens.usage();
+        const { verdicts, styles, definitions } = planAiReply(request, reply, scope, (name) => {
+          const token = this.tokens.get(name);
+          return token ? { value: token.value, reach: usage.get(name) ?? 0 } : null;
+        });
+        return [
+          ...verdicts,
+          ...this.#routeAiStyles(one, styles, scope, review),
+          ...this.#routeAiDefinitions(one, definitions, review),
+        ];
       });
       if (outcome && review.length) {
         outcome.warnings.push(
@@ -5676,19 +5708,242 @@ export class EditorEngine {
         continue;
       }
       if (picked.reach > 1) {
-        review.push({ id: `ai-style-${(this.#reviewSeq += 1)}`, element, change });
+        review.push({ kind: 'style', id: `ai-style-${(this.#reviewSeq += 1)}`, element, change });
         continue;
       }
-      out.push(planStyleWrite(picked.dest, change.property, change.value, placeName(picked), 'element', picked.reach));
+      out.push(planStyleWrite(picked.dest, change.property, change.value, placeName(picked), 'element', picked.reach, this.placeWhere(picked)));
     }
     return out;
   }
 
   #reviewSeq = 0;
+
+  /**
+   * Where a value at `place` is written, for the transcript and the review: the file, then the
+   * existing rule it goes into or the new one it makes. The same words the save dialog uses for a
+   * file: the page's own `<style>`, a stylesheet by name, or the design system's destination.
+   */
+  placeWhere(place: Place): string {
+    if (place.key === 'inline') return 'this page · style attribute';
+    const target = place.target;
+    if (target?.kind === 'live') return `${this.#ruleFile(target.rule)} · existing rule ${placeName(place)}`;
+    const fresh = !target || place.dest.kind !== 'target';
+    return `${this.#designSystemFile()} · ${fresh ? 'new rule' : 'existing rule'} ${placeName(place)}`;
+  }
+
+  /** The file a page rule is in: a stylesheet by name, or this page's own `<style>`. */
+  #ruleFile(rule: CSSRule): string {
+    const at = describeRule(rule);
+    if (!at) return 'a stylesheet';
+    return at.writeTo === DOCUMENT_TARGET ? `this page, ${at.label}` : at.label;
+  }
+
+  /** Where the editor's own classes, rules, tokens and keyframes are saved. */
+  #designSystemFile(): string {
+    const target = this.designSystemTarget;
+    if (target === DOCUMENT_TARGET) return 'this page, design system';
+    const label = this.styleTargets().find((one) => one.value === target)?.label ?? target;
+    return `${label}, design system`;
+  }
+
+  /**
+   * The keyframes and tokens a reply changed, as edits of the run, or held for review when they
+   * are used elsewhere. A new one is written; an edit to one other elements use asks first.
+   */
+  #routeAiDefinitions(element: HTMLElement, changes: readonly DefinitionChange[], review: AiReviewItem[]): BrokerVerdict[] {
+    const out: BrokerVerdict[] = [];
+    for (const change of changes) {
+      const plan = change.kind === 'keyframes' ? this.#keyframesPlan(change) : this.#tokenPlan(change);
+      if (plan.reach > 1) {
+        review.push({
+          kind: 'definition',
+          id: `ai-def-${(this.#reviewSeq += 1)}`,
+          element,
+          title: plan.title,
+          summary: plan.summary,
+          where: plan.where,
+          reach: plan.reach,
+          build: plan.build,
+        });
+        continue;
+      }
+      out.push(planCommand(plan.summary, plan.build, plan.where));
+    }
+    return out;
+  }
+
+  /**
+   * A `@keyframes` from the reply. The page's own block, its steps kept, is patched in place, value
+   * by value, so the save writes those lines of the file. Otherwise the editor's own block of that
+   * name is written: a new animation, or one whose steps changed, which replaces the page's (a
+   * later `@keyframes` of a name is the one that plays).
+   */
+  #keyframesPlan(change: Extract<DefinitionChange, { kind: 'keyframes' }>): {
+    title: string; summary: string; where: string; reach: number; build: () => Command | null;
+  } {
+    const { name, steps, sent } = change;
+    const title = `@keyframes ${name}`;
+    const reach = sent?.reach ?? 0;
+    if (change.inPlace && sent?.rule) {
+      const rule = sent.rule;
+      return {
+        title,
+        summary: `Set ${steps.length === 1 ? 'a step' : 'its steps'} of ${title}`,
+        where: `${this.#ruleFile(rule)} · existing rule ${title}`,
+        reach,
+        build: () => this.#keyframeStepsCommand(rule, steps),
+      };
+    }
+    const fresh = !sent;
+    const replaces = Boolean(sent?.rule);
+    return {
+      title,
+      summary: fresh ? `Add ${title}` : replaces ? `Replace ${title}, its steps changed` : `Set ${title}`,
+      where: `${this.#designSystemFile()} · ${this.keyframes.get(name) ? 'existing' : 'new'} rule ${title}${replaces ? ' (replaces the page’s)' : ''}`,
+      reach,
+      build: () => {
+        const before = this.keyframes.get(name) ?? null;
+        const next = { name, steps, replaces };
+        return {
+          label: `${fresh ? 'Add' : 'Set'} ${title}`,
+          record: {
+            id: nextChangeId(),
+            kind: 'token-rule',
+            summary: `${fresh ? 'Add' : 'Set'} ${title}`,
+            target: title,
+            before: before ? keyframesText(before) : undefined,
+            after: keyframesText(next),
+            detail: { selector: title, source: 'ai' },
+            at: Date.now(),
+          },
+          apply: () => this.keyframes.upsert(next),
+          revert: () => {
+            if (before) this.keyframes.upsert(before);
+            else this.keyframes.remove(name);
+          },
+        };
+      },
+    };
+  }
+
+  /** Value edits to the steps of a page `@keyframes`, recorded as rule edits so the save patches them. */
+  #keyframeStepsCommand(
+    rule: CSSKeyframesRule,
+    steps: readonly { selector: string; declarations: Record<string, string> }[],
+  ): Command | null {
+    const writes: { step: CSSKeyframeRule; property: string; value: string; priority: string; before: string; beforePriority: string }[] = [];
+    const live = Array.from(rule.cssRules).filter((one): one is CSSKeyframeRule => one instanceof CSSKeyframeRule);
+    steps.forEach((wanted, index) => {
+      const step = live[index];
+      if (!step) return;
+      const now: Record<string, string> = {};
+      for (let i = 0; i < step.style.length; i += 1) now[step.style.item(i)] = step.style.getPropertyValue(step.style.item(i)).trim();
+      const names = new Set([...Object.keys(now), ...Object.keys(wanted.declarations).map((one) => one.toLowerCase())]);
+      for (const property of names) {
+        const raw = Object.entries(wanted.declarations).find(([key]) => key.toLowerCase() === property)?.[1] ?? '';
+        const { value, priority } = splitCssPriority(raw);
+        if ((now[property] ?? '') === value) continue;
+        writes.push({
+          step,
+          property,
+          value,
+          priority,
+          before: step.style.getPropertyValue(property),
+          beforePriority: step.style.getPropertyPriority(property),
+        });
+      }
+    });
+    if (!writes.length) return null;
+    const records: ChangeRecord[] = writes.map((one) => {
+      const at = describeRule(one.step);
+      return {
+        id: nextChangeId(),
+        kind: 'style',
+        summary: `Set ${one.property} to ${one.value || '(removed)'} in ${one.step.keyText} of @keyframes ${rule.name}`,
+        target: `@keyframes ${rule.name}`,
+        group: `rule:@keyframes ${rule.name}`,
+        before: one.before || undefined,
+        after: one.value || undefined,
+        detail: {
+          property: one.property,
+          value: one.value,
+          selector: one.step.keyText,
+          scope: 'stylesheet rule',
+          priority: one.priority,
+          source: 'ai',
+          ...(at ? { file: at.label, writeTo: at.writeTo, sheet: at.sheetId, rulePath: at.path.join('.'), ruleContext: JSON.stringify(at.context) } : {}),
+        },
+        at: Date.now(),
+      };
+    });
+    const paint = (forward: boolean): void => {
+      for (const one of forward ? writes : [...writes].reverse()) {
+        const value = forward ? one.value : one.before;
+        const priority = forward ? one.priority : one.beforePriority;
+        if (value) one.step.style.setProperty(one.property, value, priority);
+        else one.step.style.removeProperty(one.property);
+      }
+      noteRuleEdited(rule);
+    };
+    return {
+      label: `Set @keyframes ${rule.name}`,
+      record: records[0],
+      extraRecords: records.slice(1),
+      apply: () => paint(true),
+      revert: () => paint(false),
+    };
+  }
+
+  /** A design token from the reply: a new one added, an existing one set where it is declared. */
+  #tokenPlan(change: Extract<DefinitionChange, { kind: 'token' }>): {
+    title: string; summary: string; where: string; reach: number; build: () => Command | null;
+  } {
+    const { name, value, sent } = change;
+    const title = `--${name}`;
+    const existing = this.tokens.get(name);
+    const origin = existing ? this.tokens.originRule(name) : null;
+    const where = origin
+      ? `${this.#ruleFile(origin)} · existing rule :root`
+      : `${this.#designSystemFile()} · ${existing ? 'existing' : 'new'} token ${title}`;
+    if (!existing) {
+      return {
+        title,
+        summary: `Add the design token ${title}: ${value}`,
+        where,
+        reach: 0,
+        build: () => {
+          const token: DesignToken = { name, value, group: inferGroup(name, value), label: prettifyTokenName(name), origin: 'user' };
+          return {
+            label: `Add ${title}`,
+            record: {
+              id: nextChangeId(),
+              kind: 'token',
+              summary: `Add design token ${title}: ${value}`,
+              target: ':root',
+              after: value,
+              detail: { token: title, group: token.group, source: 'ai' },
+              at: Date.now(),
+            },
+            apply: () => this.tokens.upsert(token),
+            revert: () => {
+              this.tokens.remove(name);
+            },
+          };
+        },
+      };
+    }
+    return {
+      title,
+      summary: `Set the design token ${title} to ${value}`,
+      where,
+      reach: sent?.reach ?? 0,
+      build: () => this.#captureCommand(() => this.setTokenValue(name, value)),
+    };
+  }
   readonly #placeOptions = { ownedClass: (name: string) => this.classes.get(name) ?? null };
 
   /** The places a held style change can go, and the one it goes to unless another is picked. */
-  aiReviewPlaces(item: AiReviewItem): ReturnType<typeof aiPlaces> {
+  aiReviewPlaces(item: Extract<AiReviewItem, { kind: 'style' }>): ReturnType<typeof aiPlaces> {
     return aiPlaces(this.elementModel(item.element), item.element, item.change, this.store.value.aiContextScope, this.#placeOptions);
   }
 
@@ -5696,9 +5951,35 @@ export class EditorEngine {
    * Write a held style change at the place picked for it, its own undo step. A place that styles
    * other elements asks first, saying how many; declining keeps the change waiting.
    */
-  applyAiReview(id: string, placeKey: string): void {
+  applyAiReview(id: string, placeKey = ''): void {
     const item = this.store.value.aiReview.find((one) => one.id === id);
     if (!item || !item.element.isConnected) return;
+    const done = (): void => {
+      this.store.patch({ aiReview: this.store.value.aiReview.filter((one) => one.id !== id) });
+    };
+    if (item.kind === 'definition') {
+      const write = (): void => {
+        const command = item.build();
+        if (command) {
+          this.history.commit({ ...command, label: `AI: ${command.label}` });
+          this.#bumpRevision();
+        }
+        done();
+      };
+      if (item.reach <= 1) {
+        write();
+        return;
+      }
+      this.askToConfirm({
+        title: `Change ${item.title} for ${item.reach} uses?`,
+        message: `${item.summary}. It is used ${item.reach} times on this page, and every use changes. Written to ${item.where}.`,
+        confirmLabel: `Change ${item.reach} uses`,
+        tone: 'warn',
+        reversible: true,
+        run: write,
+      });
+      return;
+    }
     const { places } = this.aiReviewPlaces(item);
     const place = places.find((one) => one.key === placeKey);
     if (!place) return;
@@ -5709,7 +5990,7 @@ export class EditorEngine {
         `AI: ${value ? 'set' : 'remove'} ${property} ${placeName(place) === 'inline' ? 'inline' : `on ${placeName(place)}`}`,
         item.element,
       );
-      this.store.patch({ aiReview: this.store.value.aiReview.filter((one) => one.id !== id) });
+      done();
     };
     if (place.reach <= 1) {
       write();
@@ -5740,6 +6021,11 @@ export class EditorEngine {
     write: { dest: AddDestination; property: string; value: string; remove: boolean },
     element: HTMLElement,
   ): Command | null {
+    return this.#captureCommand(() => this.writeDeclarationsTo([write], 'AI edit', element));
+  }
+
+  /** What `run` would commit, as one command not yet committed: its commits collected, then taken back. */
+  #captureCommand(run: () => void): Command | null {
     const commands: Command[] = [];
     const history = this.history;
     const wasBatching = this.#batching;
@@ -5755,7 +6041,7 @@ export class EditorEngine {
       writable: true,
     });
     try {
-      this.writeDeclarationsTo([write], 'AI edit', element);
+      run();
     } finally {
       Reflect.deleteProperty(history, 'commit');
       this.#batching = wasBatching;

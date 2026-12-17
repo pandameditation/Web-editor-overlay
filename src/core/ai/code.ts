@@ -47,6 +47,7 @@ import {
 } from './broker.js';
 import type { SentRule } from './ops.js';
 import type { AiStyleChange } from './route.js';
+import { definitionChanges, renderDefinitions, splitDefinitions, type DefinitionChange, type SentDefinitions } from './definitions.js';
 import type { AiContextScope } from './types.js';
 
 /**
@@ -81,6 +82,8 @@ export interface AiCodeRequest {
   rules: { sent: SentRule; key: string }[];
   /** The sent code, read back by the same reader the reply goes through. */
   baseline: ReadCode;
+  /** The keyframes and tokens the element depends on, as sent. */
+  definitions: SentDefinitions;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -98,6 +101,7 @@ export function buildAiCode(
   el: HTMLElement,
   scope: AiContextScope,
   preview: InlinePreview | null = null,
+  definitions: SentDefinitions = { keyframes: [], tokens: [] },
 ): AiCodeRequest {
   const markup = elementMarkup(el, preview);
   const reaching = everyRuleReaching(el).filter((entry) => {
@@ -105,7 +109,7 @@ export function buildAiCode(
     return scope[kind];
   });
   const rendered = renderRules(reaching, el, true);
-  const code = `${markup}\n<style>\n${rendered.css}</style>`;
+  const code = `${markup}\n<style>\n${rendered.css}${renderDefinitions(definitions)}</style>`;
   const baseline = readCode(code);
   if (!baseline) throw new Error(`The editor could not read ${labelFor(el)} back as code.`);
   return {
@@ -114,6 +118,7 @@ export function buildAiCode(
     parent: scope.parent ? parentContext(el) : null,
     rules: rendered.rules,
     baseline,
+    definitions,
   };
 }
 
@@ -336,7 +341,8 @@ export function planAiReply(
   request: AiCodeRequest,
   reply: string,
   scope: AiContextScope,
-): { verdicts: BrokerVerdict[]; styles: AiStyleChange[] } {
+  existingToken: (name: string) => { value: string; reach: number } | null = () => null,
+): { verdicts: BrokerVerdict[]; styles: AiStyleChange[]; definitions: DefinitionChange[] } {
   const el = request.element;
   const tag = el.tagName.toLowerCase();
   const code = readCode(extractCode(reply));
@@ -396,10 +402,13 @@ export function planAiReply(
     verdicts.push(reviewOperation({ op: 'setText', html: code.inner }, { element: el, parent: null }, scope));
   }
 
-  const rules = planRules(request, code.css, scope, add);
+  // The keyframes and tokens first: what is left is the element's rules.
+  const split = splitDefinitions(flattenStyleRules(code.css));
+  const definitions = definitionChanges(request.definitions, split, existingToken);
+  const rules = planRules(request, split.rest, scope, add);
   verdicts.push(...rules.verdicts);
   styles.push(...rules.styles);
-  return { verdicts, styles };
+  return { verdicts, styles, definitions };
 }
 
 /** Attributes as the sanitiser leaves them on an element of this tag, and what it took out. */
@@ -426,7 +435,7 @@ function scrubbedAttributes(
 /** The style block, rule by rule, against the rules that were sent. */
 function planRules(
   request: AiCodeRequest,
-  css: string,
+  replyRules: readonly FlatCssRule[],
   scope: AiContextScope,
   addedClasses: readonly string[],
 ): { verdicts: BrokerVerdict[]; styles: AiStyleChange[] } {
@@ -437,7 +446,7 @@ function planRules(
   const added: FlatCssRule[] = [];
   const occurrences = new Map<string, number>();
 
-  for (const rule of flattenStyleRules(css)) {
+  for (const rule of replyRules) {
     const base = keyOf(rule);
     const seen = occurrences.get(base) ?? 0;
     occurrences.set(base, seen + 1);

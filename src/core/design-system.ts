@@ -79,6 +79,8 @@ export interface DesignRegistries {
   settings?: SettingsRegistry;
   /** The web fonts the page carries (project-fonts.ts). Optional for the same reason. */
   fonts?: FontRegistry;
+  /** The `@keyframes` the editor owns (keyframes.ts). Optional for the same reason. */
+  keyframes?: { toCSS(): string };
 }
 
 /**
@@ -355,7 +357,11 @@ export function designSystemParts(
   scope: DesignSystemScope,
 ): DesignSystemParts {
   if (scope === 'none') return { tokens: '', classes: '', rules: '', blockCSS: '' };
-  const animations = animationLibraryCss(animationReferences(registries));
+  // The library's keyframes the page refers to, then the editor's own (an AI run's), which may
+  // replace a page block of the same name and so come last.
+  const animations = [animationLibraryCss(animationReferences(registries)), registries.keyframes?.toCSS() ?? '']
+    .filter((part) => part.trim())
+    .join('\n\n');
   // At every extent: a font the page carries is one it was given to use, and a missing face falls back.
   const fonts = registries.fonts?.toCSS() ?? '';
 

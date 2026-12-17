@@ -586,6 +586,14 @@ function propertyKey(property: string): string {
  */
 export function normalizeSelector(selector: string): string {
   const text = selector.trim();
+  /*
+   * A keyframe step is named as the CSSOM names it: `to` is `100%`, `from` is `0%`. A step edit
+   * carries the CSSOM's `keyText`, and the file says `to`; without this the patch found no step.
+   */
+  const steps = text.split(',').map((part) => part.trim().toLowerCase());
+  if (steps.length && steps.every((part) => /^(from|to|\d+(\.\d+)?%)$/.test(part))) {
+    return steps.map((part) => (part === 'from' ? '0%' : part === 'to' ? '100%' : part)).join(', ');
+  }
   let out = '';
   let depth = 0;
   let i = 0;

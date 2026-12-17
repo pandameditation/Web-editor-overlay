@@ -80,6 +80,8 @@ export interface RunEntry {
   sideEffect?: string;
   /** Present when sanitising or validation dropped part of it. */
   notes?: string[];
+  /** Where it was written: the file, and the existing or new rule in it. */
+  where?: string;
 }
 
 /** What a finished run produced, for the UI to show and for a test to assert on. */
@@ -259,6 +261,7 @@ export class AiRun {
     this.#entries.push({
       outcome: 'done',
       text: `${this.#who()}${plan.describe}`,
+      ...(plan.where ? { where: plan.where } : {}),
       sideEffect: plan.sideEffect,
       notes: [...(plan.removed ?? []), ...(plan.rejected ?? [])].length
         ? [...(plan.removed ?? []), ...(plan.rejected ?? [])]
@@ -410,6 +413,8 @@ export class AiRun {
         delete command.subject;
         return command;
       }
+      case 'command':
+        return plan.op.build();
       case 'writeStyle': {
         const { dest, property, value, remove } = plan.op;
         return this.#host.styleCommand?.({ dest, property, value, remove }, el) ?? null;
