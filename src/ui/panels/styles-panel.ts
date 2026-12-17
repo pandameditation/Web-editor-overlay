@@ -3581,6 +3581,8 @@ export class HeoStylesPanel extends HeoElement {
    */
   #animationPart(cards: CardRender): MotionPart | null {
     const { el, model, host, scope, ctx } = cards;
+    // The page's own @keyframes, offered and read like the ready-made animations.
+    this.editor.refreshCustomAnimations();
     const hits = ANIMATION_PROPERTIES.filter((property) => this.#matches(cards, property));
     if (!hits.length) return null;
     const specOf = (property: string): RowSpec => ({ property, scope, element: el, model, listId: 'motion' });

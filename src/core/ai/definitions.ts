@@ -15,7 +15,7 @@
 import { everyRuleReaching } from '../cascade.js';
 import type { FlatCssRule } from '../css-patch.js';
 import { isOverlayNode } from '../dom.js';
-import type { KeyframesRegistry } from '../keyframes.js';
+import { propertiesIn, propertyText, type DesignProperty, type KeyframesRegistry } from '../keyframes.js';
 import { ruleDeclarations } from '../sheets.js';
 import type { TokenRegistry } from '../tokens.js';
 
@@ -40,9 +40,18 @@ export interface SentToken {
   reach: number;
 }
 
+/** A registered custom property (`@property`) the element's code names, as sent. */
+export interface SentProperty extends DesignProperty {
+  /** True when the editor owns it; false for one a page stylesheet registers. */
+  owned: boolean;
+  /** How many places on the page read it. */
+  reach: number;
+}
+
 export interface SentDefinitions {
   keyframes: SentKeyframes[];
   tokens: SentToken[];
+  properties?: SentProperty[];
 }
 
 /** One definition the reply changed or added. */
@@ -55,7 +64,8 @@ export type DefinitionChange =
     /** Only declaration values changed, every step kept: the page's block can be patched in place. */
     inPlace: boolean;
   }
-  | { kind: 'token'; name: string; value: string; sent: SentToken | null };
+  | { kind: 'token'; name: string; value: string; sent: SentToken | null }
+  | { kind: 'property'; entry: DesignProperty; sent: SentProperty | null };
 
 /** The keyframe step selector the CSSOM uses, so `to` and `100%` compare equal. */
 export function stepKey(selector: string): string {
@@ -99,11 +109,44 @@ export function collectDefinitions(
     value: token.value,
     reach: usage.get(token.name) ?? 0,
   }));
-  return { keyframes, tokens };
+  // The registrations of the custom properties its code or its keyframes name.
+  const named = [texts.join(' '), ...everyRuleReaching(el).map((entry) => entry.rule.style.cssText),
+    ...keyframes.flatMap((one) => one.steps.map((step) => Object.keys(step.declarations).join(' ')))].join(' ');
+  const properties: SentProperty[] = [];
+  for (const entry of pageProperties()) {
+    if (properties.some((one) => one.name === entry.name)) continue;
+    if (!new RegExp(`${entry.name.replace(/[-]/g, '\\-')}(?![\\w-])`).test(named)) continue;
+    properties.push({
+      ...entry,
+      owned: Boolean(registries.keyframes.getProperty(entry.name)),
+      reach: usage.get(entry.name.replace(/^--/, '')) ?? 0,
+    });
+  }
+  return { keyframes, tokens, properties };
+}
+
+/** Every `@property` in readable sheets, the registration in effect (the last) first. */
+export function pageProperties(): DesignProperty[] {
+  const found: DesignProperty[] = [];
+  const visit = (list: CSSRuleList): void => {
+    for (const rule of Array.from(list)) {
+      if (rule instanceof CSSGroupingRule) visit(rule.cssRules);
+      else if (/^@property\b/.test(rule.cssText)) found.push(...propertiesIn(rule.cssText));
+    }
+  };
+  for (const sheet of Array.from(document.styleSheets)) {
+    if (sheet.ownerNode instanceof Element && sheet.ownerNode.hasAttribute('data-heo-internal')) continue;
+    try {
+      visit(sheet.cssRules);
+    } catch {
+      /* cross-origin */
+    }
+  }
+  return found.reverse();
 }
 
 /** The `@keyframes` in readable sheets, the one in effect for each name (the last) first. */
-function pageKeyframes(): CSSKeyframesRule[] {
+export function pageKeyframes(): CSSKeyframesRule[] {
   const found: CSSKeyframesRule[] = [];
   const visit = (list: CSSRuleList): void => {
     for (const rule of Array.from(list)) {
@@ -147,6 +190,10 @@ function playing(name: string): number {
 /** The definitions as CSS, after the element's rules in the style block, each with its reach. */
 export function renderDefinitions(defs: SentDefinitions): string {
   let css = '';
+  if (defs.properties?.length) {
+    css += '/* Registered custom properties: a custom property animates only when it is registered here. A new one goes here. */\n';
+    css += `${defs.properties.map((one) => propertyText(one)).join('\n')}\n`;
+  }
   if (defs.tokens.length) {
     const shared = defs.tokens.filter((one) => one.reach > 1).map((one) => `--${one.name}`);
     css += `/* Design tokens it reads.${shared.length ? ` Shared: ${shared.join(', ')} ${shared.length === 1 ? 'is' : 'are'} read elsewhere too, so changing ${shared.length === 1 ? 'it' : 'them'} changes those places.` : ''} A new token goes here. */\n`;
@@ -163,9 +210,10 @@ export function renderDefinitions(defs: SentDefinitions): string {
 }
 
 /** Take the definitions out of a style block's rules, leaving the rest. */
-export function splitDefinitions(rules: readonly FlatCssRule[]): {
+export function splitDefinitions(rules: readonly FlatCssRule[], css = ''): {
   keyframes: Map<string, { selector: string; declarations: Record<string, string> }[]>;
   tokens: Record<string, string>;
+  properties: DesignProperty[];
   rest: FlatCssRule[];
 } {
   const keyframes = new Map<string, { selector: string; declarations: Record<string, string> }[]>();
@@ -191,7 +239,7 @@ export function splitDefinitions(rules: readonly FlatCssRule[]): {
     }
     rest.push(rule);
   }
-  return { keyframes, tokens, rest };
+  return { keyframes, tokens, properties: propertiesIn(css), rest };
 }
 
 /** What the reply changed or added among the definitions. Ones it left out are kept. */
@@ -217,6 +265,13 @@ export function definitionChanges(
     const inPlace = Boolean(was?.rule) && was!.steps.length === steps.length
       && was!.steps.every((step, index) => step.selector === steps[index].selector);
     out.push({ kind: 'keyframes', name, steps, sent: was, inPlace });
+  }
+  for (const entry of reply.properties) {
+    const was = sent.properties?.find((one) => one.name === entry.name) ?? null;
+    const same = was && was.syntax.replace(/\s+/g, '') === entry.syntax.replace(/\s+/g, '')
+      && was.inherits === entry.inherits && (was.initialValue ?? '').trim() === (entry.initialValue ?? '').trim();
+    if (same) continue;
+    out.push({ kind: 'property', entry, sent: was });
   }
   for (const [name, value] of Object.entries(reply.tokens)) {
     const was = sent.tokens.find((one) => one.name === name) ?? null;

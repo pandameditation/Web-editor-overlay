@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>@keyframes and @property: from an AI reply and a paste, listed in Tokens, timed in Motion</title>
+  <style id="page">
+    body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+    @keyframes page-wobble { 50% { transform: rotate(3deg); } }
+    #u { animation: page-wobble 1s infinite; }
+    #report { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <main id="main" style="margin: 60px 0 0 280px; width: 320px">
+    <p id="t" class="card">Beam.</p>
+    <p id="u">Wobbles.</p>
+    <p id="v">Pasted.</p>
+  </main>
+  <div id="report">
+    <pre id="progress">start</pre>
+    <pre id="out">pending</pre>
+  </div>
+  <script src="settle.js"></script>
+  <script type="module">
+    (async () => {
+      const errors = [];
+      addEventListener('error', (e) => errors.push('error: ' + e.message));
+      addEventListener('unhandledrejection', (e) => errors.push('rejection: ' + String(e.reason)));
+      const progress = (name) => { document.getElementById('progress').textContent = name; };
+      const settle = () => HeoSettle.quiet(60);
+      const byId = (id) => document.getElementById(id);
+      const flat = (node) => (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
+      const results = {};
+      try {
+        const { mount } = await import('../dist/html-editor-overlay.js');
+        let edit = (code) => code;
+        const api = mount({
+          theme: 'dark', presets: false, detectScriptContent: false,
+          aiTransport: (request) => {
+            const code = /```html\n([\s\S]*?)\n```/.exec(request.context)?.[1] ?? '';
+            const reply = '```html\n' + edit(code) + '\n```';
+            return (async function* () {
+              await HeoSettle.fixed(5); // a reply arrives later, never in the same task
+              yield reply;
+            })();
+          },
+        });
+        const engine = api.engine;
+        api.setEditing(true);
+        await engine.whenReady();
+        engine.ai.upsert({ id: 's', label: 'Scripted', transport: 'local', provider: 'openai', baseURL: 'http://localhost:9/v1', model: 'm' });
+        const t = byId('t');
+        const overlay = () => document.querySelector('html-editor-overlay > heo-overlay').shadowRoot;
+        const deep = (selector, root = document) => {
+          const direct = root.querySelector?.(selector);
+          if (direct) return direct;
+          for (const host of root.querySelectorAll ? root.querySelectorAll('*') : []) {
+            if (host.shadowRoot) {
+              const found = deep(selector, host.shadowRoot);
+              if (found) return found;
+            }
+          }
+          return null;
+        };
+        // Whether a custom property moves while its animation plays: sampled twice, 300 ms apart.
+        const moves = async (el, name) => {
+          const a = getComputedStyle(el).getPropertyValue(name).trim();
+          await HeoSettle.fixed(300); // an animation has to run for its value to change
+          const b = getComputedStyle(el).getPropertyValue(name).trim();
+          return a !== b;
+        };
+
+        progress('ai');
+        const ai = {};
+        const beam = (code) => code
+          .replace('<p id="t" class="card">', '<p id="t" class="card" style="background: conic-gradient(from var(--beam-angle), red, blue); animation: rotate-gradient-beam 2s linear infinite">')
+          .replace('</style>', "@property --beam-angle {\n  syntax: '<angle>';\n  inherits: false;\n  initial-value: 0deg;\n}\n@keyframes rotate-gradient-beam {\n  to { --beam-angle: 360deg; }\n}\n@font-face { font-family: X; src: url(x.woff2); }\n</style>");
+        edit = beam;
+        const outcome = await engine.promptAi('rotate the border', t);
+        await settle();
+        const lines = (outcome?.entries ?? []).map((e) => `${e.outcome}: ${e.text}`);
+        // The reported bug: the @property was dropped without a word, so the angle never moved.
+        ai.theRegistrationIsWritten = Boolean(engine.keyframes.getProperty('--beam-angle'))
+          && lines.some((line) => /^done: Register --beam-angle as '<angle>'/.test(line));
+        ai.theKeyframesAreWritten = Boolean(engine.keyframes.get('rotate-gradient-beam'));
+        ai.andTheBorderTurns = await moves(t, '--beam-angle');
+        // What the editor cannot write yet is said, never dropped silently.
+        ai.anUnsupportedAtRuleIsSaid = lines.some((line) => /^refused: @font-face is not something the editor can write yet/.test(line));
+        ai.bothAreSavedWithTheDesignSystem = /@property --beam-angle[\s\S]*@keyframes rotate-gradient-beam/.test(engine.designSystemParts('all').animations ?? '');
+        results.ai = ai;
+
+        progress('tokens');
+        const tokens = {};
+        api.openPanel('tokens');
+        await settle();
+        const panel = () => deep('heo-tokens-panel')?.shadowRoot;
+        const section = () => panel()?.querySelector('heo-section[data-tokens-section="keyframes"]');
+        tokens.theGroupIsThere = section()?.getAttribute('heading') === 'Keyframes & properties';
+        const card = (key) => panel()?.querySelector(`[data-definition="${key}"]`);
+        tokens.itListsTheEditorsOwn = Boolean(card('keyframes:rotate-gradient-beam')) && Boolean(card('property:--beam-angle'));
+        tokens.andThePagesOwn = Boolean(card('keyframes:page-wobble'));
+        tokens.eachSaysHowManyUseIt = Boolean(card('keyframes:page-wobble')?.querySelector('.uses.one'));
+        // Read by the element's style attribute a moment ago: counted now, not from a stale cache.
+        tokens.aPropertyCountsWhatReadsIt = Boolean(card('property:--beam-angle')?.querySelector('.uses.one'));
+        section()?.setAttribute('open', '');
+        card('keyframes:rotate-gradient-beam')?.querySelector('.card-head')?.click();
+        await settle();
+        tokens.anOwnOneOpensInTheCodeEditor = Boolean(card('keyframes:rotate-gradient-beam')?.querySelector('heo-code-editor'))
+          && /design system/.test(flat(card('keyframes:rotate-gradient-beam')?.querySelector('[data-where]')));
+        card('keyframes:page-wobble')?.querySelector('.card-head')?.click();
+        await settle();
+        tokens.aPageOneIsReadWhereItIs = /page-wobble/.test(flat(card('keyframes:page-wobble')?.querySelector('.def-text')))
+          && /this page, page/.test(flat(card('keyframes:page-wobble')?.querySelector('[data-where]')));
+        // Defined here: a new animation, from its text.
+        const error = engine.writeDefinitions('@keyframes fade-a-bit { from { opacity: 1; } to { opacity: 0.5; } }');
+        await settle();
+        tokens.oneCanBeDefinedHere = error === null && Boolean(card('keyframes:fade-a-bit'));
+        tokens.nonsenseIsRefusedWithASentence = /Nothing here is a @keyframes or @property/.test(engine.writeDefinitions('.card { color: red }') ?? '');
+        results.tokens = tokens;
+
+        progress('motion');
+        const motion = {};
+        engine.select(t); await settle();
+        api.openPanel('styles');
+        await settle();
+        engine.refreshCustomAnimations();
+        // Read through the Styles panel's reader: the shorthand, with a custom name, is an animation.
+        const editorEl = () => deep('heo-animation-editor');
+        motion.theCustomAnimationIsRecognised = editorEl()?.value?.preset === 'custom:rotate-gradient-beam';
+        motion.withItsTimingReadFromTheShorthand = editorEl()?.value?.duration === 2000
+          && editorEl()?.value?.iterations === 'infinite' && editorEl()?.value?.easing === 'linear';
+        // The list offers the page's own beside the ready-made ones.
+        const suggestions = editorEl()?.shadowRoot?.querySelector('heo-value-field[data-property="animation-preset"]')?.suggestions ?? [];
+        motion.theListOffersThePagesOwn = suggestions.some((one) => one.group === 'This page' && one.label === 'fade-a-bit');
+        // A timing control works on it as on a preset: change the duration, the page follows.
+        editorEl()?.dispatchEvent(new CustomEvent('animation-change', {
+          bubbles: true, composed: true,
+          detail: { value: { ...editorEl().value, duration: 500 } },
+        }));
+        await settle();
+        motion.aTimingControlWorksOnIt = getComputedStyle(t).animationDuration === '0.5s'
+          && getComputedStyle(t).animationName === 'rotate-gradient-beam';
+        motion.andItStillTurns = await moves(t, '--beam-angle');
+        results.motion = motion;
+
+        progress('paste');
+        const paste = {};
+        const v = byId('v');
+        engine.beginCssPaste({ context: 'inline', element: v });
+        await settle();
+        engine.updateCssPaste({
+          draft: "@property --spin-v { syntax: '<angle>'; inherits: false; initial-value: 0deg; }\n@keyframes spin-v { to { --spin-v: 360deg; } }\n.x { animation: spin-v 1s linear infinite; }",
+          error: '',
+        });
+        await settle();
+        const dialog = () => overlay().querySelector('heo-css-paste-dialog')?.shadowRoot;
+        paste.theDialogSaysWhatItAdds = /Also adds @property --spin-v and @keyframes spin-v/.test(flat(dialog()?.querySelector('[data-definitions]')));
+        Array.from(dialog()?.querySelectorAll('footer .btn') ?? []).find((b) => /Apply CSS/.test(b.textContent ?? ''))
+          ?.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+        await settle();
+        paste.thePastedAnimationPlays = getComputedStyle(v).animationName === 'spin-v' && await moves(v, '--spin-v');
+        engine.undo(); await settle();
+        paste.oneUndoTakesItAllBack = !engine.keyframes.get('spin-v') && !engine.keyframes.getProperty('--spin-v')
+          && getComputedStyle(v).animationName === 'none';
+        results.paste = paste;
+      } catch (e) {
+        errors.push('exception: ' + (e && (e.stack || e.message)));
+      }
+      const failed = Object.entries(results)
+        .filter(([, group]) => group && typeof group === 'object')
+        .filter(([, group]) => Object.values(group).some((value) => value === false))
+        .map(([name]) => name);
+      results.failed = failed;
+      results.ok = failed.length === 0 && errors.length === 0;
+      results.__errors = errors;
+      document.getElementById('out').textContent = 'RESULTS:' + JSON.stringify(results, null, 1) + ':END';
+    })();
+  </script>
+</body>
+</html>

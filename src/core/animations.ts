@@ -63,6 +63,13 @@ export interface AnimationPreset {
   triggers: Trigger[];
   /** What drives it On scroll: the element passing through the viewport, or the page's scroll. */
   scrollTimeline?: 'view' | 'root';
+  /**
+   * The `@keyframes` name, for an animation the page defines itself (a custom one, see
+   * `customAnimations`). The library's are named `heo-<id>`.
+   */
+  name?: string;
+  /** Where a custom animation is defined, for the list's hint: a file, or the editor's own. */
+  source?: string;
 }
 
 export interface AnimationTiming {
@@ -442,8 +449,99 @@ const WIPES: Record<string, string> = {
   right: 'inset(0 100% 0 0)',
 };
 
-export const presetById = (id: string): AnimationPreset | undefined => PRESETS.find((one) => one.id === id.trim());
-export const keyframesName = (preset: AnimationPreset): string => `heo-${preset.id}`;
+export const presetById = (id: string): AnimationPreset | undefined =>
+  allPresets().find((one) => one.id === id.trim());
+export const keyframesName = (preset: AnimationPreset): string => preset.name ?? `heo-${preset.id}`;
+
+/* -------------------------------------------------------------------------- */
+/* Custom animations: the page's own @keyframes                                */
+/* -------------------------------------------------------------------------- */
+
+/** The id a custom animation goes by: its name, marked so it can never be a library id. */
+export const customId = (name: string): string => `custom:${name}`;
+
+let customs: AnimationPreset[] = [];
+
+/**
+ * The page's own `@keyframes`, as animations the Animation section edits like a ready-made one.
+ *
+ * One editor for both, so there is nothing to learn twice: a custom animation has no parameters
+ * of its own (its steps are its own), and every timing control (trigger, duration, delay, easing,
+ * repeat, direction) works on it as it does on a preset. Its steps are defined, read and edited
+ * under Tokens → Keyframes & properties.
+ */
+export function setCustomAnimations(list: readonly { name: string; keyframes: Keyframe[]; source: string }[]): void {
+  customs = list
+    .filter((one) => !/^heo-/.test(one.name))
+    .map((one) => ({
+      id: customId(one.name),
+      label: one.name,
+      name: one.name,
+      source: one.source,
+      // Attention: it rests as it is between plays, rather than holding its first frame.
+      category: 'attention' as Category,
+      description: `Defined in ${one.source}`,
+      keyframes: one.keyframes,
+      params: [],
+      vars: () => ({}),
+      read: () => ({}),
+      defaults: { trigger: 'load' as Trigger, duration: 1000, delay: 0, easing: 'ease', iterations: '1', direction: 'normal' as const, range: 'relaxed' as const },
+      triggers: ['load', 'in-view', 'scroll', 'hover'] as Trigger[],
+    }));
+}
+
+export function customAnimations(): AnimationPreset[] {
+  return customs;
+}
+
+/** The library and the page's own, in that order. */
+export function allPresets(): AnimationPreset[] {
+  return customs.length ? [...PRESETS, ...customs] : PRESETS;
+}
+
+/**
+ * One animation's longhands from the `animation` shorthand, as the browser reads it: the first
+ * two times are the duration and the delay, an easing, a count, a direction, a fill mode, and
+ * what is left is the name. Only the first of a comma list.
+ */
+export function animationShorthand(text: string): Record<string, string> {
+  const first = splitTop(text, ',')[0]?.trim() ?? '';
+  if (!first) return {};
+  const out: Record<string, string> = {};
+  const times: string[] = [];
+  for (const token of splitTop(first, ' ').map((one) => one.trim()).filter(Boolean)) {
+    const word = token.toLowerCase();
+    if (/^-?[\d.]+m?s$/.test(word)) times.push(token);
+    else if (/^(ease|ease-in|ease-out|ease-in-out|linear|step-start|step-end)$/.test(word) || /^(cubic-bezier|steps|linear)\(/.test(word)) out['animation-timing-function'] = token;
+    else if (word === 'infinite' || /^[\d.]+$/.test(word)) out['animation-iteration-count'] = token;
+    else if (/^(normal|reverse|alternate|alternate-reverse)$/.test(word)) out['animation-direction'] = token;
+    else if (/^(none|forwards|backwards|both)$/.test(word) && !out['animation-fill-mode']) out['animation-fill-mode'] = token;
+    else if (/^(running|paused)$/.test(word)) out['animation-play-state'] = token;
+    else if (!out['animation-name']) out['animation-name'] = token.replace(/^["']|["']$/g, '');
+  }
+  if (times[0]) out['animation-duration'] = times[0];
+  if (times[1]) out['animation-delay'] = times[1];
+  return out;
+}
+
+/** Split on a separator outside parentheses. */
+function splitTop(text: string, by: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of text) {
+    if (ch === '(') depth += 1;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    if (ch === by && depth === 0) {
+      out.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  out.push(current);
+  return out;
+}
 
 export const TRIGGER_LABELS: Record<Trigger, string> = {
   load: 'On load',
@@ -524,7 +622,14 @@ export function composeAnimation(config: AnimationConfig): Record<string, string
  * The animation an element's declarations describe, or null when it is not one of these. `read`
  * gives a property's written value, '' when none. `hover` says the values came from `:hover`.
  */
-export function readAnimation(read: (property: string) => string, hover = false): AnimationConfig | null {
+export function readAnimation(written: (property: string) => string, hover = false): AnimationConfig | null {
+  /*
+   * A longhand as written, else what the `animation` shorthand says for it. Read from the name
+   * alone before, so `animation: spin 2s linear infinite` came back as spin at the preset's
+   * defaults, and a custom name not at all.
+   */
+  const short = animationShorthand(written('animation'));
+  const read = (property: string): string => written(property) || short[property] || '';
   const typed = readTypewriter(read);
   if (typed) {
     const preset = presetById('typewriter')!;
@@ -535,8 +640,8 @@ export function readAnimation(read: (property: string) => string, hover = false)
       iterations: read('animation-iteration-count').split(',')[0]?.trim() || 'infinite',
     };
   }
-  const name = read('animation-name').trim() || (/\bheo-[a-z-]+/.exec(read('animation'))?.[0] ?? '');
-  const preset = PRESETS.find((one) => keyframesName(one) === name);
+  const name = read('animation-name').split(',')[0]?.trim() ?? '';
+  const preset = allPresets().find((one) => keyframesName(one) === name);
   if (!preset) return null;
   const vars = Object.fromEntries(ANIMATION_VARS.map((one) => [one, read(one).trim()]).filter(([, value]) => value));
   const timeline = read('animation-timeline').trim();
@@ -619,7 +724,10 @@ export function previewFrames(config: AnimationConfig): { frames: PreviewFrame[]
       const offset = word === 'from' ? 0 : word === 'to' ? 1 : parseFloat(word) / 100;
       const out: PreviewFrame = { offset };
       for (const [property, value] of Object.entries(frame.declarations)) {
-        const key = property === 'animation-timing-function' ? 'easing' : property.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+        // A custom property keeps its name: `element.animate()` takes `--angle` as written.
+        const key = property === 'animation-timing-function'
+          ? 'easing'
+          : property.startsWith('--') ? property : property.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
         out[key] = resolveVars(value, vars);
       }
       frames.push(out);

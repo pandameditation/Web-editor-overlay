@@ -128,6 +128,7 @@ import {
   isMutable,
   isNativeInputEvent,
   isOverlayNode,
+  queryDeep,
   isSelectable,
   labelFor,
   nearestSourceRef,
@@ -290,8 +291,10 @@ import { KeyframesRegistry } from './keyframes.js';
 import type { DesignToken } from './types.js';
 import { buildAiCode, planAiReply, renderAiCodeContext, type AiCodeRequest } from './ai/code.js';
 import { planCommand, planStyleWrite, type BrokerVerdict } from './ai/broker.js';
-import { collectDefinitions, type DefinitionChange } from './ai/definitions.js';
-import { keyframesText } from './keyframes.js';
+import { collectDefinitions, pageKeyframes, pageProperties, stepKey, type DefinitionChange } from './ai/definitions.js';
+import { setCustomAnimations } from './animations.js';
+import { parseDeclarations as parseCssDeclarations } from './css.js';
+import { definitionsIn, keyframesText, propertyText, type DesignKeyframes, type DesignProperty } from './keyframes.js';
 import { aiPlaces, placeName, type AiStyleChange } from './ai/route.js';
 import { keyVault } from './ai/keys.js';
 import type { RunOutcome } from './ai/session.js';
@@ -5833,7 +5836,9 @@ export class EditorEngine {
   #routeAiDefinitions(element: HTMLElement, changes: readonly DefinitionChange[], review: AiReviewItem[]): BrokerVerdict[] {
     const out: BrokerVerdict[] = [];
     for (const change of changes) {
-      const plan = change.kind === 'keyframes' ? this.#keyframesPlan(change) : this.#tokenPlan(change);
+      const plan = change.kind === 'keyframes'
+        ? this.#keyframesPlan(change)
+        : change.kind === 'property' ? this.#propertyPlan(change) : this.#tokenPlan(change);
       if (plan.reach > 1) {
         review.push({
           kind: 'definition',
@@ -5881,28 +5886,187 @@ export class EditorEngine {
       summary: fresh ? `Add ${title}` : replaces ? `Replace ${title}, its steps changed` : `Set ${title}`,
       where: `${this.#designSystemFile()} · ${this.keyframes.get(name) ? 'existing' : 'new'} rule ${title}${replaces ? ' (replaces the page’s)' : ''}`,
       reach,
-      build: () => {
-        const before = this.keyframes.get(name) ?? null;
-        const next = { name, steps, replaces };
+      build: () => this.definitionCommand({ kind: 'keyframes', entry: { name, steps, replaces } }),
+    };
+  }
+
+  /**
+   * Every `@keyframes` and `@property` the page has, for Tokens → Keyframes & properties: the
+   * editor's own (editable) and the page stylesheets' (read where they are), each with where it
+   * lives and how many elements play or read it.
+   */
+  definitionsOverview(options: { uses?: boolean } = {}): {
+    keyframes: { name: string; steps: { selector: string; declarations: Record<string, string> }[]; owned: boolean; where: string; uses: number }[];
+    properties: { entry: DesignProperty; owned: boolean; where: string; uses: number }[];
+  } {
+    /*
+     * The places that read a custom property, counted now: rules (keyframe steps included) and
+     * style attributes. The token registry's own count is cached until a token changes, so a
+     * property read by a style attribute written a moment ago showed 0×.
+     */
+    const reads = (name: string): number => {
+      const pattern = new RegExp(`var\\(\\s*${name.replace(/[-]/g, '\\-')}(?![\\w-])`, 'g');
+      let count = 0;
+      const visit = (list: CSSRuleList): void => {
+        for (const rule of Array.from(list)) {
+          if (rule instanceof CSSStyleRule || rule instanceof CSSKeyframeRule) count += (rule.style.cssText.match(pattern) ?? []).length;
+          else if (rule instanceof CSSGroupingRule || rule instanceof CSSKeyframesRule) visit(rule.cssRules);
+        }
+      };
+      for (const sheet of Array.from(document.styleSheets)) {
+        if (sheet.ownerNode instanceof Element && sheet.ownerNode.hasAttribute('data-heo-internal')) continue;
+        try {
+          visit(sheet.cssRules);
+        } catch {
+          /* cross-origin */
+        }
+      }
+      for (const node of queryDeep('[style]')) count += ((node.getAttribute('style') ?? '').match(pattern) ?? []).length;
+      return count;
+    };
+    const playing = new Map<string, number>();
+    // Counting what plays reads every element's computed style: only for the panel that shows it.
+    if (options.uses !== false) for (const node of Array.from(document.body?.querySelectorAll('*') ?? [])) {
+      if (isOverlayNode(node)) continue;
+      for (const name of getComputedStyle(node).animationName.split(',').map((one) => one.trim())) {
+        if (name && name !== 'none') playing.set(name, (playing.get(name) ?? 0) + 1);
+      }
+    }
+    const keyframes = pageKeyframes()
+      .filter((rule, index, all) => !/^heo-/.test(rule.name) && all.findIndex((one) => one.name === rule.name) === index)
+      .map((rule) => {
+        const owned = Boolean(this.keyframes.get(rule.name));
         return {
-          label: `${fresh ? 'Add' : 'Set'} ${title}`,
-          record: {
-            id: nextChangeId(),
-            kind: 'token-rule',
-            summary: `${fresh ? 'Add' : 'Set'} ${title}`,
-            target: title,
-            before: before ? keyframesText(before) : undefined,
-            after: keyframesText(next),
-            detail: { selector: title, source: 'ai' },
-            at: Date.now(),
-          },
-          apply: () => this.keyframes.upsert(next),
-          revert: () => {
-            if (before) this.keyframes.upsert(before);
-            else this.keyframes.remove(name);
-          },
+          name: rule.name,
+          steps: Array.from(rule.cssRules)
+            .filter((step): step is CSSKeyframeRule => step instanceof CSSKeyframeRule)
+            .map((step) => ({ selector: stepKey(step.keyText), declarations: parseCssDeclarations(step.style.cssText) })),
+          owned,
+          where: owned ? this.#designSystemFile() : this.#ruleFile(rule),
+          uses: playing.get(rule.name) ?? 0,
         };
+      });
+    const properties = pageProperties()
+      .filter((entry, index, all) => !/^--heo-/.test(entry.name) && all.findIndex((one) => one.name === entry.name) === index)
+      .map((entry) => {
+        const owned = Boolean(this.keyframes.getProperty(entry.name));
+        return { entry, owned, where: owned ? this.#designSystemFile() : 'a page stylesheet', uses: options.uses === false ? 0 : reads(entry.name) };
+      });
+    return { keyframes, properties };
+  }
+
+  /**
+   * Write the `@keyframes` and `@property` blocks in `css` as the editor's own, one undo step:
+   * Tokens → Keyframes & properties' editor, and a CSS paste. `replacing` names the block being
+   * edited, which goes when it is renamed. Returns why nothing was written, or null.
+   */
+  writeDefinitions(css: string, replacing?: { kind: 'keyframes' | 'property'; name: string }, source = 'tokens'): string | null {
+    const found = definitionsIn(css);
+    if (!found.keyframes.length && !found.properties.length) {
+      return 'Nothing here is a @keyframes or @property block the browser accepts.';
+    }
+    const invalid = found.properties.find((one) => !/^--[\w-]+$/.test(one.name));
+    if (invalid) return `${invalid.name} is not a custom property name: it starts with two dashes.`;
+    this.#asOneEntry(found.keyframes.length + found.properties.length === 1
+      ? `${replacing ? 'Edit' : 'Add'} ${found.keyframes[0] ? `@keyframes ${found.keyframes[0].name}` : `@property ${found.properties[0].name}`}`
+      : `Add ${found.keyframes.length + found.properties.length} definitions`, () => {
+      if (replacing) {
+        const kept = replacing.kind === 'keyframes'
+          ? found.keyframes.some((one) => one.name === replacing.name)
+          : found.properties.some((one) => one.name === replacing.name);
+        const old = replacing.kind === 'keyframes' ? this.keyframes.get(replacing.name) : this.keyframes.getProperty(replacing.name);
+        if (!kept && old) {
+          this.history.commit(replacing.kind === 'keyframes'
+            ? this.definitionCommand({ kind: 'keyframes', entry: old as DesignKeyframes, remove: true }, source)
+            : this.definitionCommand({ kind: 'property', entry: old as DesignProperty, remove: true }, source));
+        }
+      }
+      for (const entry of found.properties) this.history.commit(this.definitionCommand({ kind: 'property', entry }, source));
+      for (const entry of found.keyframes) this.history.commit(this.definitionCommand({ kind: 'keyframes', entry }, source));
+    });
+    this.#bumpRevision();
+    return null;
+  }
+
+  /** Take one of the editor's own `@keyframes` or `@property` out, one undo step. */
+  removeDefinition(kind: 'keyframes' | 'property', name: string): void {
+    const old = kind === 'keyframes' ? this.keyframes.get(name) : this.keyframes.getProperty(name);
+    if (!old) return;
+    this.history.commit(kind === 'keyframes'
+      ? this.definitionCommand({ kind: 'keyframes', entry: old as DesignKeyframes, remove: true }, 'tokens')
+      : this.definitionCommand({ kind: 'property', entry: old as DesignProperty, remove: true }, 'tokens'));
+    this.#bumpRevision();
+  }
+
+  /**
+   * Give the Animation section the page's own `@keyframes`, so it edits a custom animation as it
+   * edits a ready-made one. Read each time the section draws: a stylesheet can gain one at any time.
+   */
+  refreshCustomAnimations(): void {
+    setCustomAnimations(this.definitionsOverview({ uses: false }).keyframes.map((one) => ({
+      name: one.name,
+      source: one.owned ? 'Tokens → Keyframes' : one.where,
+      keyframes: one.steps.map((step) => ({ at: step.selector, declarations: step.declarations })),
+    })));
+  }
+
+  /**
+   * A `@property` from the reply: written as the editor's own registration, which replaces the
+   * page's of the same name (the last registration is the one in effect). What makes a custom
+   * property animate, so a keyframe of `--angle` moves instead of standing still.
+   */
+  #propertyPlan(change: Extract<DefinitionChange, { kind: 'property' }>): {
+    title: string; summary: string; where: string; reach: number; build: () => Command | null;
+  } {
+    const { entry, sent } = change;
+    const title = `@property ${entry.name}`;
+    const replaces = Boolean(sent && !sent.owned);
+    return {
+      title,
+      summary: sent ? `Register ${entry.name} as ${entry.syntax} again` : `Register ${entry.name} as ${entry.syntax}`,
+      where: `${this.#designSystemFile()} · ${this.keyframes.getProperty(entry.name) ? 'existing' : 'new'} rule ${title}${replaces ? ' (replaces the page’s)' : ''}`,
+      reach: sent?.reach ?? 0,
+      build: () => this.definitionCommand({ kind: 'property', entry }),
+    };
+  }
+
+  /**
+   * Write one `@keyframes` or `@property` the editor owns, as a command: the AI's, a CSS paste's,
+   * or one defined under Tokens → Keyframes & properties. `remove` takes the editor's own out.
+   */
+  definitionCommand(
+    change:
+      | { kind: 'keyframes'; entry: DesignKeyframes; remove?: boolean }
+      | { kind: 'property'; entry: DesignProperty; remove?: boolean },
+    source = 'ai',
+  ): Command {
+    const registry = this.keyframes;
+    const title = change.kind === 'keyframes' ? `@keyframes ${change.entry.name}` : `@property ${change.entry.name}`;
+    const before = change.kind === 'keyframes' ? registry.get(change.entry.name) ?? null : registry.getProperty(change.entry.name) ?? null;
+    const text = (one: DesignKeyframes | DesignProperty): string =>
+      change.kind === 'keyframes' ? keyframesText(one as DesignKeyframes) : propertyText(one as DesignProperty);
+    const put = (one: DesignKeyframes | DesignProperty | null): void => {
+      if (change.kind === 'keyframes') {
+        if (one) registry.upsert(one as DesignKeyframes);
+        else registry.remove(change.entry.name);
+      } else if (one) registry.upsertProperty(one as DesignProperty);
+      else registry.removeProperty(change.entry.name);
+    };
+    const verb = change.remove ? 'Remove' : before ? 'Set' : 'Add';
+    return {
+      label: `${verb} ${title}`,
+      record: {
+        id: nextChangeId(),
+        kind: 'token-rule',
+        summary: `${verb} ${title}`,
+        target: title,
+        before: before ? text(before) : undefined,
+        after: change.remove ? undefined : text(change.entry),
+        detail: { selector: title, source },
+        at: Date.now(),
       },
+      apply: () => put(change.remove ? null : change.entry),
+      revert: () => put(before),
     };
   }
 
@@ -8968,6 +9132,18 @@ export class EditorEngine {
    * somewhere else from quietly becoming an inline override on one selected element.
    */
   applyCssPaste(parsed: ParsedCssPaste, destination: CssPasteDestination): boolean {
+    const definitions = parsed.definitions;
+    if (!definitions) return this.#applyCssPasteDeclarations(parsed, destination);
+    // The paste's @keyframes and @property with its declarations, as one undo step.
+    let applied = false;
+    this.#asOneEntry('Paste CSS', () => {
+      const wrote = this.writeDefinitions(definitions, undefined, 'css-paste') === null;
+      applied = this.#applyCssPasteDeclarations(parsed, destination) || wrote;
+    });
+    return applied;
+  }
+
+  #applyCssPasteDeclarations(parsed: ParsedCssPaste, destination: CssPasteDestination): boolean {
     const entries = Object.entries(parsed.declarations);
     if (!entries.length) return false;
 

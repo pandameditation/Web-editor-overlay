@@ -26,6 +26,11 @@ export interface ParsedCssPaste {
   advice: string[];
   /** Top-level at-rules or other constructs that a selector-only destination cannot own. */
   unsupportedRules: number;
+  /**
+   * The `@keyframes` and `@property` blocks, as CSS: written as the editor's own beside the
+   * declarations, so a pasted animation plays. They used to be counted as unsupported and dropped.
+   */
+  definitions?: string;
 }
 
 /** Where a non-block paste will be written. */
@@ -72,7 +77,12 @@ export function parsePastedCSS(source: string): ParsedCssPaste {
   const stylesheet = withParsedSheet(text, (sheet) => {
     const rules: PastedCssRule[] = [];
     let unsupportedRules = 0;
+    const definitions: string[] = [];
     for (const rule of Array.from(sheet.cssRules)) {
+      if (rule instanceof CSSKeyframesRule || /^@property\b/.test(rule.cssText)) {
+        definitions.push(rule.cssText);
+        continue;
+      }
       if (rule instanceof CSSStyleRule) {
         const declarations = checkedDeclarations(parseDeclarations(rule.style.cssText));
         if (Object.keys(declarations.declarations).length) {
@@ -82,7 +92,7 @@ export function parsePastedCSS(source: string): ParsedCssPaste {
       }
       unsupportedRules += 1;
     }
-    return { rules, unsupportedRules };
+    return { rules, unsupportedRules, definitions: definitions.join('\n') };
   });
 
   if (stylesheet?.rules.length) {
@@ -105,6 +115,7 @@ export function parsePastedCSS(source: string): ParsedCssPaste {
       rejected,
       advice,
       unsupportedRules: stylesheet.unsupportedRules,
+      ...(stylesheet.definitions ? { definitions: stylesheet.definitions } : {}),
     };
   }
 
@@ -116,6 +127,7 @@ export function parsePastedCSS(source: string): ParsedCssPaste {
     rejected: checked.rejected,
     advice: checked.advice,
     unsupportedRules: stylesheet?.unsupportedRules ?? 0,
+    ...(stylesheet?.definitions ? { definitions: stylesheet.definitions } : {}),
   };
 }
 

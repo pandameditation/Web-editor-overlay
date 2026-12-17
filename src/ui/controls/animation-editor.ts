@@ -1,6 +1,8 @@
 import { css, html, LitElement, nothing, type TemplateResult } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import {
+  allPresets,
+  customAnimations,
   defaultConfig,
   presetById,
   PRESETS,
@@ -39,10 +41,23 @@ const SUGGESTIONS: ValueSuggestion[] = [
 
 const DIRECTION_ICONS: Record<string, string> = { up: 'arrowUp', down: 'arrowDown', left: 'arrowLeft', right: 'arrowRight' };
 
-/** A preset by what is typed or picked: its name, or its id. */
+/**
+ * The list, with the page's own `@keyframes` after the ready-made ones, under This page: one list,
+ * one editor, whichever an animation is.
+ */
+function suggestions(): ValueSuggestion[] {
+  const own = customAnimations();
+  if (!own.length) return SUGGESTIONS;
+  return [
+    ...SUGGESTIONS,
+    ...own.map((one) => ({ value: one.label, label: one.label, hint: one.description, group: 'This page', icon: 'sparkle' })),
+  ];
+}
+
+/** A preset by what is typed or picked: its name, or its id. A library name wins a tie. */
 export function presetFor(text: string): AnimationPreset | undefined {
   const wanted = text.trim().toLowerCase();
-  return PRESETS.find((one) => one.label.toLowerCase() === wanted || one.id === wanted);
+  return allPresets().find((one) => one.label.toLowerCase() === wanted || one.id === wanted);
 }
 
 /**
@@ -302,7 +317,7 @@ export class HeoAnimationEditor extends LitElement {
           field-label="Animation"
           placeholder="Pick an animation…"
           .value=${preset?.label ?? ''}
-          .suggestions=${SUGGESTIONS}
+          .suggestions=${suggestions()}
           fuzzy
           @suggestion-hover=${(event: CustomEvent<{ value: string | null }>) => {
             event.stopPropagation();
@@ -379,6 +394,11 @@ export class HeoAnimationEditor extends LitElement {
               @segment-change=${(event: CustomEvent<{ value: string }>) => event.detail.value && set({ range: event.detail.value as AnimationConfig['range'] })}
             ></heo-segmented>
           </div>`
+        : nothing}
+      ${preset.name
+        ? html`<p class="note" data-custom>
+            ${preset.description}. Its steps are under Tokens → Keyframes &amp; properties; the timing is here.
+          </p>`
         : nothing}
       ${preset.params.length ? html`<div class="group">${preset.label}</div>` : nothing}
       ${preset.params.map((spec) => this.#renderParam(spec, config.params[spec.key] ?? spec.default, (value) => setParam(spec.key, value)))}

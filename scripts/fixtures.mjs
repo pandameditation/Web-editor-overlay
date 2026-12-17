@@ -160,6 +160,7 @@ export const FIXTURES = [
   { page: 'test/ai-menu-group.html', budget: 45000, weight: 1500, fast: true },
   { page: 'test/ai-code.html', budget: 45000, weight: 1500, fast: true },
   { page: 'test/ai-definitions.html', budget: 45000, weight: 2000, fast: true },
+  { page: 'test/keyframes-properties.html', budget: 45000, weight: 3000 },
   { page: 'test/design-scope.html', budget: 45000, weight: 1500, fast: true },
   { page: 'test/links.html', budget: 45000, weight: 1400 },
   { page: 'test/text-format.html', budget: 45000, weight: 1500 },

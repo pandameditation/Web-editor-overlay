@@ -410,6 +410,15 @@ export class HeoCssPasteDialog extends HeoElement {
             </span>
           </div>`
         : nothing}
+      ${parsed.definitions && open.context !== 'block'
+        ? html`<div class="note" data-definitions>
+            <span class="g">${icon('sparkle', 12)}</span>
+            <span>
+              Also adds ${definitionNames(parsed.definitions)} to the design system, where they are
+              saved; they are listed under Tokens → Keyframes &amp; properties.
+            </span>
+          </div>`
+        : nothing}
       ${parsed.unsupportedRules && (open.context !== 'block' || open.destination !== 'block-rule')
         ? html`<div class="note warn">
             <span class="g">${icon('alert', 12)}</span>
@@ -842,7 +851,7 @@ export class HeoCssPasteDialog extends HeoElement {
         field: 'css-draft',
         message: 'This paste holds several CSS rules, and one destination can take only one. Paste a single rule.',
       });
-    } else if (!count) {
+    } else if (!count && !(parsed.definitions && !block)) {
       issues.push({
         field: 'css-draft',
         message: 'No usable CSS declaration in this paste. Paste a declaration list or a complete rule.',
@@ -984,4 +993,11 @@ declare global {
   interface HTMLElementTagNameMap {
     'heo-css-paste-dialog': HeoCssPasteDialog;
   }
+}
+
+/** `@keyframes spin and @property --angle`: the names of the definitions a paste carries. */
+function definitionNames(css: string): string {
+  const names = [...css.matchAll(/@(keyframes|property)\s+([^\s{]+)/g)].map((match) => `@${match[1]} ${match[2]}`);
+  if (names.length <= 1) return names[0] ?? 'its definitions';
+  return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }

@@ -18,6 +18,8 @@ import { ClassEditor, renderCardHeader } from './class-editor.js';
 import { pageFontFamilies, WEB_FONTS } from '../../core/fonts.js';
 import { catalogueFont, styleLabel, type ProjectFont } from '../../core/project-fonts.js';
 import '../controls/font-editor.js';
+import '../controls/code-editor.js';
+import { keyframesText, propertyText } from '../../core/keyframes.js';
 import {
   CREATE_DESIGN_CLASS_TITLE,
   CREATE_ICON,
@@ -103,6 +105,19 @@ const DIMENSIONAL_GROUPS = new Set<TokenGroup>(['space', 'size', 'radius']);
  * is shown rather than counted on a closed head.
  */
 const openGroups = new Set<string>(['component']);
+
+/** What a new definition starts as: a rotation, and the registration that lets its angle animate. */
+const NEW_DEFINITION = `@property --angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes spin {
+  to {
+    --angle: 360deg;
+  }
+}`;
 
 /** Where the new-token form is: under the search (what was typed), or at the foot of a group. */
 type DraftAt = 'search' | TokenGroup;
@@ -421,6 +436,20 @@ export class HeoTokensPanel extends HeoElement {
         background: var(--heo-sunken);
         color: var(--heo-text-dim);
         font-family: var(--heo-mono);
+      }
+      /* A stylesheet's definition, read as it is: the code face, in a sunken box. */
+      .def-text {
+        margin: 0;
+        padding: 7px 8px;
+        overflow: auto;
+        border: 1px solid var(--heo-line);
+        border-radius: var(--heo-r-sm);
+        background: var(--heo-sunken);
+        color: var(--heo-text-dim);
+        font-family: var(--heo-mono);
+        font-size: 10.5px;
+        line-height: 1.5;
+        white-space: pre;
       }
       .font-body .apply {
         display: flex;
@@ -750,6 +779,9 @@ export class HeoTokensPanel extends HeoElement {
   @state() private fontDraft = '';
   /** The font card that is open, and the font being added or edited in it. */
   @state() private openFont: string | null = null;
+  /** The open `@keyframes`/`@property` card, by `kind:name`, or `new`; and its text while edited. */
+  @state() private openDefinition: string | null = null;
+  @state() private definitionDraft: { key: string; text: string; error: string } | null = null;
   @state() private fontEditing: { family: string; mode: 'add' | 'edit' } | null = null;
   @state() private newClassProperty = '';
   @state() private version = 0;
@@ -822,6 +854,7 @@ export class HeoTokensPanel extends HeoElement {
         : nothing}
       ${this.#shows('classes') ? this.#renderTextStyles() : nothing}
       ${this.#shows('classes') ? this.#renderFonts() : nothing}
+      ${this.#shows('classes') ? this.#renderDefinitions() : nothing}
       ${this.#shows('classes') ? this.#renderClassList(el) : nothing}
       ${this.#shows('rules') ? this.#renderRules(el) : nothing}
       ${this.query && !onlyHere && this.draftAt !== 'search' ? this.#renderNoMatches() : nothing}
@@ -1721,6 +1754,146 @@ export class HeoTokensPanel extends HeoElement {
         ? html`<p class="hint" style="margin:0">No fonts in the page yet. Find a Google font above, or add one from the font picker in Styles.</p>`
         : nothing}
     </heo-section>`;
+  }
+
+  /**
+   * Keyframes & properties: every `@keyframes` and `@property` on the page, the editor's own and
+   * the stylesheets'. Cards as the Fonts section draws them: the name, its steps or syntax, how many
+   * elements play or read it, and the file it lives in. The editor's own open into the code editor;
+   * a stylesheet's are read here and edited in their file (Code → CSS). What plays is timed in the
+   * Styles panel's Motion card, which lists these beside the ready-made animations.
+   */
+  #renderDefinitions(): TemplateResult | typeof nothing {
+    const engine = this.editor;
+    const needle = this.query.trim().toLowerCase();
+    const { keyframes, properties } = engine.definitionsOverview();
+    const cards = [
+      ...properties.map((one) => ({
+        key: `property:${one.entry.name}`,
+        kind: 'property' as const,
+        name: one.entry.name,
+        text: propertyText(one.entry),
+        meta: `@property · ${one.entry.syntax.replace(/^['"]|['"]$/g, '')}`,
+        owned: one.owned,
+        where: one.where,
+        uses: one.uses,
+      })),
+      ...keyframes.map((one) => ({
+        key: `keyframes:${one.name}`,
+        kind: 'keyframes' as const,
+        name: one.name,
+        text: keyframesText({ name: one.name, steps: one.steps }),
+        meta: `@keyframes · ${one.steps.length} step${one.steps.length === 1 ? '' : 's'}`,
+        owned: one.owned,
+        where: one.where,
+        uses: one.uses,
+      })),
+    ].filter((one) => !needle || one.name.toLowerCase().includes(needle));
+    if (needle && !cards.length) return nothing;
+    const draft = this.definitionDraft;
+    const editor = (key: string, initial: string, replacing?: { kind: 'keyframes' | 'property'; name: string }): TemplateResult => {
+      const text = draft?.key === key ? draft.text : initial;
+      return html`<heo-code-editor
+          language="css"
+          rows="8"
+          .expandable=${false}
+          .showStatus=${false}
+          heading=${replacing ? `Edit ${replacing.kind === 'keyframes' ? '@keyframes' : '@property'} ${replacing.name}` : 'New @keyframes or @property'}
+          .value=${text}
+          .error=${draft?.key === key ? draft.error : ''}
+          @code-input=${(event: CustomEvent<{ value: string }>) => {
+        this.definitionDraft = { key, text: event.detail.value, error: '' };
+      }}
+          @code-submit=${() => this.#saveDefinition(key, this.definitionDraft?.key === key ? this.definitionDraft.text : text, replacing)}
+        ></heo-code-editor>
+        <div class="apply">
+          <button class="btn sm primary" type="button" data-definition-save @click=${() =>
+        this.#saveDefinition(key, this.definitionDraft?.key === key ? this.definitionDraft.text : text, replacing)}>
+            ${icon('check', 12)} Save
+          </button>
+          ${replacing
+          ? html`<button class="btn sm danger" type="button" data-definition-delete @click=${() => {
+            engine.removeDefinition(replacing.kind, replacing.name);
+            this.openDefinition = null;
+            this.definitionDraft = null;
+          }}>${icon('trash', 12)} Remove</button>`
+          : html`<button class="btn sm ghost" type="button" @click=${() => {
+            this.openDefinition = null;
+            this.definitionDraft = null;
+          }}>Cancel</button>`}
+        </div>`;
+    };
+    return html`<heo-section
+      pictured
+      style=${this.#hue('keyframes')}
+      data-tokens-section="keyframes"
+      heading="Keyframes & properties"
+      badge=${String(cards.length)}
+      ?open=${openGroups.has('keyframes') || Boolean(needle) || this.openDefinition === 'new'}
+      @section-toggle=${(event: CustomEvent<{ open: boolean }>) => this.#remember('keyframes', event.detail.open)}
+    >
+      ${tokensArt('keyframes')}
+      <button
+        class="btn sm"
+        type="button"
+        style="margin-bottom:8px"
+        data-definition-new
+        title="Define an animation's steps, or register a custom property so it can be animated"
+        @click=${() => {
+        this.openDefinition = 'new';
+        this.definitionDraft = { key: 'new', text: NEW_DEFINITION, error: '' };
+      }}
+      >
+        ${icon('plus', 12)} New keyframes or property
+      </button>
+      ${this.openDefinition === 'new' ? html`<div class="font-body" data-definition-draft>${editor('new', NEW_DEFINITION)}</div>` : nothing}
+      ${cards.map((card) => {
+        const open = this.openDefinition === card.key;
+        return html`<div class="cls" data-definition=${card.key}>
+          ${renderCardHeader({
+          name: card.name,
+          meta: card.meta,
+          uses: card.uses,
+          expanded: open,
+          sessionDot: card.owned,
+          sessionTitle: 'Written by the editor: saved with the design system',
+          onToggle: () => {
+            this.openDefinition = open ? null : card.key;
+            this.definitionDraft = null;
+          },
+        })}
+          ${open
+            ? html`<div class="font-body">
+                <span class="src" data-where>${card.where}</span>
+                ${card.owned
+                ? editor(card.key, card.text, { kind: card.kind, name: card.name })
+                : html`<pre class="def-text">${card.text}</pre>
+                    <p class="hint" style="margin:0">
+                      From a page stylesheet: edit it in its file, under Code → CSS. An animation's
+                      timing is set on the element, in Styles → Motion.
+                    </p>`}
+              </div>`
+            : nothing}
+        </div>`;
+      })}
+      ${!cards.length && this.openDefinition !== 'new'
+        ? html`<p class="hint" style="margin:0">
+            No keyframes or registered properties on this page yet. An animation defined here is
+            offered in Styles → Motion, beside the ready-made ones.
+          </p>`
+        : nothing}
+    </heo-section>`;
+  }
+
+  #saveDefinition(key: string, text: string, replacing?: { kind: 'keyframes' | 'property'; name: string }): void {
+    const error = this.editor.writeDefinitions(text, replacing);
+    if (error) {
+      this.definitionDraft = { key, text, error };
+      return;
+    }
+    this.definitionDraft = null;
+    this.openDefinition = null;
+    openGroups.add('keyframes');
   }
 
   #renderFontEditor(family: string, mode: 'add' | 'edit'): TemplateResult {

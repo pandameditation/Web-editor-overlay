@@ -96,7 +96,7 @@ export function cardArt(id: string, options: ArtOptions = {}): TemplateResult {
 }
 
 /** The Tokens panel's sections that are not a token group. */
-export type TokensSection = 'component' | 'text-styles' | 'fonts' | 'classes' | 'rules' | 'transfer';
+export type TokensSection = 'component' | 'text-styles' | 'fonts' | 'keyframes' | 'classes' | 'rules' | 'transfer';
 
 /** Each Tokens section's hue: a token group shares its Styles card's where there is one. */
 export const TOKENS_HUE: Record<TokenGroup | TokensSection, number> = {
@@ -112,6 +112,8 @@ export const TOKENS_HUE: Record<TokenGroup | TokensSection, number> = {
   other: 240,
   'text-styles': 285,
   fonts: 285,
+  // Motion's hue: what plays is defined here and timed in the Styles panel's Motion card.
+  keyframes: 305,
   classes: 228,
   rules: 240,
   transfer: 200,
@@ -139,6 +141,7 @@ export function tokensArt(id: TokenGroup | TokensSection, options: ArtOptions = 
     case 'border':
       return pic('p-border', '', options);
     case 'motion':
+    case 'keyframes':
       return pic('p-motion', html`<em></em><i></i>`, options);
     case 'text-styles':
       return pic('p-text', TEXT, options);

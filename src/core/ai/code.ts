@@ -47,6 +47,7 @@ import {
 } from './broker.js';
 import type { SentRule } from './ops.js';
 import type { AiStyleChange } from './route.js';
+import { unsupportedAtRules } from '../keyframes.js';
 import { definitionChanges, renderDefinitions, splitDefinitions, type DefinitionChange, type SentDefinitions } from './definitions.js';
 import type { AiContextScope } from './types.js';
 
@@ -403,8 +404,12 @@ export function planAiReply(
   }
 
   // The keyframes and tokens first: what is left is the element's rules.
-  const split = splitDefinitions(flattenStyleRules(code.css));
+  const split = splitDefinitions(flattenStyleRules(code.css), code.css);
   const definitions = definitionChanges(request.definitions, split, existingToken);
+  // An at-rule holding declarations the editor has no home for yet: said, never dropped silently.
+  for (const name of unsupportedAtRules(code.css)) {
+    verdicts.push({ ok: false, reason: `${name} is not something the editor can write yet, so it was left out.` });
+  }
   const rules = planRules(request, split.rest, scope, add);
   verdicts.push(...rules.verdicts);
   styles.push(...rules.styles);
