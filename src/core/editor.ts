@@ -284,7 +284,8 @@ import { installStyleMirror, releaseStyleMirrors } from './mirror.js';
 import { modalOpen } from './modal.js';
 import { collectScriptSources, fetchScriptSource } from './scripts.js';
 import { AiAgent } from './ai/agent.js';
-import { buildAiContext, renderAiContext } from './ai/context.js';
+import { buildAiCode, planAiReply, renderAiCodeContext, type AiCodeRequest } from './ai/code.js';
+import type { BrokerVerdict } from './ai/broker.js';
 import { keyVault } from './ai/keys.js';
 import type { RunOutcome } from './ai/session.js';
 import { createTransport, requestMessages, type AiSentRequest, type AiTransport } from './ai/transport.js';
@@ -5413,26 +5414,16 @@ export class EditorEngine {
     /*
      * One scope, read once, used for both halves of the request.
      *
-     * It goes to `buildAiContext`, which tells the model what it may change, and to `ai.run`, which
-     * enforces it. The same object, so the two cannot disagree — they used to be separate values and
-     * the gap between them was a bug.
+     * It decides what goes in the style block, and the broker holds the reply to it. The same
+     * object, so what the model was shown and what it may change cannot disagree.
      */
     const scope = this.store.value.aiContextScope;
-    // Built per element, when the run reaches it: in a group, an earlier member's change can be
-    // part of what a later one is shown (a shared class, the parent's layout).
-    const contextOf = (one: HTMLElement): string => renderAiContext(
-      buildAiContext(
-        one,
-        {
-          classes: this.classes,
-          rules: this.rules,
-          // The value being dragged in a field is paint, not state, so the model is told what the
-          // element actually declares. Same subtraction the Styles panel makes.
-          preview: this.previewTarget?.el === one ? this.previewTarget : null,
-        },
-        scope,
-      ),
-    );
+    /*
+     * The code each element is sent, kept so its reply can be compared with it. Built when the
+     * run reaches the element: in a group, an earlier member's change can be part of what a later
+     * one is shown (a shared class).
+     */
+    const requests = new Map<HTMLElement, AiCodeRequest>();
     const transport = this.options.aiTransport ?? this.#aiTransport();
     const custom = Boolean(this.options.aiTransport);
     /*
@@ -5440,8 +5431,12 @@ export class EditorEngine {
      * builds its body with, so what is shown is what was sent. In a group, a member is recorded
      * when the run reaches it, so the list grows as the run goes.
      */
-    const send = (one: HTMLElement): AsyncIterable<unknown> => {
-      const context = contextOf(one);
+    const send = (one: HTMLElement): AsyncIterable<string> => {
+      // The value being dragged in a field is paint, not state: the model is shown what is declared.
+      const preview = this.previewTarget?.el === one ? this.previewTarget : null;
+      const request = buildAiCode(one, scope, preview);
+      requests.set(one, request);
+      const context = renderAiCodeContext(request);
       this.store.patch({
         aiRequests: [
           ...this.store.value.aiRequests,
@@ -5460,14 +5455,11 @@ export class EditorEngine {
     // account of this one, and leaving it up while the new one streams reads as its result.
     this.store.patch({ aiBusy: true, aiOutcome: null, aiRequests: [] });
     try {
-      const outcome = editable.length > 1
-        ? await this.#runAiEach(editable, asked, scope, send)
-        : await this.runAiOperations(
-          send(el),
-          asked,
-          el,
-          scope,
-        );
+      const outcome = await this.#runAiEach(editable, asked, send, (one, reply) => {
+        const request = requests.get(one);
+        if (!request) throw new Error('The request for this element was lost, so nothing was changed.');
+        return planAiReply(request, reply, scope);
+      });
       this.store.patch({ aiOutcome: outcome });
       if (outcome) this.#announceAiOutcome(outcome);
       return outcome;
@@ -5633,20 +5625,21 @@ export class EditorEngine {
     return outcome;
   }
 
-  /** A group's run: the same request per member, one transcript, one undo step. */
+  /** A run over one element or several: a request each, one transcript, one undo step. */
   async #runAiEach(
     members: readonly HTMLElement[],
     prompt: string,
-    scope: AiContextScope,
-    operationsFor: (element: HTMLElement) => AsyncIterable<unknown>,
+    replyFor: (element: HTMLElement) => AsyncIterable<string>,
+    plan: (element: HTMLElement, reply: string) => BrokerVerdict[],
   ): Promise<RunOutcome> {
+    // A caret in the element while its markup is rewritten is a caret in a node that stops existing.
     this.endTextEdit(true);
     return this.ai.runEach({
       elements: members,
       prompt,
-      operationsFor,
+      replyFor,
+      plan,
       editable: (one) => isMutable(one),
-      scope,
       host: {
         classes: this.classes,
         rules: this.rules,

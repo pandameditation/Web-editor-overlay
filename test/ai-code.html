@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>AI requests as code in, code out: what is sent, and how the reply is read back</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: system-ui, sans-serif;
+    }
+
+    .row {
+      display: flex;
+      gap: 8px;
+    }
+
+    .card {
+      padding: 10px;
+      color: rgb(20, 20, 20);
+    }
+
+    .card:hover {
+      color: rgb(200, 0, 0);
+    }
+
+    .card::before {
+      content: "› ";
+    }
+
+    @media (max-width: 4000px) {
+      .card {
+        padding: 6px;
+      }
+    }
+
+    .row .card {
+      border: 1px solid rgb(0, 0, 0);
+    }
+
+    .lead {
+      letter-spacing: 0.01em;
+    }
+
+    /* Never sent for #target: it styles another element. */
+    .other {
+      color: rgb(1, 2, 3);
+    }
+
+    #report {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+    }
+  </style>
+</head>
+
+<body>
+  <main id="main">
+    <div class="row" id="row">
+      <p id="target" class="card lead" title="First" style="margin: 2px">Hello <b>world</b></p>
+      <p id="twin" class="card">Twin.</p>
+      <p class="other">Other.</p>
+    </div>
+  </main>
+  <div id="report">
+    <pre id="progress">start</pre>
+    <pre id="out">pending</pre>
+  </div>
+  <script src="settle.js"></script>
+  <script type="module">
+    (async () => {
+      const errors = [];
+      addEventListener('error', (e) => errors.push('error: ' + e.message));
+      addEventListener('unhandledrejection', (e) => errors.push('rejection: ' + String(e.reason)));
+      const progress = (name) => { document.getElementById('progress').textContent = name; };
+      const settle = () => HeoSettle.quiet(60);
+      const byId = (id) => document.getElementById(id);
+      const results = {};
+      try {
+        const { mount } = await import('../dist/html-editor-overlay.js');
+        /*
+         * A scripted model. It is handed the real request, takes the code out of its fence, and
+         * returns `edit(code)` in three pieces, the way a stream arrives. `hold` keeps the reply
+         * open until released, so a Stop can land mid-reply.
+         */
+        const asked = [];
+        let edit = (code) => code;
+        let wrapReply = (code) => 'Here you go:\n```html\n' + code + '\n```\n';
+        let hold = null;
+        const api = mount({
+          theme: 'dark', presets: false, detectScriptContent: false,
+          aiTransport: (request) => {
+            asked.push(request);
+            const code = /```html\n([\s\S]*?)\n```/.exec(request.context)?.[1] ?? '';
+            const reply = wrapReply(edit(code));
+            const held = hold;
+            return (async function* () {
+              const third = Math.ceil(reply.length / 3);
+              for (let i = 0; i < reply.length; i += third) {
+                await HeoSettle.fixed(5); // a reply arrives later, never in the same task
+                if (held && i > 0) await held.waited;
+                if (request.signal.aborted) throw new DOMException('The request was aborted.', 'AbortError');
+                yield reply.slice(i, i + third);
+              }
+            })();
+          },
+        });
+        const engine = api.engine;
+        api.setEditing(true);
+        await engine.whenReady();
+        engine.ai.upsert({ id: 'scripted', label: 'Scripted', transport: 'local', provider: 'openai', baseURL: 'http://localhost:9/v1', model: 'm' });
+        await settle();
+        const target = byId('target');
+        const ask = async (prompt = 'Change it.', el = target) => {
+          asked.length = 0;
+          const outcome = await engine.promptAi(prompt, el);
+          await settle();
+          return outcome;
+        };
+        const lastCode = () => /```html\n([\s\S]*?)\n```/.exec(asked.at(-1)?.context ?? '')?.[1] ?? '';
+        const allOn = () => {
+          engine.setAiContextScope('classes', true);
+          engine.setAiContextScope('rules', true);
+          engine.setAiContextScope('parent', false);
+        };
+        const cardRule = (media) => {
+          for (const rule of Array.from(document.styleSheets[0].cssRules)) {
+            if (!media && rule.selectorText === '.card') return rule;
+            if (media && rule instanceof CSSMediaRule) return rule.cssRules[0];
+          }
+          return null;
+        };
+
+        progress('request');
+        const request = {};
+        allOn();
+        await ask();
+        const code = lastCode();
+        const message = asked[0]?.prompt ?? '';
+        const user = engine.store.value.aiRequests[0]?.user ?? '';
+        request.theMessageFollowsTheTemplate = user.startsWith('Edit the code below to follow those instructions:\nChange it.')
+          && /Only return the new code with the changes, respecting the same encompassing tags\./.test(user);
+        request.theElementIsSentAsMarkup = code.startsWith('<p id="target" class="card lead" title="First" style="margin: 2px">Hello <b>world</b></p>');
+        request.withAStyleBlock = /<style>[\s\S]*<\/style>$/.test(code);
+        request.itsClassRuleIsSent = /\n\.card \{\n  padding: 10px;/.test(code);
+        request.theHoverRuleIsSent = /\.card:hover \{/.test(code);
+        request.thePseudoElementRuleIsSent = /\.card::before \{/.test(code);
+        request.theMediaRuleIsSentInItsMedia = /@media \(max-width: 4000px\) \{\n  \.card \{\n    padding: 6px;/.test(code);
+        request.aRuleReachingItThroughItsParentIsSent = /\.row \.card \{/.test(code);
+        request.rulesForOtherElementsAreNot = !/\.other/.test(code) && !/\bbody\b/.test(code);
+        // .card styles two elements here: the model is warned, in a comment.
+        request.aSharedRuleCarriesAWarning = /\/\* Shared: \.card styles 2 elements on this page/.test(code);
+        request.theParentIsNotSentWhileItsSwitchIsOff = !/where the element sits/.test(asked[0]?.context ?? '');
+        request.aReplyThatChangesNothingChangesNothing = engine.history.size === 0;
+        results.request = request;
+
+        progress('reply');
+        const reply = {};
+        const sizeBefore = engine.history.size;
+        edit = (code) => code
+          // The shared-rule comment survives in the reply: it must not be read as CSS.
+          .replace('title="First"', 'title="Second" aria-label="Greeting"')
+          .replace('class="card lead"', 'class="card featured"')
+          .replace('style="margin: 2px"', 'style="margin: 4px; color: rgb(0, 0, 255)"')
+          .replace('Hello <b>world</b>', 'Hi <b>there</b>')
+          .replace('padding: 6px;', 'padding: 8px;')
+          // The hover rule's colour is dropped: removed.
+          .replace(/(\.card:hover \{\n)\s*color: [^;]+;\n/, '$1')
+          // The ::before rule is left out entirely: its declarations are removed.
+          .replace(/\.card::before \{[^}]*\}\n/, '')
+          .replace('</style>', '@media (max-width: 4000px) {\n  #target b { font-weight: 800; }\n}\n</style>');
+        const outcome = await ask();
+        reply.theAttributeChanged = target.getAttribute('title') === 'Second' && target.getAttribute('aria-label') === 'Greeting';
+        reply.theClassesChanged = target.className === 'card featured';
+        reply.theInlineStylesChanged = /margin: 4px/.test(target.getAttribute('style') ?? '') && /color: rgb\(0, 0, 255\)/.test(target.getAttribute('style') ?? '');
+        reply.theContentsChanged = target.innerHTML === 'Hi <b>there</b>';
+        reply.theMediaRuleWasEditedInPlace = cardRule(true)?.style.getPropertyValue('padding') === '8px';
+        reply.theTopLevelRuleWasNot = cardRule(false)?.style.getPropertyValue('padding') === '10px';
+        const hover = Array.from(document.styleSheets[0].cssRules).find((r) => r.selectorText === '.card:hover');
+        reply.aDroppedDeclarationWasRemoved = hover && !hover.style.getPropertyValue('color');
+        const before = Array.from(document.styleSheets[0].cssRules).find((r) => r.selectorText === '.card::before');
+        reply.aRuleLeftOutHadItsDeclarationsRemoved = before && !before.style.getPropertyValue('content');
+        // Under its @media, in the editor's own sheet: the bold text is heavier at this width.
+        reply.aNewMediaRuleWasAdded = getComputedStyle(target.querySelector('b')).fontWeight === '800';
+        reply.oneUndoStep = engine.history.size === sizeBefore + 1;
+        // .card changed through the shared rule: the transcript says so.
+        reply.theSharedRuleIsFlagged = outcome?.warnings.some((w) => /\.card at @media \(max-width: 4000px\) changed — 2 elements/.test(w));
+        reply.theCommentWasNotReadAsCss = !(outcome?.entries ?? []).some((e) => /Shared/.test(e.text));
+        // One line per edit, each applied: attributes, classes, inline, contents, three rules, a new one.
+        reply.theTranscriptListsEachEdit = (outcome?.entries ?? []).length === 8
+          && outcome.entries.every((e) => e.outcome === 'done');
+        engine.undo(); await settle();
+        reply.undoPutsEverythingBack = target.getAttribute('title') === 'First' && target.className === 'card lead'
+          && target.innerHTML === 'Hello <b>world</b>' && target.getAttribute('style') === 'margin: 2px'
+          && cardRule(true)?.style.getPropertyValue('padding') === '6px'
+          && Boolean(hover?.style.getPropertyValue('color')) && Boolean(before?.style.getPropertyValue('content'));
+        results.reply = reply;
+
+        progress('boundary');
+        const boundary = {};
+        edit = (code) => code
+          .replace('title="First"', 'title="First" onclick="alert(1)"')
+          .replace('Hello <b>world</b>', 'Hello <b>world</b><script>window.__ran = 1</scr' + 'ipt>');
+        await ask();
+        boundary.noHandlerWasWritten = !target.hasAttribute('onclick');
+        boundary.noScriptWasWritten = !target.querySelector('script') && !window.__ran;
+        engine.undo(); await settle();
+        // Another tag: nothing to match, so nothing changes and the run says why.
+        edit = (code) => code.replace('<p id="target"', '<div id="target"').replace('</p>\n<style>', '</div>\n<style>');
+        const size = engine.history.size;
+        const wrong = await ask();
+        boundary.anotherTagChangesNothing = engine.history.size === size && target.tagName === 'P';
+        boundary.andSaysWhy = /did not come back as the <p>/.test(wrong?.failure ?? '');
+        // A rule for something outside the element is refused, by the broker, as before.
+        edit = (code) => code.replace('</style>', '.other { color: red; }\n</style>');
+        const outside = await ask();
+        boundary.aRuleReachingOutsideIsRefused = byId('row').querySelector('.other') &&
+          getComputedStyle(byId('row').querySelector('.other')).color === 'rgb(1, 2, 3)'
+          && (outside?.entries ?? []).some((e) => e.outcome === 'refused' && /outside/.test(e.text));
+        if (engine.history.canUndo && outside?.applied) engine.undo();
+        results.boundary = boundary;
+
+        progress('scope');
+        const scope = {};
+        engine.setAiContextScope('classes', false);
+        engine.setAiContextScope('rules', false);
+        edit = (code) => code;
+        await ask();
+        scope.withBothOffNoRuleIsSent = /<style>\n<\/style>$/.test(lastCode());
+        edit = (code) => code.replace('</style>', '.card { color: red; }\n</style>');
+        const off = await ask();
+        scope.aClassRuleAddedWhileOffIsRefused = (off?.entries ?? []).some((e) => e.outcome === 'refused')
+          && cardRule(false)?.style.getPropertyValue('color') === 'rgb(20, 20, 20)';
+        engine.setAiContextScope('parent', true);
+        edit = (code) => code;
+        await ask();
+        const context = asked[0]?.context ?? '';
+        scope.theParentIsSentForContext = /For context only/.test(context) && /<div class="row" id="row">/.test(context);
+        scope.withTheElementMarkedNotRepeated = /<!-- the element you are editing -->/.test(context)
+          && (context.match(/id="target"/g) ?? []).length === 1;
+        scope.andItsStyles = /\.row \{\n  display: flex;/.test(context);
+        engine.setAiContextScope('parent', false);
+        results.scope = scope;
+
+        progress('stop');
+        const stop = {};
+        allOn();
+        edit = (code) => code.replace('Hello', 'Bye');
+        let release;
+        hold = { waited: new Promise((r) => { release = r; }) };
+        const size2 = engine.history.size;
+        const pending = engine.promptAi('Change it.', target);
+        await HeoSettle.fixed(40); // the first piece has arrived, the rest is held
+        engine.stopAi();
+        release();
+        hold = null;
+        const stopped = await pending;
+        await settle();
+        stop.stoppingMidReplyAppliesNothing = engine.history.size === size2 && /^Hello/.test(target.textContent);
+        stop.andIsNotReportedAsAFailure = stopped?.failure === null && stopped?.aborted === true;
+        results.stop = stop;
+
+        progress('group');
+        const group = {};
+        edit = (code) => code.replace(/(<p id="\w+")/, '$1 data-done="yes"');
+        engine.selectMany([target, byId('twin')], target); await settle();
+        const sizeG = engine.history.size;
+        asked.length = 0;
+        await engine.promptAi('Mark it.');
+        await settle();
+        group.eachMemberGetsItsOwnCode = asked.length === 2 && /id="target"/.test(asked[0].context) && /id="twin"/.test(asked[1].context);
+        group.eachIsEdited = target.dataset.done === 'yes' && byId('twin').dataset.done === 'yes';
+        group.oneUndoStep = engine.history.size === sizeG + 1;
+        engine.undo(); await settle();
+        group.undone = !target.dataset.done && !byId('twin').dataset.done;
+        results.group = group;
+      } catch (e) {
+        errors.push('exception: ' + (e && (e.stack || e.message)));
+      }
+      const failed = Object.entries(results)
+        .filter(([, group]) => group && typeof group === 'object')
+        .filter(([, group]) => Object.values(group).some((value) => value === false))
+        .map(([name]) => name);
+      results.failed = failed;
+      results.ok = failed.length === 0 && errors.length === 0;
+      results.__errors = errors;
+      document.getElementById('out').textContent = 'RESULTS:' + JSON.stringify(results, null, 1) + ':END';
+    })();
+  </script>
+</body>
+
+</html>

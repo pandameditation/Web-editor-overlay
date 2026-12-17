@@ -86,19 +86,30 @@
         gate = { waited, release };
         return waited;
       };
+      let replies = 0;
       const api = mount({
         theme: 'dark', presets: false, detectScriptContent: false,
         aiTransport: (request) => {
           asked.push({ prompt: request.prompt, context: request.context });
           const held = gate?.waited ?? null;
+          /*
+           * The reply is the code it was sent, edited: a colour on the element's style attribute and
+           * a `.card` rule added to the style block. Sent in pieces, the way a stream arrives.
+           */
+          const code = /```html\n([\s\S]*?)\n```/.exec(request.context)?.[1] ?? '';
+          // A colour of its own per request: a reply that repeats what is there changes nothing.
+          replies += 1;
+          const edited = code
+            .replace(/^<(\w+)([^>]*?)( style="([^"]*)")?>/, (all, tag, attrs, _s, style) =>
+              `<${tag}${attrs} style="${(style ?? '').replace(/;?\s*color:[^;]*/, '') ? `${(style ?? '').replace(/;?\s*color:[^;]*/, '')}; ` : ''}color: rgb(20, 80, ${100 + replies})">`)
+            .replace(/<\/style>$/, '.card {\n  border-radius: 12px;\n}\n</style>');
+          const reply = '```html\n' + edited + '\n```';
           return (async function* () {
             if (held) await held;
             await wait(20);
-            yield { op: 'setStyles', declarations: { color: 'rgb(20, 80, 160)' } };
+            yield reply.slice(0, 40);
             await wait(20);
-            yield { op: 'upsertClass', name: 'card', declarations: { 'border-radius': '12px' } };
-            await wait(20);
-            yield { op: 'summary', text: 'Recoloured it and rounded the card.' };
+            yield reply.slice(40);
           })();
         },
       });
@@ -460,12 +471,13 @@
           // The prompt and the element context both reached the transport.
           transportWasCalled: asked.length === 1,
           carriedThePrompt: /make it blue/.test(asked[0]?.prompt ?? ''),
-          carriedTheElement: /"tag": ?"article"/.test(asked[0]?.context ?? ''),
+          carriedTheElement: /```html\n<article id="subject"/.test(asked[0]?.context ?? ''),
           // The page changed.
           styleLanded: /color/.test(subject.getAttribute('style') ?? ''),
           classLanded: engine.classes.get('card')?.declarations['border-radius'] === '12px',
           // The transcript shows the model's summary and the side effect as separate things.
-          showsTheSummary: /Recoloured it and rounded the card/.test(text),
+          // Each edit read off the reply, as a line of the transcript.
+          showsWhatItDid: /Set color on article/.test(text) && /Set border-radius on \.card/.test(text),
           flagsTheSharedClass: /\.card changed/.test(text),
           // And offers the single undo, because the whole run is one step.
           offersOneUndo: Array.from(menu()?.querySelectorAll('button') ?? []).some((one) =>
@@ -1048,7 +1060,7 @@
 
         asked.length = 0;
         await engine.promptAi('probe with the default scope');
-        const lean = JSON.parse(asked[0]?.context ?? '{}');
+        const lean = asked[0]?.context ?? '';
 
         // Turn the parent on through the chip, the way a user would.
         const parentChip = switches.find((one) => /parent/i.test(flat(one)));
@@ -1056,7 +1068,8 @@
         await frames();
         asked.length = 0;
         await engine.promptAi('probe with the parent included');
-        const wide = JSON.parse(asked[0]?.context ?? '{}');
+        const wide = asked[0]?.context ?? '';
+        const styleBlock = (context) => /<style>\n([\s\S]*?)<\/style>\n```/.exec(context)?.[1] ?? null;
 
         results.contextChipsChooseWhatIsSent = {
           labels,
@@ -1076,22 +1089,16 @@
           elementIsNotASwitch: chips().some(
             (one) => one.classList.contains('fixed') && one.getAttribute('role') !== 'switch',
           ),
-          // The default request withholds the surroundings, and says so.
-          leanWithheld: lean.withheld,
-          leanSendsNoParent: lean.parent === null,
-          leanSendsNoRules: Array.isArray(lean.rules) && lean.rules.length === 0,
-          // Class names still travel; what they declare does not.
-          leanKeepsClassNames: (lean.classes ?? []).length > 0,
-          leanWithholdsDeclarations: (lean.classes ?? []).every(
-            (one) => one.declarations === undefined,
-          ),
-          leanSaysWhatIsMissing: /Out of scope for this request/.test(asked[0]?.context ?? ''),
+          // The default request is the element's own code: no parent, and an empty style block.
+          leanSendsNoParent: !/For context only/.test(lean),
+          leanSendsNoRules: styleBlock(lean) === '',
+          // Class names still travel, in the markup; what they declare does not.
+          leanKeepsClassNames: /<article id="subject" class="card"/.test(lean),
+          leanWithholdsDeclarations: !/#subject \{/.test(lean),
           // Pressing the chip changes what actually goes out, which is the whole point.
           chipFlipped: parentChip?.getAttribute('aria-checked') === 'true',
-          wideWithheld: wide.withheld,
-          wideSendsTheParent: Boolean(wide.parent),
-          parentWasTheOnlyChange: Array.isArray(wide.withheld) &&
-            !wide.withheld.includes('parent') && wide.withheld.includes('rules'),
+          wideSendsTheParent: /For context only/.test(wide) && /<main id="main">/.test(wide),
+          parentWasTheOnlyChange: styleBlock(wide) === '',
         };
         const group = results.contextChipsChooseWhatIsSent;
         group.ok =
@@ -1105,7 +1112,6 @@
           group.leanSendsNoRules === true &&
           group.leanKeepsClassNames === true &&
           group.leanWithholdsDeclarations === true &&
-          group.leanSaysWhatIsMissing === true &&
           group.chipFlipped === true &&
           group.wideSendsTheParent === true &&
           group.parentWasTheOnlyChange === true;

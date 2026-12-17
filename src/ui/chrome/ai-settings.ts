@@ -1511,7 +1511,7 @@ export class HeoAiSettings extends HeoElement {
   }
 
   /**
-   * Ask the provider for one operation, and report what came back.
+   * Ask the provider for a one-word reply, and report what came back.
    *
    * A real request rather than a reachability probe. A host that answers and a model name that
    * does not exist is the most common misconfiguration by a distance, and a ping would call it

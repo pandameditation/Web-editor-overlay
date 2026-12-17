@@ -643,23 +643,24 @@ Put a key in `.env`, select an element, press the **AI** button beside it, and d
 the change. Providers are configured under **Settings** (the gear in the toolbar). There is no configuration step — [the plugin finds the key
 itself](#where-the-api-key-goes).
 
-The model does not touch the page. It returns a list of typed operations — set this text,
-set these styles, upsert this class — and each one is checked against the live page
-before anything is applied: that it is shaped correctly, that the provider is allowed
-to make that kind of change, and that its selector reaches the element you selected
-and nothing above it. What survives is applied as it streams in, so you watch it
-happen, and the whole run collapses into **one undo**.
+The model does not touch the page. It is sent the element's code — its markup, and a
+`<style>` block with the rules that style it, at every width and in every state — and
+returns the same code with the change made. The editor compares the reply with what it
+sent and turns each difference into an edit: an attribute, a class, an inline style, the
+element's contents, a declaration of one exact rule (the `:hover` one, the one inside
+`@media (max-width: 767px)`), or a new rule. Anything the reply leaves out is removed.
+Each edit is checked against the live page before it is applied — the sanitiser, the
+declaration checks, and that a new rule's selector reaches the element you selected and
+nothing outside it — and the whole run collapses into **one undo**. **Sent to the model**,
+under the run's transcript, shows the request exactly as it went.
 
-Three things it will not do, by construction. It cannot replace the selected node,
-because undo, provenance, anchors and saving all key on that node's identity. It
-cannot rewrite the parent's contents, because that deletes the element and its
-siblings. And it cannot reach the editor's own chrome — a selector matching an overlay
-node is refused, which `test/ai-scope.html` asserts rather than assumes.
-
-Three kinds of change are treated as needing your say-so, because they reach past the
-element you selected: editing a **class** other elements share, editing a **CSS rule**
-in a stylesheet, and styling the **parent**. Each is `always` or `ask` per provider,
-and an `ask` prompt offers "always allow this for this provider" so you grant it once.
+What it may see and change is chosen per request, with the switches under the prompt:
+**Classes** (rules on the element's own classes) and **CSS rules** (the other rules that
+style it) put those rules in the style block and make them editable; **Parent** adds the
+container and its styles as context only, never changed. A rule shared with other
+elements is marked as such for the model, and an edit to it is flagged in the transcript.
+It cannot reach the editor's own chrome — a selector matching an overlay node is refused,
+which `test/ai-scope.html` asserts rather than assumes.
 
 ### Where the API key goes
 

@@ -153,7 +153,8 @@
           aiTransport: (request) => {
             asked.push(request.context);
             return (async function* () {
-              yield { op: 'summary', text: 'Looked, changed nothing.' };
+              // The code back as it came: a reply that changes nothing.
+              yield request.context.split('\n\nOnly return')[0];
             })();
           },
         });
@@ -432,18 +433,18 @@
           await engine.promptAi('Look at this cell.');
           await wait(150);
           const context = asked.at(-1) ?? '';
-          // Parsed rather than pattern-matched: the claim is about which declarations the bundle
-          // lists, and a regex over the whole JSON would also match the markup it carries.
-          const bundle = context ? JSON.parse(context) : null;
-          const names = (bundle?.declared ?? []).map((one) => one.property);
+          // The code the model edits: the cell's own markup, its style attribute as authored.
+          const code = /```html\n([\s\S]*?)\n```/.exec(context)?.[1] ?? '';
+          const style = /<th id="th" style="([^"]*)"/.exec(code)?.[1] ?? '';
+          const names = style.split(';').map((one) => one.split(':')[0].trim()).filter(Boolean);
           results.contextBundle = {
-            wasBuilt: Boolean(bundle),
+            wasBuilt: Boolean(code),
             declared: names.join(','),
             describesTheShorthand: names.includes('padding'),
             // The model used to be told the element declared padding-top, -right, -bottom and
             // -left as well — four declarations that are nowhere in the file it would edit.
             doesNotInventTheSides: ['top', 'right', 'bottom', 'left'].every(
-              (side) => !names.includes(`padding-${side}`),
+              (side) => !code.includes(`padding-${side}`),
             ),
           };
           engine.undo();

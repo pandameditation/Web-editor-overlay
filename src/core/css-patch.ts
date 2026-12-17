@@ -541,6 +541,34 @@ function flatten(source: string): Map<string, FlatRule> {
   return rules;
 }
 
+/** One style rule of a stylesheet's text, with its at-rule context, values as written. */
+export interface FlatCssRule {
+  selector: string;
+  /** Enclosing at-rule preludes, outermost first. */
+  context: string[];
+  declarations: CssDeclaration[];
+}
+
+/**
+ * Every style rule in a stylesheet's text, in order, at-rule blocks flattened into context.
+ *
+ * The scanner `diffCSS` uses, for a caller that has to match rules to rules of its own: the AI
+ * reply, whose rules are matched to the live rules they were rendered from. Text rather than the
+ * CSSOM, so values come back as written (the CSSOM turns `#fff` into `rgb(255, 255, 255)`), and
+ * comments are skipped.
+ */
+export function flattenStyleRules(source: string): FlatCssRule[] {
+  return [...flatten(source).values()]
+    .sort((a, b) => a.order - b.order)
+    // A statement at-rule (`@import`) is recorded with no declarations and an at-rule name.
+    .filter((rule) => !rule.selector.startsWith('@'))
+    .map((rule) => ({
+      selector: rule.selector,
+      context: rule.context,
+      declarations: [...rule.declarations.values()],
+    }));
+}
+
 function propertyKey(property: string): string {
   return property.startsWith('--') ? property : property.toLowerCase();
 }

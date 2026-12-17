@@ -242,7 +242,8 @@
           aiTransport: (request) => {
             asked.push(request.context);
             return (async function* () {
-              yield { op: 'summary', text: 'Looked, changed nothing.' };
+              // The code back as it came: a reply that changes nothing.
+              yield request.context.split('\n\nOnly return')[0];
             })();
           },
         });
@@ -310,12 +311,14 @@
           model: 'm',
         });
         engine.ai.activate('styles-preview-probe');
+        // The rules switch on, so the request's style block carries the card's rules.
+        engine.setAiContextScope('rules', true);
+        engine.setAiContextScope('classes', true);
         await engine.promptAi('Look at this card.', target);
         await wait(100);
-        const bundle = asked.length ? JSON.parse(asked.at(-1)) : null;
-        // `declared` is `declaredMap` over `appliedRules`: which media rules it took is the question.
-        const declaredOf = (property) =>
-          bundle?.declared?.find((one) => one.property === property);
+        engine.setAiContextScope('rules', false);
+        engine.setAiContextScope('classes', false);
+        const sentCode = /```html\n([\s\S]*?)\n```/.exec(asked.at(-1) ?? '')?.[1] ?? '';
 
         // A rule location captured while previewing names the authored condition, never `not all`.
         engine.setDeclaration({ kind: 'live', rule: phoneCard }, 'margin', '0 0 9px');
@@ -360,10 +363,16 @@
           mediaQueriesEvaluateAtThePreviewWidth:
             at320.padding === '10px 12px' && at1024.padding === '20px 28px',
           evaluatorReportsThePreviewWidth: at320.evaluator === 320 && at1024.evaluator === 1024,
-          legacyReadersFollowThePreview:
-            declaredOf('padding')?.value === '20px 28px' &&
-            declaredOf('word-spacing')?.value === '4px' &&
-            declaredOf('word-spacing')?.from === 'section p',
+          /*
+           * The AI request shows every width, while previewing one: the model edits the styles, and
+           * a phone rule it is not shown is one it would contradict. The conditions are authored,
+           * never the preview's `not all`.
+           */
+          theAiRequestCarriesEveryWidth:
+            /@media \(max-width: 767px\) \{\n  \.card \{\n    padding: 10px 12px;/.test(sentCode) &&
+            /@media \(min-width: 768px\) \{\n  \.card \{\n    padding: 20px 28px;/.test(sentCode) &&
+            /@media \(min-width: 768px\) \{\n  section p \{\n    word-spacing: 4px;/.test(sentCode) &&
+            !sentCode.includes('not all'),
           frameFollowsTheDock:
             leftDocked !== leftUndocked &&
             leftDocked === frameDocked &&

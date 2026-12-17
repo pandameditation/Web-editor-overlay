@@ -856,9 +856,12 @@ export class HeoAiMenu extends HeoElement {
       const key = entry.key;
       const on = include[key];
       // One sentence, because there is one thing to say: it is either in scope or it is not.
-      const reach = on
-        ? ` On: described to the model, and it may change them.`
-        : ` Off: not described, and not changeable. Everything inside the element still is.`;
+      // The parent is context only: shown when on, never changed either way.
+      const reach = key === 'parent'
+        ? on ? ' On: shown to the model.' : ' Off: not shown.'
+        : on
+          ? ' On: in the style block, and the reply may change them.'
+          : ' Off: not sent, and not changeable. Everything inside the element still is.';
       return html`<button
           class=${`scope${on ? ' on' : ''}`}
           type="button"

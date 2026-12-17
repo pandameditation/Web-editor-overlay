@@ -41,7 +41,7 @@
       let engine = null;
       const aiTransport = async function* (request) {
         seen.push({ id: request.set.id, hadKey: engine.ai.ready(request.set) });
-        yield { op: 'summary', text: 'ready' };
+        yield 'ready';
       };
       const api = window.HtmlEditorOverlay.mount({ theme: 'dark', aiTransport });
       engine = api.engine;

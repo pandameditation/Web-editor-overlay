@@ -654,26 +654,30 @@ export class AiAgent {
   }
 
   /**
-   * The same request for each member of a multi-selection, as one run.
+   * One request per element, each reply read back into edits, all of it one run.
    *
-   * One exchange per member, in order, each with its own stream: the model is shown one element at
-   * a time, exactly as for a single selection, so what it may change and what the broker holds it
-   * to stay per element. Everything lands in one `AiRun`, so the group's changes are one transcript
-   * and one undo step, like every other group action.
+   * The editor's own path, for one element and for a multi-selection alike. Each element is asked
+   * in turn: its reply is collected whole (the edits are a comparison with what was sent, so there
+   * is nothing to apply until the code is complete), read into broker verdicts by `plan`, and
+   * offered to the run. Everything lands in one `AiRun`, so the changes are one transcript and one
+   * undo step, like every other group action.
    *
-   * A member an earlier one removed (a parent's text rewritten over it) is reported and passed
-   * over. A failure stops the run: a network error on the first member would only repeat on the
-   * rest, and each attempt costs a request.
+   * An element an earlier one removed (a parent's contents rewritten over it) is reported and
+   * passed over. A failure stops the run: a network error on the first element would only repeat
+   * on the rest, and each attempt costs a request. Stop ends it with nothing more applied; a reply
+   * cut off mid-way is not read, since a half-written element would read as one with most of its
+   * content removed.
    */
   async runEach(options: {
     elements: readonly HTMLElement[];
     prompt: string;
-    /** The stream for one member, asked for only when the run reaches it. */
-    operationsFor: (element: HTMLElement) => AsyncIterable<unknown>;
+    /** The reply for one element, asked for only when the run reaches it. */
+    replyFor: (element: HTMLElement) => AsyncIterable<string>;
+    /** The finished reply as broker verdicts. Throws, with a sentence, when it cannot be read. */
+    plan: (element: HTMLElement, reply: string) => BrokerVerdict[];
     host: SessionHost;
-    /** Whether a member can still be edited when the run reaches it. */
+    /** Whether an element can still be edited when the run reaches it. */
     editable: (element: HTMLElement) => boolean;
-    scope: AiContextScope;
   }): Promise<RunOutcome> {
     const [first] = options.elements;
     const run = new AiRun(first, options.prompt, options.host, options.elements);
@@ -686,14 +690,20 @@ export class AiAgent {
         continue;
       }
       run.focus(element);
+      let reply = '';
       try {
-        for await (const raw of options.operationsFor(element)) {
+        for await (const piece of options.replyFor(element)) {
           if (run.aborted) break;
-          await run.offer(this.review(raw, element, options.scope));
+          if (typeof piece === 'string') reply += piece;
+        }
+        if (run.aborted) break;
+        for (const verdict of options.plan(element, reply)) {
+          if (run.aborted) break;
+          await run.offer(verdict);
         }
       } catch (error) {
-        // Recorded, as in `run`, and the rest of the group is not asked.
-        run.fail(error);
+        // Stopping aborts the request, which throws here: that is the user's Stop, not a failure.
+        if (!run.aborted) run.fail(error);
         break;
       }
     }

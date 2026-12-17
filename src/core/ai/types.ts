@@ -111,22 +111,22 @@ export const AI_CONTEXT_LABELS: { key: keyof AiContextScope | 'element'; label: 
   {
     key: 'element',
     label: 'This element',
-    hint: 'Its text, markup, attributes and the styles it sets. Always sent.',
+    hint: 'Its markup, with its attributes and style attribute. Always sent, and always editable.',
   },
   {
     key: 'classes',
     label: 'Classes',
-    hint: 'The classes it wears and what each one declares. Send these when the change is about shared styling.',
+    hint: 'The rules on the classes it wears, at every width and in every state. Send these when the change is about shared styling.',
   },
   {
     key: 'rules',
     label: 'CSS rules',
-    hint: 'Stylesheet rules that match it. Send these when you need the model to know where a value comes from.',
+    hint: 'The other stylesheet rules that style it, at every width and in every state.',
   },
   {
     key: 'parent',
     label: 'Parent',
-    hint: 'The container, its layout, and what is limiting this element. Send it for alignment and spacing.',
+    hint: 'The container and its styles, as context for alignment and spacing. Never changed: select the parent to edit it.',
   },
 ];
 

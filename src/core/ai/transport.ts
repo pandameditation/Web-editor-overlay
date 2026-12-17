@@ -1,5 +1,5 @@
 /**
- * Turning a prompt into a stream of operations.
+ * Turning a request into the model's reply, as a stream of text.
  *
  * The only part of the AI subsystem that touches the network, kept behind one interface for two
  * reasons. It is the seam a fixture replaces to script an exact sequence of operations with no
@@ -7,12 +7,12 @@
  * the seam an embedder replaces to route through their own gateway, which is the honest answer
  * for anyone who wants the feature without any of the three key tiers.
  *
- * Everything downstream of here consumes `AsyncIterable<unknown>` — deliberately `unknown`,
- * because a transport has no business deciding whether an operation is well formed. That is the
- * broker's job, and a transport that pre-validated would be a second opinion about the boundary.
+ * Everything downstream of here consumes `AsyncIterable<string>`: pieces of the reply as they
+ * arrive. A transport has no business deciding what the reply means; `code.ts` reads it back into
+ * edits once it is complete, and the broker decides which of them land.
  */
 
-import { OperationStream, AI_SYSTEM_PROMPT } from './ops.js';
+import { AI_SYSTEM_PROMPT } from './code.js';
 import { keyVault } from './keys.js';
 import type { AiProviderSet } from './types.js';
 
@@ -21,19 +21,19 @@ export interface AiRequest {
   set: AiProviderSet;
   /** The user's words. */
   prompt: string;
-  /** The element context, already rendered. See `renderAiContext`. */
+  /** The element's code and what to return, already rendered. See `renderAiCodeContext`. */
   context: string;
   /** Aborted when the user presses Stop. */
   signal: AbortSignal;
 }
 
 /**
- * A transport: a request in, operations out.
+ * A transport: a request in, the reply's text out, piece by piece.
  *
  * Returns an async iterable rather than taking a callback so that `for await` in the run loop
  * reads as what it is, and so that abort propagates by the loop simply stopping.
  */
-export type AiTransport = (request: AiRequest) => AsyncIterable<unknown>;
+export type AiTransport = (request: AiRequest) => AsyncIterable<string>;
 
 /**
  * What one request put in front of the model, for the AI menu's "Sent to the model" view.
@@ -65,7 +65,7 @@ export function requestMessages(
 ): { system: string; user: string } {
   return {
     system: [AI_SYSTEM_PROMPT, set.systemPrompt?.trim()].filter(Boolean).join('\n\n'),
-    user: `${prompt.trim()}\n\nThe element:\n${context}`,
+    user: `Edit the code below to follow those instructions:\n${prompt.trim()}\n\n${context}`,
   };
 }
 
@@ -84,13 +84,13 @@ export interface ProxyEndpoint {
  * reader per provider is how the three of them would come to disagree about a truncated response.
  */
 export function createTransport(proxy: ProxyEndpoint | null): AiTransport {
-  return (request) => streamOperations(request, proxy);
+  return (request) => streamText(request, proxy);
 }
 
-async function* streamOperations(
+async function* streamText(
   request: AiRequest,
   proxy: ProxyEndpoint | null,
-): AsyncIterable<unknown> {
+): AsyncIterable<string> {
   const { set } = request;
 
   if (set.transport === 'proxy' && !proxy) {
@@ -142,32 +142,33 @@ async function* streamOperations(
   }
 
   /*
-   * One scanner for the whole response, fed decoded chunks.
+   * Server-sent events, buffered by line.
    *
-   * `OperationStream` buffers across chunk boundaries, which matters more than it sounds: a
-   * network read can split a JSON object anywhere, including inside a string, and a reader that
-   * parsed per chunk would drop roughly every long operation.
+   * A network read can split an event anywhere, including inside its JSON, so only whole lines
+   * are read and the remainder waits for the next chunk. Reading each chunk on its own dropped
+   * every event that straddled two reads, which on a long reply is a word here and there.
    */
-  const operations = new OperationStream();
   const decoder = new TextDecoder();
   const reader = response.body.getReader();
+  let pending = '';
   try {
     for (; ;) {
       const { done, value } = await reader.read();
       if (done) break;
-      for (const text of textOf(set, decoder.decode(value, { stream: true }))) {
-        for (const op of operations.push(text)) yield op;
-      }
+      pending += decoder.decode(value, { stream: true });
+      const cut = pending.lastIndexOf('\n');
+      if (cut === -1) continue;
+      const lines = pending.slice(0, cut);
+      pending = pending.slice(cut + 1);
+      for (const text of textOf(set, lines)) yield text;
     }
+    pending += decoder.decode();
+    if (pending.trim()) for (const text of textOf(set, pending)) yield text;
   } finally {
     // Releasing matters on abort: an unreleased reader holds the connection open, and a user who
     // pressed Stop expects the request to stop costing them money.
     reader.cancel().catch(() => { });
     reader.releaseLock();
-  }
-
-  if (operations.pending) {
-    throw new Error('The model stopped mid-reply, so the last change was left out.');
   }
 }
 
@@ -347,14 +348,14 @@ export async function testTransport(
   try {
     const stream = transport({
       set,
-      prompt: 'Reply with exactly {"op":"summary","text":"ready"} and nothing else.',
-      context: '{}',
+      prompt: 'Reply with the single word ready, and nothing else.',
+      context: '```html\n<p>ready</p>\n```',
       signal: controller.signal,
     });
-    for await (const op of stream) {
-      // One well-formed operation is the whole test: it proves the credential, the endpoint, the
-      // model and the reply shape all work together.
-      if (op && typeof op === 'object' && 'op' in op) return { ok: true };
+    for await (const text of stream) {
+      // Any text is the whole test: it proves the credential, the endpoint and the model work
+      // together, and that the reply arrives in a shape this editor reads.
+      if (typeof text === 'string' && text.trim()) return { ok: true };
     }
     return {
       ok: false,

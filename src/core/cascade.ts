@@ -1127,6 +1127,42 @@ export function stateRules(el: HTMLElement): AppliedRule[] {
   return legacyRules(el, true);
 }
 
+/** One rule reaching an element, wherever and whenever it applies. See `everyRuleReaching`. */
+export interface ReachingRule {
+  rule: CSSStyleRule;
+  /** The whole selector list, as the CSSOM reports it. */
+  selector: string;
+  /** The part of the list that reaches the element. */
+  matched: string;
+  /** `matched` with its state and pseudo-element peeled off: `.card`, `.promo .card`. */
+  family: string;
+  /** The state or pseudo-element it needs (`:hover`, `::before`), or empty. */
+  state: string;
+  /** Enclosing at-rule preludes, authored, outermost first. */
+  conditions: string[];
+}
+
+/**
+ * Every style rule whose subject is this element: in every `@media` whatever it evaluates to now,
+ * in every state, and through every pseudo-element, in cascade order (sheet, then position).
+ *
+ * The AI request's style block. `appliedRules` and `stateRules` answer "what applies now", which is
+ * the wrong question there: the model is editing the element's styles, and a phone rule it is not
+ * shown is a phone rule it will contradict.
+ */
+export function everyRuleReaching(el: HTMLElement): ReachingRule[] {
+  return [...walkRules(el)]
+    .sort((a, b) => a.order - b.order)
+    .map((entry) => ({
+      rule: entry.rule,
+      selector: entry.selector,
+      matched: entry.matched,
+      family: entry.family,
+      state: entry.state || '',
+      conditions: [...entry.conditions],
+    }));
+}
+
 /**
  * A rule's declarations, as they were authored.
  *

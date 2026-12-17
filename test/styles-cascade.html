@@ -211,7 +211,8 @@
           aiTransport: (request) => {
             asked.push(request.context);
             return (async function* () {
-              yield { op: 'summary', text: 'Looked, changed nothing.' };
+              // The code back as it came: a reply that changes nothing.
+              yield request.context.split('\n\nOnly return')[0];
             })();
           },
         });
@@ -358,15 +359,19 @@
           model: 'm',
         });
         engine.ai.activate('styles-cascade-probe');
+        // The rules switch on, so the request's style block carries the rules styling the card.
+        engine.setAiContextScope('rules', true);
         await engine.promptAi('Look at this card.', target);
         await wait(100);
-        // Parsed rather than pattern-matched: the markup the bundle carries also says #b91c1c.
-        const bundle = asked.length ? JSON.parse(asked.at(-1)) : null;
-        const declaredColor = bundle?.declared?.find((one) => one.property === 'color');
-        results.model.declaredMapKeepsTheImportantRule =
-          computedOf('color', declaredColor?.value ?? '') === indigo &&
-          declaredColor?.from === '.promo .card' &&
-          declaredColor?.own === false;
+        engine.setAiContextScope('rules', false);
+        /*
+         * The model is shown the rule that wins, importance and all: the element's own inline colour
+         * (#b91c1c, in its markup) loses to it, and a model not told so would "fix" the inline one.
+         */
+        const code = /```html\n([\s\S]*?)\n```/.exec(asked.at(-1) ?? '')?.[1] ?? '';
+        results.model.theStyleBlockKeepsTheImportantRule =
+          /\.promo \.card \{\n  color: #3730a3 !important;/.test(code) &&
+          /style="color: #b91c1c; font-size: 16px"/.test(code);
 
         /* ------------------------------------------------------------------ *
          * The panel: Cards and Applied, the name, the ladder, the strip, the field.

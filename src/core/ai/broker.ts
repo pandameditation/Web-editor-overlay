@@ -1,11 +1,10 @@
 /**
  * The boundary. Nothing a model says reaches the page except through here.
  *
- * The design premise is that a prompt is a request and this is a wall. The system prompt in
- * `ops.ts` tells the model what it may do, which is worth doing because a model that keeps
- * proposing refused work makes the feature look broken — but it is advice, and advice is not
- * a security property. Every operation is re-derived and re-checked here against the live
- * page and the active permission, and a refusal carries a sentence the user can read.
+ * The design premise is that a prompt is a request and this is a wall. The model returns edited
+ * code; `code.ts` turns the difference into edits, and every edit is re-derived and re-checked
+ * here against the live page and the active permission, and a refusal carries a sentence the user
+ * can read. The instructions the model was given are advice, and advice is not a security property.
  *
  * Validation only. This function touches nothing: it returns a plan, and `session.ts` applies
  * it. That split is what makes the boundary testable — a fixture can feed hostile operations
@@ -31,7 +30,7 @@ import { checkDeclaration } from '../declarations.js';
 import { isOverlayNode } from '../dom.js';
 import { safeCssValue, sanitizeFragmentReporting, type SanitizeReport } from '../sanitize.js';
 import { safeSelector } from '../selectors.js';
-import { OPERATION_SCOPE, type AiOperation, type AiOperationName } from './ops.js';
+import { OPERATION_SCOPE, type AiEdit, type AiOperationName, type SentRule } from './ops.js';
 import {
   AI_CONTEXT_LABELS,
   AI_SCOPE_LABELS,
@@ -58,7 +57,7 @@ export interface BrokerTarget {
 /** A validated operation, ready to apply, with everything the UI has to say about it. */
 export interface PlannedOperation {
   /** Normalised: names lower-cased, values trimmed, refused declarations already removed. */
-  op: AiOperation;
+  op: AiEdit;
   /** Which permission it needs. `none` for a summary. */
   scope: AiScopeClass | 'element' | 'none';
   /** One sentence naming what it will do, for the run log and the change record. */
@@ -223,7 +222,7 @@ function reviewStyles(
         ? { op: 'setParentStyles', declarations: checked.declarations }
         : { op: 'setStyles', declarations: checked.declarations },
       scope: parentOp ? 'parent' : 'element',
-      describe: `Set ${listOf(properties)} on ${el.tagName.toLowerCase()}`,
+      describe: describeDeclarations(checked.declarations, el.tagName.toLowerCase()),
       sideEffect: parentOp
         ? `${listOf(properties)} set on the parent <${el.tagName.toLowerCase()}> — every child moves with it.`
         : undefined,
@@ -355,20 +354,174 @@ function reviewUpsertRule(
   if ('reason' in checked) return { ok: false, reason: checked.reason };
 
   const matches = safeQuery(selector).length;
+  const media = String((raw as { media?: unknown }).media ?? '').trim();
+  const where = media ? `${selector} at @media ${media}` : selector;
   return {
     ok: true,
     plan: {
-      op: { op: 'upsertRule', selector, declarations: checked.declarations },
+      op: { op: 'upsertRule', selector, declarations: checked.declarations, ...(media ? { media } : {}) },
       scope: 'rules',
-      describe: `Set ${listOf(Object.keys(checked.declarations))} on ${selector}`,
+      describe: describeDeclarations(checked.declarations, where),
       sideEffect:
         matches > 1
           ? `${selector} changed — ${matches} elements on this page match it.`
           : `${selector} changed — a CSS rule, so anything matching it later picks this up.`,
-      liveRule: resolveLiveRule(selector),
+      // A media rule is a new rule in the editor's own sheet: the page's top-level rule with this
+      // selector is a different rule, and editing it would change every width.
+      liveRule: media ? null : resolveLiveRule(selector),
       rejected: checked.rejected.length ? checked.rejected : undefined,
     },
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Edits read off a reply                                                      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Attributes on the selected element, from the returned code.
+ *
+ * The returned element has already been through the sanitiser, so an `on*` handler or a
+ * `javascript:` URL is gone before it gets here; this refuses them anyway, by name, because the
+ * boundary is this file and not the order things happen to run in. The editor's own `data-heo-`
+ * bookkeeping was never sent, so its absence from the reply is not a removal.
+ */
+export function planAttributes(
+  el: HTMLElement,
+  values: Record<string, string | null>,
+): BrokerVerdict {
+  const kept: Record<string, string | null> = {};
+  const rejected: string[] = [];
+  for (const [raw, value] of Object.entries(values)) {
+    const name = raw.trim().toLowerCase();
+    if (!/^[a-z_:][a-z0-9_.:-]*$/.test(name)) {
+      rejected.push(`“${raw}” is not an attribute name, so it was left out.`);
+      continue;
+    }
+    if (name.startsWith('on')) {
+      rejected.push(`${name} was dropped: event handlers are never written.`);
+      continue;
+    }
+    if (name.startsWith('data-heo-') || name === 'class' || name === 'style' || name === 'contenteditable') {
+      continue;
+    }
+    kept[name] = value;
+  }
+  const names = Object.keys(kept);
+  if (!names.length) {
+    return { ok: false, reason: rejected[0] ?? 'That change to the attributes named none.' };
+  }
+  const set = names.filter((name) => kept[name] !== null);
+  const removed = names.filter((name) => kept[name] === null);
+  const tag = el.tagName.toLowerCase();
+  const parts: string[] = [];
+  if (set.length) parts.push(`set ${listOf(set)}`);
+  if (removed.length) parts.push(`remove ${listOf(removed)}`);
+  return {
+    ok: true,
+    plan: {
+      op: { op: 'setAttributes', values: kept },
+      scope: 'element',
+      describe: `On ${tag}, ${parts.join(' and ')}`,
+      rejected: rejected.length ? rejected : undefined,
+    },
+  };
+}
+
+/**
+ * A change to a rule that was in the request's style block.
+ *
+ * Permission first: the rule was only sent because its switch was on, but the verdict is about
+ * the switch now, not then. Then where it lives: a rule the editor generates (from Tokens, or a
+ * block's scoped CSS) or a constructed sheet has no place to write to, and says so. Then the
+ * declarations, through the same gates as everything else. An empty value removes a declaration.
+ */
+export function planRuleEdit(
+  sent: SentRule,
+  declarations: Record<string, string>,
+  scope: AiContextScope,
+): BrokerVerdict {
+  const where = sentRuleLabel(sent);
+  if (!scope[sent.scope]) {
+    return {
+      ok: false,
+      reason:
+        `${AI_SCOPE_LABELS[sent.scope]} are switched off for this request, so the change to ${where} ` +
+        `was not made. Turn on ${CHIP_LABELS[sent.scope]} beside the prompt and ask again.`,
+    };
+  }
+  if (sent.target.kind === 'readonly') {
+    return { ok: false, reason: `${where} cannot be edited here (${sent.target.reason}), so it was left as it was.` };
+  }
+  if (sent.target.kind === 'block') {
+    return { ok: false, reason: `${where} is a block's own CSS. Edit it in Blocks; it was left as it was.` };
+  }
+  const checked = vetDeclarations(declarations);
+  if ('reason' in checked) return { ok: false, reason: `${where}: ${checked.reason}` };
+  return {
+    ok: true,
+    plan: {
+      op: { op: 'editRule', rule: sent, declarations: checked.declarations },
+      scope: sent.scope,
+      describe: describeDeclarations(checked.declarations, where),
+      sideEffect:
+        sent.reach > 1
+          ? `${where} changed — ${sent.reach} elements on this page use it.`
+          : undefined,
+      rejected: checked.rejected.length ? checked.rejected : undefined,
+    },
+  };
+}
+
+/**
+ * A rule the reply added to the style block.
+ *
+ * At the top level or inside one `@media`, which is what the editor's own sheet can hold; any
+ * other at-rule is refused by name rather than written somewhere it would not apply. The
+ * selector then goes through `upsertRule`'s three questions, exactly as a plain-data one would.
+ */
+export function planNewRule(
+  selector: string,
+  context: readonly string[],
+  declarations: Record<string, string>,
+  target: BrokerTarget,
+  scope: AiContextScope,
+): BrokerVerdict {
+  let media: string | undefined;
+  if (context.length) {
+    const only = context.length === 1 ? /^@media\s+(.+)$/i.exec(context[0].trim()) : null;
+    if (!only) {
+      return {
+        ok: false,
+        reason: `The new rule for ${selector} sits inside ${context.join(' ')}, which the editor cannot add rules to, so it was not added.`,
+      };
+    }
+    media = only[1].trim();
+  }
+  /*
+   * A new top-level rule for one of the element's own classes is a class edit, and needs the
+   * Classes switch, not CSS rules: the reply wrote `.card { … }` because the element wears it.
+   */
+  const safe = safeSelector(selector);
+  if (!media && safe && fromElementClass(safe, target.element)) {
+    return reviewOperation({ op: 'upsertClass', name: safe.replace(/^\./, ''), declarations }, target, scope);
+  }
+  return reviewOperation({ op: 'upsertRule', selector, declarations, ...(media ? { media } : {}) }, target, scope);
+}
+
+/** How a sent rule is named in the transcript: its selector, and its condition when it has one. */
+export function sentRuleLabel(sent: SentRule): string {
+  const condition = sent.context.at(-1);
+  return condition ? `${sent.selector} at ${condition}` : sent.selector;
+}
+
+/** "Set a and b on x", "Remove c from x", or both, for one change to one target. */
+function describeDeclarations(declarations: Record<string, string>, where: string): string {
+  const set = Object.keys(declarations).filter((property) => declarations[property] !== '');
+  const removed = Object.keys(declarations).filter((property) => declarations[property] === '');
+  if (!removed.length) return `Set ${listOf(set)} on ${where}`;
+  if (!set.length) return `Remove ${listOf(removed)} from ${where}`;
+  return `Set ${listOf(set)} and remove ${listOf(removed)} on ${where}`;
 }
 
 /* -------------------------------------------------------------------------- */

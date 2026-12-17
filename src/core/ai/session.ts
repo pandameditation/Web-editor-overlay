@@ -1,10 +1,10 @@
 /**
- * One run of the agent: stream in, edits land live, one entry on the undo stack.
+ * One run of the agent: edits applied one by one, one entry on the undo stack.
  *
- * The shape is settled by three requirements that pull against each other. The user watches
- * the element change as the model talks, so edits cannot wait for the reply to finish. They can
- * abort at any moment, so a half-finished run has to be a coherent state. And one undo has to
- * take the whole thing back, so a run that changed six things cannot be six entries.
+ * The edits arrive as broker verdicts — read off the model's returned code by `code.ts`, or handed
+ * in directly through `runAiOperations`. Two requirements settle the shape. A run can stop between
+ * any two of them, so a half-finished run has to be a coherent state. And one undo has to take the
+ * whole thing back, so a run that changed six things cannot be six entries.
  *
  * The resolution is the pattern this codebase already uses twice — `endTextEdit` and
  * `#applyDrop` both mutate first and commit afterwards with `alreadyApplied`. Each operation is
@@ -35,6 +35,7 @@ import { upsertClassCommand, upsertRuleCommand, type CssRegistries } from '../cs
 import { nextChangeId, type Command, type History } from '../history.js';
 import {
   captureIdentity,
+  setAttributes,
   setClassList,
   setInnerHTML,
   setStyleProperties,
@@ -44,7 +45,7 @@ import { labelFor } from '../dom.js';
 import { describeRule } from '../sheets.js';
 import { splitCssPriority } from '../css-paste.js';
 import { noteRuleEdited } from '../viewport.js';
-import type { ChangeRecord } from '../types.js';
+import type { ChangeRecord, DesignClass, DesignRule } from '../types.js';
 import type { PlannedOperation } from './broker.js';
 import type { AiScopeClass } from './types.js';
 
@@ -391,7 +392,22 @@ export class AiRun {
           : upsertRuleCommand(this.#host, plan.op.selector, plan.op.declarations, {
             verb: 'Set',
             source: 'ai',
+            media: plan.op.media ?? null,
           });
+      case 'setAttributes': {
+        const command = setAttributes(el, plan.op.values, `Set attributes on ${labelFor(el)}`);
+        delete command.mergeKey;
+        delete command.subject;
+        return command;
+      }
+      case 'editRule': {
+        const { rule, declarations } = plan.op;
+        const target = rule.target;
+        if (target.kind === 'live') return this.#liveRuleCommand(target.rule, rule.selector, declarations);
+        if (target.kind === 'class') return this.#registryClassCommand(target.name, declarations);
+        if (target.kind === 'design-rule') return this.#registryRuleCommand(target.key, declarations);
+        return null;
+      }
       default:
         return null;
     }
@@ -485,6 +501,81 @@ export class AiRun {
     };
   }
 
+  /**
+   * Set and remove declarations of a class the editor owns, as one command.
+   *
+   * `upsertClassCommand` merges, so it cannot take a declaration out; a reply that drops one from
+   * the style block means it to go. The records match the ones the Styles panel writes for the
+   * same edits, so the save path and the change list read them the same way.
+   */
+  #registryClassCommand(name: string, declarations: Record<string, string>): Command | null {
+    const classes = this.#host.classes;
+    const existing = classes.get(name);
+    if (!existing) return null;
+    const previous: DesignClass = { ...existing, declarations: { ...existing.declarations } };
+    const next: DesignClass = { ...existing, declarations: applyDeclarations(existing.declarations, declarations) };
+    const records: ChangeRecord[] = Object.entries(declarations).map(([property, value]) => ({
+      id: nextChangeId(),
+      kind: 'token-class',
+      summary: value ? `Set ${property} to ${value} on .${name}` : `Remove ${property} from .${name}`,
+      target: `.${name}`,
+      before: previous.declarations[property],
+      after: value || undefined,
+      detail: { class: name, property, ...(value ? { value } : {}), source: 'ai' },
+      at: Date.now(),
+    }));
+    if (!records.length) return null;
+    return {
+      label: `Set CSS on .${name}`,
+      record: records[0],
+      extraRecords: records.slice(1),
+      apply: () => {
+        classes.upsert(next);
+      },
+      revert: () => {
+        classes.upsert(previous);
+      },
+    };
+  }
+
+  /** The same, for a rule the editor owns, by its registry key. */
+  #registryRuleCommand(key: string, declarations: Record<string, string>): Command | null {
+    const rules = this.#host.rules;
+    const existing = rules.get(key);
+    if (!existing) return null;
+    const previous: DesignRule = { ...existing, declarations: { ...existing.declarations } };
+    const next: DesignRule = { ...existing, declarations: applyDeclarations(existing.declarations, declarations) };
+    const where = existing.media ? `${existing.selector} at @media ${existing.media}` : existing.selector;
+    const records: ChangeRecord[] = Object.entries(declarations).map(([property, value]) => ({
+      id: nextChangeId(),
+      kind: 'token-rule',
+      summary: value ? `Set ${property} to ${value} on ${where}` : `Remove ${property} from ${where}`,
+      target: existing.selector,
+      before: previous.declarations[property],
+      after: value || undefined,
+      detail: {
+        selector: existing.selector,
+        property,
+        ...(value ? { value } : {}),
+        ...(existing.media ? { media: existing.media } : {}),
+        source: 'ai',
+      },
+      at: Date.now(),
+    }));
+    if (!records.length) return null;
+    return {
+      label: `Set CSS on ${where}`,
+      record: records[0],
+      extraRecords: records.slice(1),
+      apply: () => {
+        rules.upsert(next);
+      },
+      revert: () => {
+        rules.upsert(previous);
+      },
+    };
+  }
+
   /** The undo label, which is the user's own words back at them, trimmed to fit a tooltip. */
   #label(): string {
     const asked = this.prompt.trim().replace(/\s+/g, ' ');
@@ -530,6 +621,19 @@ export class AiRun {
     if (!applied) return 'Nothing was changed.';
     return `Made ${applied} change${applied === 1 ? '' : 's'}.`;
   }
+}
+
+/** A declaration map with these set, and the empty ones taken out. */
+function applyDeclarations(
+  current: Record<string, string>,
+  changes: Record<string, string>,
+): Record<string, string> {
+  const next = { ...current };
+  for (const [property, value] of Object.entries(changes)) {
+    if (value) next[property] = value;
+    else delete next[property];
+  }
+  return next;
 }
 
 /** The scope classes a finished run actually reached, for a caller that wants to report them. */

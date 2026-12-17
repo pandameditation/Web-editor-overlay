@@ -485,8 +485,9 @@ export interface MountOptions {
    * does, and none of `keys.ts` is involved. It is also how the fixtures script an exact
    * sequence of operations with no network and no timing.
    *
-   * A transport takes a prompt and the element context and yields operations. It has no say in
-   * what those operations may do — `broker.ts` decides that, against the active provider set's
+   * A transport takes the instructions and the element's code and yields the reply's text as it
+   * arrives. It has no say in what the reply may change — `code.ts` reads it back into edits and
+   * `broker.ts` decides which land, against the request's
    * scope — so a replacement transport widens no permission.
    */
   aiTransport?: AiTransport;

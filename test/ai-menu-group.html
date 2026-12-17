@@ -35,9 +35,9 @@
       try {
         const { mount } = await import('../dist/html-editor-overlay.js');
         /*
-         * A scripted provider. Each request recolours the element it was asked about, named by the
-         * id in its context, so a group run can be checked member by member. `failWith` makes the
-         * next request break the way a network error does.
+         * A scripted provider. Each reply is the code it was sent with a colour added to the
+         * element's style attribute, so a group run can be checked member by member. `failWith`
+         * makes the next request break the way a network error does.
          */
         const asked = [];
         let failWith = null;
@@ -46,11 +46,11 @@
           aiTransport: (request) => {
             asked.push({ prompt: request.prompt, context: request.context });
             const failure = failWith;
+            const code = /```html\n([\s\S]*?)\n```/.exec(request.context)?.[1] ?? '';
             return (async function* () {
               await HeoSettle.fixed(10); // a reply arrives later, never in the same task
               if (failure) throw new Error(failure);
-              yield { op: 'setStyles', declarations: { color: 'rgb(20, 80, 160)' } };
-              yield { op: 'summary', text: 'Recoloured it.' };
+              yield '```html\n' + code.replace(/^<p id="(\w+)"/, '<p id="$1" style="color: rgb(20, 80, 160)"') + '\n```';
             })();
           },
         });
@@ -149,7 +149,7 @@
         await settle();
         group.oneRequestPerMember = asked.length === 3;
         group.eachRequestWasAboutItsOwnMember = ['a', 'b', 'c']
-          .every((id, index) => (asked[index]?.context ?? '').includes(`"id": "${id}"`) || (asked[index]?.context ?? '').includes(`#${id}`));
+          .every((id, index) => (asked[index]?.context ?? '').includes(`<p id="${id}">`));
         group.everyMemberChanged = members.every((el) => /20, 80, 160/.test(el.getAttribute('style') ?? ''));
         // One step for the group, as every other group action is.
         group.oneUndoEntry = engine.history.size === sizeBefore + 1;
@@ -170,9 +170,9 @@
           && blocks().map((b) => b.dataset.target).join(',') === 'p#a,p#b,p#c';
         // Exactly what the transport was handed: the prompt, then the element's context.
         group.eachMessageIsWhatWasSent = blocks().length === 3 && blocks().every((b, index) =>
-          b.querySelectorAll('pre.sent-text')[1]?.textContent === `make it blue\n\nThe element:\n${asked[index]?.context}`);
+          b.querySelectorAll('pre.sent-text')[1]?.textContent === `Edit the code below to follow those instructions:\nmake it blue\n\n${asked[index]?.context}`);
         group.andTheSystemPromptIsShown = blocks().every((b) =>
-          (b.querySelectorAll('pre.sent-text')[0]?.textContent ?? '').length > 200);
+          /Reply with the edited code only/.test(b.querySelectorAll('pre.sent-text')[0]?.textContent ?? ''));
         // This page supplies its own transport, and the view says what that means.
         group.itSaysACustomTransportWasUsed = /its own transport/.test(flat(blocks()[0]));
         group.eachBlockCanBeCopied = blocks().every((b) => /Copy/.test(flat(b.querySelector('.request-head button'))));
