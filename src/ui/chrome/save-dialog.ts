@@ -1709,14 +1709,30 @@ export class HeoSaveDialog extends HeoElement {
         ${this.#renderDesignSystem({ destination: false })}
         ${this.#renderPackaging(offerArchive)} ${this.#renderNaming(shape)}
 
+        <!-- The fix comes first: picking the original file is what keeps the copy clean. -->
+        ${bundlePlan && !bundlePlan.patched
+        ? html`<div class="access">
+              <p>
+                To preserve more data, pick the HTML file this page was opened from, so the
+                export patches it instead.
+              </p>
+              <button
+                class="btn sm"
+                type="button"
+                title="Pick the HTML file this page was opened from"
+                @click=${() => void this.editor.exportFromPickedFile()}
+              >
+                ${icon('upload', 12)} Use the original file
+              </button>
+            </div>`
+        : nothing}
         ${limit
         ? html`<div class="access blocked">
               <span class="g">${icon('alert', 12)}</span>
               <p>
-                ${limit}
-                ${this.canPickFolder
-            ? 'Connect the page’s folder to include them.'
-            : 'Serve the page over http to include them.'}
+                On a local HTML page without a connected folder, linked assets, JS and CSS
+                files cannot be embedded. Connect the folder, or serve the page through the
+                Vite plugin or any static server, to include them.
               </p>
               ${this.canPickFolder
             ? html`<button
@@ -1730,26 +1746,6 @@ export class HeoSaveDialog extends HeoElement {
                     ${icon('folder', 12)} Connect folder
                   </button>`
             : nothing}
-            </div>`
-        : nothing}
-        ${bundlePlan && !bundlePlan.patched
-        ? html`<div class="access blocked">
-              <span class="g">${icon('alert', 12)}</span>
-              <p>
-                The original file can’t be read, so the copy is rebuilt from the live page.
-                Anything the page’s scripts added (menus, counters, classes) is saved into it
-                and may appear twice when it opens${bundlePlan.why[0]
-            ? html` (${bundlePlan.why[0]})`
-            : ''}. Pick the original file to save a clean copy.
-              </p>
-              <button
-                class="btn sm"
-                type="button"
-                title="Pick the HTML file this page was opened from, so the copy is made from it"
-                @click=${() => void this.editor.exportFromPickedFile()}
-              >
-                ${icon('upload', 12)} Use the original file
-              </button>
             </div>`
         : nothing}
 

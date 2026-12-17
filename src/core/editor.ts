@@ -244,6 +244,8 @@ import {
   connectDirectory,
   connectServer,
   hostAvailability,
+  openPickerAvailable,
+  pickHtmlFile,
   pickSaveTarget,
   restoreDirectory,
   savePickerAvailable,
@@ -12364,7 +12366,9 @@ export class EditorEngine {
    * instead. A file the user chooses in a dialog arrives with none of that in the way.
    */
   async exportFromPickedFile(): Promise<void> {
-    const picked = await pickTextFile('text/html,.html,.htm');
+    const picked = openPickerAvailable()
+      ? await pickHtmlFile(await this.#pageFolderHandle())
+      : await pickTextFile('text/html,.html,.htm');
     if (picked === null) return;
     await this.useOriginalFile(picked);
   }

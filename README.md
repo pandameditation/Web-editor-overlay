@@ -190,8 +190,14 @@ For a page you cannot add a script to. Put this in a bookmark's URL field, repla
 the host with wherever you serve the bundle, then click it on any page:
 
 ```js
-javascript:(()=>{const g=window.HtmlEditorOverlay;if(g&&g.getInstance()){g.getInstance().toggleEditing();return}const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/pandameditation/Web-editor-overlay@cdn/html-editor-overlay.iife.js';s.dataset.heo='edit';s.dataset.heoInjected='';document.head.append(s)})()
+javascript:(()=>{const g=window.HtmlEditorOverlay;if(g&&g.getInstance()){g.getInstance().toggleEditing();return}const load=r=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/pandameditation/Web-editor-overlay@'+r+'/html-editor-overlay.iife.js';s.dataset.heo='edit';s.dataset.heoInjected='';document.head.append(s)};fetch('https://api.github.com/repos/pandameditation/Web-editor-overlay/commits/cdn',{headers:{Accept:'application/vnd.github.sha'}}).then(r=>r.ok?r.text():'cdn').then(load,()=>load('cdn'))})()
 ```
+
+It asks GitHub for the latest commit on the `cdn` branch and loads that exact build. Loading
+`@cdn` directly is not reliable after a publish: jsDelivr keeps resolving the branch to the
+old commit for up to 12 hours, and tells browsers to cache the file for a week. A commit URL
+never changes, so neither cache can serve a stale one. If GitHub cannot be reached (rate
+limit, a page's CSP), it falls back to `@cdn`.
 
 It is the same mechanism as path 1 — it writes `data-heo="edit"` onto a script tag
 it injects — with one addition: clicking it again toggles edit mode instead of

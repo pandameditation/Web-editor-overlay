@@ -725,6 +725,42 @@ export async function pickSaveTarget(
   }
 }
 
+/**
+ * Ask for the page's own HTML file, and read it.
+ *
+ * Shares the save picker's `id`, so Chrome and Edge remember one folder for both: picking
+ * the original here makes the "Save as" dialog open in that same folder, next to it. The
+ * picker opens in the page's folder inside a connected project when there is one. No
+ * browser lets a page open a picker at a `file://` path from the address bar, so otherwise
+ * it opens where that id last was. Browsers without the API get a plain file input, whose
+ * starting folder is the operating system's choice.
+ */
+export async function pickHtmlFile(startIn?: FileSystemDirectoryHandle | null): Promise<string | null> {
+  const picker = window as unknown as {
+    showOpenFilePicker?(options?: {
+      id?: string;
+      startIn?: string | FileSystemHandle;
+      types?: Array<{ description?: string; accept: Record<string, string[]> }>;
+    }): Promise<FileSystemFileHandle[]>;
+  };
+  if (typeof picker.showOpenFilePicker !== 'function') return null;
+  try {
+    const [handle] = await picker.showOpenFilePicker({
+      id: 'heo-export',
+      ...(startIn ? { startIn } : {}),
+      types: [{ description: 'HTML page', accept: { 'text/html': ['.html', '.htm'] } }],
+    });
+    return handle ? await (await handle.getFile()).text() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when this browser has the File System Access open picker. */
+export function openPickerAvailable(): boolean {
+  return typeof (window as unknown as { showOpenFilePicker?: unknown }).showOpenFilePicker === 'function';
+}
+
 /** Write bytes to a handle the user chose, replacing whatever was there. */
 export async function writeSaveTarget(handle: FileSystemFileHandle, blob: Blob): Promise<void> {
   const writable = await handle.createWritable();
