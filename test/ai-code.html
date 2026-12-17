@@ -173,37 +173,96 @@
           .replace(/\.card::before \{[^}]*\}\n/, '')
           .replace('</style>', '@media (max-width: 4000px) {\n  #target b { font-weight: 800; }\n}\n</style>');
         const outcome = await ask();
+        const hover = Array.from(document.styleSheets[0].cssRules).find((r) => r.selectorText === '.card:hover');
+        const before = Array.from(document.styleSheets[0].cssRules).find((r) => r.selectorText === '.card::before');
+        // What reaches this element alone is written by the run.
         reply.theAttributeChanged = target.getAttribute('title') === 'Second' && target.getAttribute('aria-label') === 'Greeting';
         reply.theClassesChanged = target.className === 'card featured';
-        reply.theInlineStylesChanged = /margin: 4px/.test(target.getAttribute('style') ?? '') && /color: rgb\(0, 0, 255\)/.test(target.getAttribute('style') ?? '');
+        reply.anInlineUpdateStaysInline = /margin: 4px/.test(target.getAttribute('style') ?? '');
         reply.theContentsChanged = target.innerHTML === 'Hi <b>there</b>';
-        reply.theMediaRuleWasEditedInPlace = cardRule(true)?.style.getPropertyValue('padding') === '8px';
+        // Under its @media, in the editor's own sheet: the bold text is heavier at this width.
+        reply.aNewMediaRuleWasAdded = getComputedStyle(target.querySelector('b')).fontWeight === '800';
+        reply.oneUndoStep = engine.history.size === sizeBefore + 1;
+        reply.theCommentWasNotReadAsCss = !(outcome?.entries ?? []).some((e) => /Shared/.test(e.text));
         /*
-         * And the Styles panel reads it there. The edit used to reach the CSSOM only, so the page
-         * showed it while the cascade said nothing declared it and called it the browser's default.
+         * What would reach .card's other element is held, unwritten: the colour (.card declares it,
+         * so an update goes there, even though the model wrote it inline), the padding at the
+         * breakpoint, the hover colour and the ::before content the reply took out.
          */
+        const held = () => engine.store.value.aiReview;
+        reply.sharedChangesAreHeld = held().map((one) => `${one.change.property}${one.change.state}`).sort().join(',')
+          === 'color,color:hover,content::before,padding';
+        reply.andNotWritten = !/color/.test(target.getAttribute('style') ?? '')
+          && cardRule(true)?.style.getPropertyValue('padding') === '6px'
+          && Boolean(hover?.style.getPropertyValue('color')) && Boolean(before?.style.getPropertyValue('content'));
+        reply.theTranscriptSaysSo = (outcome?.warnings ?? []).some((w) => /4 style changes would change elements besides this one/.test(w));
+        // The menu draws them, each with the cascade ladder, the shared place picked.
+        // Selected and opened as the user would; selecting clears a run's account, so it is put back.
+        const keptReview = held();
+        engine.select(target); await settle();
+        engine.setAiMenu(true); await settle();
+        const menu = () => document.querySelector('html-editor-overlay > heo-overlay').shadowRoot.querySelector('heo-ai-menu')?.shadowRoot;
+        engine.store.patch({ aiOutcome: outcome, aiReview: keptReview });
+        await settle();
+        const items = () => Array.from(menu()?.querySelectorAll('.review .pending') ?? []);
+        const paddingItem = () => items().find((one) => one.dataset.property === 'padding');
+        reply.theMenuListsEachHeldChange = items().length === 4;
+        reply.eachWithTheCascadeLadder = items().every((one) => one.querySelector('.ladder [role="radio"]'));
+        reply.thePickedPlaceIsTheSharedRule = /\.card/.test(paddingItem()?.querySelector('[role="radio"][aria-checked="true"]')?.textContent ?? '')
+          && /changes 2 elements/.test(paddingItem()?.querySelector('.res')?.textContent ?? '');
+        // Applying at the shared place asks first; cancelling keeps it waiting.
+        paddingItem()?.querySelector('[data-apply]')?.click(); await settle();
+        reply.aSharedPlaceAsksFirst = /for 2 elements/.test(engine.store.value.confirm?.title ?? '');
+        engine.cancelConfirm(); await settle();
+        reply.declinedItStillWaits = Boolean(paddingItem()) && cardRule(true)?.style.getPropertyValue('padding') === '6px';
+        paddingItem()?.querySelector('[data-apply]')?.click(); await settle();
+        engine.resolveConfirm(); await settle();
+        reply.confirmedItIsWrittenThere = cardRule(true)?.style.getPropertyValue('padding') === '8px' && !paddingItem();
+        // And the Styles panel reads it there (the AI's rule edits used to reach the CSSOM only).
         const paddingNow = engine.elementModel(target).cascade('padding').applying[0];
         reply.theCascadeListsTheEditedRule = paddingNow?.value === '8px'
           && paddingNow.source.kind === 'rule' && paddingNow.source.entry.media === '(max-width: 4000px)';
         reply.theTopLevelRuleWasNot = cardRule(false)?.style.getPropertyValue('padding') === '10px';
-        const hover = Array.from(document.styleSheets[0].cssRules).find((r) => r.selectorText === '.card:hover');
-        reply.aDroppedDeclarationWasRemoved = hover && !hover.style.getPropertyValue('color');
-        const before = Array.from(document.styleSheets[0].cssRules).find((r) => r.selectorText === '.card::before');
-        reply.aRuleLeftOutHadItsDeclarationsRemoved = before && !before.style.getPropertyValue('content');
-        // Under its @media, in the editor's own sheet: the bold text is heavier at this width.
-        reply.aNewMediaRuleWasAdded = getComputedStyle(target.querySelector('b')).fontWeight === '800';
-        reply.oneUndoStep = engine.history.size === sizeBefore + 1;
-        // .card changed through the shared rule: the transcript says so.
-        reply.theSharedRuleIsFlagged = outcome?.warnings.some((w) => /\.card at @media \(max-width: 4000px\) changed — 2 elements/.test(w));
-        reply.theCommentWasNotReadAsCss = !(outcome?.entries ?? []).some((e) => /Shared/.test(e.text));
-        // One line per edit, each applied: attributes, classes, inline, contents, three rules, a new one.
-        reply.theTranscriptListsEachEdit = (outcome?.entries ?? []).length === 8
-          && outcome.entries.every((e) => e.outcome === 'done');
-        engine.undo(); await settle();
+        // Another place for the colour: inline, this element only, no question asked.
+        const colorItem = () => items().find((one) => one.dataset.property === 'color' && !/hover/.test(one.textContent));
+        Array.from(colorItem()?.querySelectorAll('[role="radio"]') ?? []).find((r) => /inline/.test(r.textContent))?.click();
+        await settle();
+        colorItem()?.querySelector('[data-apply]')?.click(); await settle();
+        reply.anotherPlaceCanBePicked = !engine.store.value.confirm && /color: rgb\(0, 0, 255\)/.test(target.getAttribute('style') ?? '')
+          && cardRule(false)?.style.getPropertyValue('color') === 'rgb(20, 20, 20)';
+        for (const one of [...items()]) one.querySelector('[data-skip]')?.click();
+        await settle();
+        reply.skippingDropsThem = held().length === 0 && Boolean(hover?.style.getPropertyValue('color'));
+        engine.setAiMenu(false); await settle();
+        engine.undo(); engine.undo(); engine.undo(); await settle();
         reply.undoPutsEverythingBack = target.getAttribute('title') === 'First' && target.className === 'card lead'
           && target.innerHTML === 'Hello <b>world</b>' && target.getAttribute('style') === 'margin: 2px'
-          && cardRule(true)?.style.getPropertyValue('padding') === '6px'
-          && Boolean(hover?.style.getPropertyValue('color')) && Boolean(before?.style.getPropertyValue('content'));
+          && cardRule(true)?.style.getPropertyValue('padding') === '6px';
+
+        progress('placing');
+        const placing = {};
+        // A new property at a breakpoint goes to the element's own class (.lead styles it alone).
+        edit = (code) => code.replace('</style>', '@media (max-width: 4000px) {\n  #target { letter-spacing: 2px; }\n}\n</style>');
+        await ask();
+        placing.aBreakpointValueGoesToItsOwnClass = getComputedStyle(target).letterSpacing === '2px'
+          && !/letter-spacing/.test(target.getAttribute('style') ?? '')
+          && Array.from(document.querySelectorAll('style')).some((one) => /\.lead/.test(one.textContent) && /letter-spacing: 2px/.test(one.textContent));
+        engine.undo(); await settle();
+        // A new property with no condition goes inline, wherever the model wrote it.
+        edit = (code) => code.replace(/(\n\.card \{\n)/, '$1  outline: 1px solid red;\n');
+        await ask();
+        placing.aNewPropertyGoesInline = /outline: 1px solid red/.test(target.getAttribute('style') ?? '')
+          && !cardRule(false)?.style.getPropertyValue('outline');
+        engine.undo(); await settle();
+        // A class the reply adds and defines is written as that class: the element wears it, styled.
+        edit = (code) => code.replace('class="card lead"', 'class="card lead frosted"')
+          .replace('</style>', '.frosted { backdrop-filter: blur(4px); }\n</style>');
+        const frosted = await ask();
+        placing.aNewClassOfItsOwnIsWritten = target.classList.contains('frosted')
+          && getComputedStyle(target).backdropFilter === 'blur(4px)'
+          && (frosted?.entries ?? []).every((e) => e.outcome === 'done');
+        engine.undo(); await settle();
+        results.placing = placing;
         results.reply = reply;
 
         progress('boundary');
@@ -239,8 +298,10 @@
         scope.withBothOffNoRuleIsSent = /<style>\n<\/style>$/.test(lastCode());
         edit = (code) => code.replace('</style>', '.card { color: red; }\n</style>');
         const off = await ask();
-        scope.aClassRuleAddedWhileOffIsRefused = (off?.entries ?? []).some((e) => e.outcome === 'refused')
-          && cardRule(false)?.style.getPropertyValue('color') === 'rgb(20, 20, 20)';
+        // With Classes off .card is not this request's to change: the colour is the element's own.
+        scope.aClassRuleAddedWhileOffLeavesTheClass = cardRule(false)?.style.getPropertyValue('color') === 'rgb(20, 20, 20)'
+          && /color: red/.test(target.getAttribute('style') ?? '');
+        if (off?.applied) { engine.undo(); await settle(); }
         engine.setAiContextScope('parent', true);
         edit = (code) => code;
         await ask();

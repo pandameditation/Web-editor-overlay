@@ -31,6 +31,7 @@ import { isOverlayNode } from '../dom.js';
 import { safeCssValue, sanitizeFragmentReporting, type SanitizeReport } from '../sanitize.js';
 import { safeSelector } from '../selectors.js';
 import { OPERATION_SCOPE, type AiEdit, type AiOperationName, type SentRule } from './ops.js';
+import type { AddDestination } from '../save-plan.js';
 import {
   AI_CONTEXT_LABELS,
   AI_SCOPE_LABELS,
@@ -507,6 +508,41 @@ export function planNewRule(
     return reviewOperation({ op: 'upsertClass', name: safe.replace(/^\./, ''), declarations }, target, scope);
   }
   return reviewOperation({ op: 'upsertRule', selector, declarations, ...(media ? { media } : {}) }, target, scope);
+}
+
+/**
+ * One declaration of the element, at the place `route.ts` chose. The place is the editor's choice,
+ * so there is no reach to check; the value still goes through the declaration checks.
+ */
+export function planStyleWrite(
+  dest: AddDestination,
+  property: string,
+  value: string,
+  where: string,
+  scope: 'element' | AiScopeClass,
+  reach: number,
+): BrokerVerdict {
+  const remove = !value.trim();
+  let written = value;
+  let rejected: string[] = [];
+  let name = property;
+  if (!remove) {
+    const checked = vetDeclarations({ [property]: value });
+    if ('reason' in checked) return { ok: false, reason: `${where}: ${checked.reason}` };
+    [name] = Object.keys(checked.declarations);
+    written = checked.declarations[name];
+    rejected = checked.rejected;
+  }
+  return {
+    ok: true,
+    plan: {
+      op: { op: 'writeStyle', dest, property: name, value: written, remove, where },
+      scope,
+      describe: remove ? `Remove ${name} from ${where}` : `Set ${name} ${where === 'inline' ? 'inline' : `on ${where}`}`,
+      sideEffect: reach > 1 ? `${where} changed — ${reach} elements on this page use it.` : undefined,
+      rejected: rejected.length ? rejected : undefined,
+    },
+  };
 }
 
 /** How a sent rule is named in the transcript: its selector, and its condition when it has one. */

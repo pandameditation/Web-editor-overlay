@@ -285,7 +285,8 @@ import { modalOpen } from './modal.js';
 import { collectScriptSources, fetchScriptSource } from './scripts.js';
 import { AiAgent } from './ai/agent.js';
 import { buildAiCode, planAiReply, renderAiCodeContext, type AiCodeRequest } from './ai/code.js';
-import type { BrokerVerdict } from './ai/broker.js';
+import { planStyleWrite, type BrokerVerdict } from './ai/broker.js';
+import { aiPlaces, placeName, type AiStyleChange } from './ai/route.js';
 import { keyVault } from './ai/keys.js';
 import type { RunOutcome } from './ai/session.js';
 import { createTransport, requestMessages, type AiSentRequest, type AiTransport } from './ai/transport.js';
@@ -671,6 +672,13 @@ export type Extraction = ClassExtraction | BlockExtraction;
  * on the ninety-nine times the user meant it. It is for the cases where the cost of being
  * wrong is high enough that the user should look at the number first.
  */
+/** A style change from an AI run, held for review because it would reach other elements. */
+export interface AiReviewItem {
+  id: string;
+  element: HTMLElement;
+  change: AiStyleChange;
+}
+
 export interface ConfirmRequest {
   title: string;
   /** The consequence, in a sentence. */
@@ -929,6 +937,12 @@ export interface EditorState {
    * waiting for a reply, and forgotten with the transcript.
    */
   aiRequests: readonly AiSentRequest[];
+  /**
+   * Style changes from the last run that would reach a place other elements use, held for the AI
+   * menu's review rather than written: each is written once a place is picked, and a shared one
+   * asks first. Forgotten with the transcript.
+   */
+  aiReview: readonly AiReviewItem[];
   /** True while a request is in flight, so the menu can offer Stop instead of Send. */
   aiBusy: boolean;
   /**
@@ -1540,6 +1554,7 @@ export class EditorEngine {
       settingsCategory: 'general',
       aiOutcome: null,
       aiRequests: [],
+      aiReview: [],
       aiBusy: false,
       aiContextScope: { ...DEFAULT_AI_CONTEXT_SCOPE },
       htmlPaste: null,
@@ -2297,6 +2312,7 @@ export class EditorEngine {
       aiMenuAnchor: null,
       aiOutcome: null,
       aiRequests: [],
+      aiReview: [],
       ...(primaryChanged ? { revision: current.revision + 1 } : {}),
     });
     this.#observeSelection(next ? ordered : []);
@@ -5453,14 +5469,21 @@ export class EditorEngine {
     };
     // Cleared before the run rather than after: the previous run's account of itself is not an
     // account of this one, and leaving it up while the new one streams reads as its result.
-    this.store.patch({ aiBusy: true, aiOutcome: null, aiRequests: [] });
+    this.store.patch({ aiBusy: true, aiOutcome: null, aiRequests: [], aiReview: [] });
+    const review: AiReviewItem[] = [];
     try {
       const outcome = await this.#runAiEach(editable, asked, send, (one, reply) => {
         const request = requests.get(one);
         if (!request) throw new Error('The request for this element was lost, so nothing was changed.');
-        return planAiReply(request, reply, scope);
+        const { verdicts, styles } = planAiReply(request, reply, scope);
+        return [...verdicts, ...this.#routeAiStyles(one, styles, scope, review)];
       });
-      this.store.patch({ aiOutcome: outcome });
+      if (outcome && review.length) {
+        outcome.warnings.push(
+          `${review.length} style change${review.length === 1 ? '' : 's'} would change elements besides this one, so ${review.length === 1 ? 'it waits' : 'they wait'} below for you to pick where ${review.length === 1 ? 'it goes' : 'they go'}.`,
+        );
+      }
+      this.store.patch({ aiOutcome: outcome, aiReview: review });
       if (outcome) this.#announceAiOutcome(outcome);
       return outcome;
     } finally {
@@ -5528,7 +5551,7 @@ export class EditorEngine {
       aiMenuOpen: open,
       aiMenuAnchor: open ? (anchor ?? null) : null,
       quickMenuOpen: false,
-      ...(open ? {} : { aiOutcome: null, aiRequests: [], aiSettingsOpen: false }),
+      ...(open ? {} : { aiOutcome: null, aiRequests: [], aiReview: [], aiSettingsOpen: false }),
     });
   }
 
@@ -5625,6 +5648,131 @@ export class EditorEngine {
     return outcome;
   }
 
+  /**
+   * The reply's style changes, placed as the Styles panel places them (`route.ts`): those reaching
+   * this element alone become edits of the run, and those that would reach a shared place go to
+   * `review`, unwritten.
+   */
+  #routeAiStyles(
+    element: HTMLElement,
+    styles: readonly AiStyleChange[],
+    scope: AiContextScope,
+    review: AiReviewItem[],
+  ): BrokerVerdict[] {
+    const model = this.elementModel(element);
+    const out: BrokerVerdict[] = [];
+    for (const change of styles) {
+      const { picked } = aiPlaces(model, element, change, scope, this.#placeOptions);
+      if (!picked) {
+        out.push({
+          ok: false,
+          reason: change.value
+            ? `${change.property}: nothing this request may write to can hold it, so it was not set.`
+            : `${change.property} was not removed: the place it was in cannot be edited here.`,
+        });
+        continue;
+      }
+      if (picked.reach > 1) {
+        review.push({ id: `ai-style-${(this.#reviewSeq += 1)}`, element, change });
+        continue;
+      }
+      out.push(planStyleWrite(picked.dest, change.property, change.value, placeName(picked), 'element', picked.reach));
+    }
+    return out;
+  }
+
+  #reviewSeq = 0;
+  readonly #placeOptions = { ownedClass: (name: string) => this.classes.get(name) ?? null };
+
+  /** The places a held style change can go, and the one it goes to unless another is picked. */
+  aiReviewPlaces(item: AiReviewItem): ReturnType<typeof aiPlaces> {
+    return aiPlaces(this.elementModel(item.element), item.element, item.change, this.store.value.aiContextScope, this.#placeOptions);
+  }
+
+  /**
+   * Write a held style change at the place picked for it, its own undo step. A place that styles
+   * other elements asks first, saying how many; declining keeps the change waiting.
+   */
+  applyAiReview(id: string, placeKey: string): void {
+    const item = this.store.value.aiReview.find((one) => one.id === id);
+    if (!item || !item.element.isConnected) return;
+    const { places } = this.aiReviewPlaces(item);
+    const place = places.find((one) => one.key === placeKey);
+    if (!place) return;
+    const { property, value } = item.change;
+    const write = (): void => {
+      this.writeDeclarationsTo(
+        [{ dest: place.dest, property, value, remove: !value }],
+        `AI: ${value ? 'set' : 'remove'} ${property} ${placeName(place) === 'inline' ? 'inline' : `on ${placeName(place)}`}`,
+        item.element,
+      );
+      this.store.patch({ aiReview: this.store.value.aiReview.filter((one) => one.id !== id) });
+    };
+    if (place.reach <= 1) {
+      write();
+      return;
+    }
+    this.askToConfirm({
+      title: `Change ${placeName(place)} for ${place.reach} elements?`,
+      message: value
+        ? `${property}: ${value} is written to ${placeName(place)}, which ${place.reach} elements on this page use. All of them change.`
+        : `${property} is removed from ${placeName(place)}, which ${place.reach} elements on this page use. All of them change.`,
+      confirmLabel: `Change ${place.reach} elements`,
+      tone: 'warn',
+      reversible: true,
+      run: write,
+    });
+  }
+
+  /** Drop a held style change without writing it. */
+  skipAiReview(id: string): void {
+    this.store.patch({ aiReview: this.store.value.aiReview.filter((one) => one.id !== id) });
+  }
+
+  /**
+   * One declaration written where `dest` says, as a command not yet committed: the engine's own
+   * writer, run with its commits collected and taken back, so the run can apply and commit it.
+   */
+  #styleCommand(
+    write: { dest: AddDestination; property: string; value: string; remove: boolean },
+    element: HTMLElement,
+  ): Command | null {
+    const commands: Command[] = [];
+    const history = this.history;
+    const wasBatching = this.#batching;
+    // A batch the writer opens itself just runs: its commits are this capture's.
+    this.#batching = true;
+    Object.defineProperty(history, 'commit', {
+      value: (command: Command): boolean => {
+        command.apply();
+        commands.push(command);
+        return true;
+      },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      this.writeDeclarationsTo([write], 'AI edit', element);
+    } finally {
+      Reflect.deleteProperty(history, 'commit');
+      this.#batching = wasBatching;
+    }
+    if (!commands.length) return null;
+    for (const command of [...commands].reverse()) command.revert();
+    const records = commands.flatMap((command) => [command.record, ...(command.extraRecords ?? [])]);
+    return {
+      label: commands[0].label,
+      record: records[0],
+      extraRecords: records.slice(1),
+      apply: () => {
+        for (const command of commands) command.apply();
+      },
+      revert: () => {
+        for (const command of [...commands].reverse()) command.revert();
+      },
+    };
+  }
+
   /** A run over one element or several: a request each, one transcript, one undo step. */
   async #runAiEach(
     members: readonly HTMLElement[],
@@ -5645,6 +5793,7 @@ export class EditorEngine {
         rules: this.rules,
         history: this.history,
         changed: () => this.#bumpRevision(),
+        styleCommand: (write, element) => this.#styleCommand(write, element),
       },
     });
   }

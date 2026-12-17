@@ -27,6 +27,8 @@ import {
   attributeBeforePreview,
   everyRuleReaching,
   fromElementClass,
+  peelPseudos,
+  splitSelectorList,
   targetFor,
   type InlinePreview,
   type ReachingRule,
@@ -40,11 +42,11 @@ import { ruleDeclarations } from '../sheets.js';
 import {
   planAttributes,
   planNewRule,
-  planRuleEdit,
   reviewOperation,
   type BrokerVerdict,
 } from './broker.js';
 import type { SentRule } from './ops.js';
+import type { AiStyleChange } from './route.js';
 import type { AiContextScope } from './types.js';
 
 /**
@@ -194,10 +196,13 @@ function renderRules(
     const seen = occurrences.get(base) ?? 0;
     occurrences.set(base, seen + 1);
     const reach = countReach(entry.family);
+    const media = [...entry.conditions].reverse().find((one) => /^@media\b/i.test(one.trim()));
     const sent: SentRule = {
       rule: entry.rule,
       selector: entry.selector,
       context: entry.conditions,
+      media: media ? media.trim().replace(/^@media\s+/i, '') : null,
+      state: entry.state,
       scope: fromElementClass(entry.family, el) ? 'classes' : 'rules',
       target: targetFor(entry.rule),
       reach,
@@ -331,7 +336,7 @@ export function planAiReply(
   request: AiCodeRequest,
   reply: string,
   scope: AiContextScope,
-): BrokerVerdict[] {
+): { verdicts: BrokerVerdict[]; styles: AiStyleChange[] } {
   const el = request.element;
   const tag = el.tagName.toLowerCase();
   const code = readCode(extractCode(reply));
@@ -380,17 +385,21 @@ export function planAiReply(
     verdicts.push(reviewOperation({ op: 'setClasses', add, remove }, { element: el, parent: null }, scope));
   }
 
-  const inline = declarationChanges(sent.inline, code.inline);
-  if (Object.keys(inline).length) {
-    verdicts.push(reviewOperation({ op: 'setStyles', declarations: inline }, { element: el, parent: null }, scope));
-  }
+  /*
+   * The element's declarations, wherever the model wrote them: they are placed afterwards, the way
+   * the Styles panel places them (`route.ts`), not where the reply happened to put them.
+   */
+  const styles: AiStyleChange[] = Object.entries(declarationChanges(sent.inline, code.inline))
+    .map(([property, value]) => ({ property, value, media: null, state: '', from: { kind: 'inline' } }));
 
   if (!sameStructure(sent.inner, code.inner)) {
     verdicts.push(reviewOperation({ op: 'setText', html: code.inner }, { element: el, parent: null }, scope));
   }
 
-  verdicts.push(...planRules(request, code.css, scope));
-  return verdicts;
+  const rules = planRules(request, code.css, scope, add);
+  verdicts.push(...rules.verdicts);
+  styles.push(...rules.styles);
+  return { verdicts, styles };
 }
 
 /** Attributes as the sanitiser leaves them on an element of this tag, and what it took out. */
@@ -415,7 +424,13 @@ function scrubbedAttributes(
 }
 
 /** The style block, rule by rule, against the rules that were sent. */
-function planRules(request: AiCodeRequest, css: string, scope: AiContextScope): BrokerVerdict[] {
+function planRules(
+  request: AiCodeRequest,
+  css: string,
+  scope: AiContextScope,
+  addedClasses: readonly string[],
+): { verdicts: BrokerVerdict[]; styles: AiStyleChange[] } {
+  const styles: AiStyleChange[] = [];
   const byKey = new Map(request.rules.map((entry) => [entry.key, entry.sent]));
   const matched = new Set<string>();
   const verdicts: BrokerVerdict[] = [];
@@ -434,25 +449,60 @@ function planRules(request: AiCodeRequest, css: string, scope: AiContextScope): 
     }
     matched.add(key);
     const before = sentDeclarations(request, key);
-    const changes = declarationChanges(before, recordOf(rule));
-    if (Object.keys(changes).length) verdicts.push(planRuleEdit(sent, changes, scope));
+    for (const [property, value] of Object.entries(declarationChanges(before, recordOf(rule)))) {
+      styles.push({ property, value, media: sent.media, state: sent.state, from: { kind: 'rule', rule: sent.rule } });
+    }
   }
 
-  // Left out of the reply: removed, declaration by declaration.
+  // Left out of the reply: removed, declaration by declaration, from that rule.
   for (const { sent, key } of request.rules) {
     if (matched.has(key)) continue;
-    const before = sentDeclarations(request, key);
-    const changes = Object.fromEntries(Object.keys(before).map((property) => [property, '']));
-    if (Object.keys(changes).length) verdicts.push(planRuleEdit(sent, changes, scope));
+    for (const property of Object.keys(sentDeclarations(request, key))) {
+      styles.push({ property, value: '', media: sent.media, state: sent.state, from: { kind: 'rule', rule: sent.rule } });
+    }
   }
 
-  const target = { element: request.element, parent: null };
+  const el = request.element;
+  const target = { element: el, parent: null };
   for (const rule of added) {
     const declarations = recordOf(rule);
     if (!Object.keys(declarations).length) continue;
+    const media = rule.context.length === 1 ? /^@media\s+(.+)$/i.exec(rule.context[0].trim())?.[1].trim() ?? null : null;
+    const plain = rule.context.length === 0 || media !== null;
+    /*
+     * A class the reply both put on the element and defined here, used by nothing else on the page:
+     * the model's own new class, which styles this element alone. Written as that class, whatever
+     * the Classes switch says, since it reaches no other element. Before, its rule was refused for
+     * not being one of the element's classes yet, and the element kept a class that styled nothing.
+     */
+    const own = /^\.([A-Za-z_][\w-]*)((?::{1,2}[\w-]+(?:\([^)]*\))?)*)$/.exec(rule.selector.trim());
+    if (own && plain && addedClasses.includes(own[1]) && countReach(`.${CSS.escape(own[1])}`) === 0) {
+      verdicts.push(own[2] || media
+        ? planNewRule(rule.selector, rule.context, declarations, target, { ...scope, rules: true })
+        : reviewOperation({ op: 'upsertClass', name: own[1], declarations }, target, { ...scope, classes: true }));
+      continue;
+    }
+    /*
+     * A new rule whose subject is the element itself: its declarations are the element's, placed
+     * like the rest. One reaching inside it (`#card b`) stays a rule of its own.
+     */
+    const parts = plain ? splitSelectorList(rule.selector) : [];
+    const subject = parts.length === 1 ? peelPseudos(parts[0]) : null;
+    let matches = false;
+    try {
+      matches = Boolean(subject?.base) && el.matches(subject!.base);
+    } catch {
+      matches = false;
+    }
+    if (subject && matches) {
+      for (const [property, value] of Object.entries(declarations)) {
+        styles.push({ property, value, media, state: subject.pseudo, from: { kind: 'new' } });
+      }
+      continue;
+    }
     verdicts.push(planNewRule(rule.selector, rule.context, declarations, target, scope));
   }
-  return verdicts;
+  return { verdicts, styles };
 }
 
 /** What a sent rule declared, read from the sent style block by the same scanner. */

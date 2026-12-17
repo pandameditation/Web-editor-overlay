@@ -474,11 +474,14 @@
           carriedTheElement: /```html\n<article id="subject"/.test(asked[0]?.context ?? ''),
           // The page changed.
           styleLanded: /color/.test(subject.getAttribute('style') ?? ''),
-          classLanded: engine.classes.get('card')?.declarations['border-radius'] === '12px',
-          // The transcript shows the model's summary and the side effect as separate things.
-          // Each edit read off the reply, as a line of the transcript.
-          showsWhatItDid: /Set color on article/.test(text) && /Set border-radius on \.card/.test(text),
-          flagsTheSharedClass: /\.card changed/.test(text),
+          /*
+           * The reply put border-radius in .card, which another card on the page wears. A new
+           * property goes where the Styles panel puts one, inline, so only this element changes.
+           */
+          radiusWentInline: /border-radius: 12px/.test(subject.getAttribute('style') ?? ''),
+          theSharedClassIsUntouched: !engine.classes.get('card')?.declarations['border-radius'],
+          // Each edit read off the reply, as a line of the transcript, naming where it went.
+          showsWhatItDid: /Set color inline/.test(text) && /Set border-radius inline/.test(text),
           // And offers the single undo, because the whole run is one step.
           offersOneUndo: Array.from(menu()?.querySelectorAll('button') ?? []).some((one) =>
             /undo 2 changes/i.test(flat(one)),

@@ -20,7 +20,7 @@
  * needed for (one of the element's classes, another rule) is passed over for the default.
  */
 
-import { conditionContext, defaultPlace, placesFor, type Place, type PlaceCondition, type PlacesOptions } from '../cascade-places.js';
+import { defaultPlace, placesFor, type Place, type PlaceCondition, type PlacesOptions } from '../cascade-places.js';
 import { fromElementClass, type ElementModel } from '../cascade.js';
 import { mediaLabel } from '../breakpoints.js';
 import type { AiContextScope } from './types.js';
@@ -71,7 +71,13 @@ export function aiPlaces(
       : from.kind === 'rule' && place.declared.source.kind === 'rule' && place.declared.source.entry.rule === from.rule));
     return { cond, places: own ? [own] : [], picked: own ?? null };
   }
-  const winner = places.find((place) => place.winner && place.declared);
+  /*
+   * The place that declares it now, under this same condition. A value written for a breakpoint or
+   * a state is an update only of what that condition declares: the base rule winning there too is
+   * another condition, and writing into it would apply the value at every width.
+   */
+  const winner = places.find((place) => place.winner && place.declared
+    && place.slot === cond.media && place.state === cond.state);
   if (winner) return { cond, places, picked: winner };
   const fallback = defaultPlace(model, element, cond, every);
   const picked = places.includes(fallback)
@@ -86,9 +92,4 @@ export function placeName(place: Place): string {
   if (place.key === 'inline') return 'inline';
   if (place.key.startsWith('new-class|')) return `a new class${place.state ? ` at ${place.state}` : ''}${size}`;
   return `${place.label}${size}`;
-}
-
-/** Whether a value written at `place` would show under its condition. */
-export function readUnder(model: ElementModel, cond: PlaceCondition): ReturnType<typeof conditionContext> {
-  return conditionContext(model, cond);
 }

@@ -48,6 +48,7 @@ import { splitCssPriority } from '../css-paste.js';
 import { noteRuleEdited } from '../viewport.js';
 import type { ChangeRecord, DesignClass, DesignRule } from '../types.js';
 import type { PlannedOperation } from './broker.js';
+import type { AddDestination } from '../save-plan.js';
 import type { AiScopeClass } from './types.js';
 
 /** What the host has to provide for a run to be able to apply anything. */
@@ -55,6 +56,14 @@ export interface SessionHost extends CssRegistries {
   history: History;
   /** Called after every applied operation, so panels redraw as the run progresses. */
   changed: () => void;
+  /**
+   * One declaration written where the Styles panel writes it, as a command not yet committed:
+   * the engine's own writer, so a style edit from the AI is the same edit made by hand.
+   */
+  styleCommand?: (
+    write: { dest: AddDestination; property: string; value: string; remove: boolean },
+    element: HTMLElement,
+  ) => Command | null;
 }
 
 /** One line of the run's own account of itself, for the transcript in the menu. */
@@ -400,6 +409,10 @@ export class AiRun {
         delete command.mergeKey;
         delete command.subject;
         return command;
+      }
+      case 'writeStyle': {
+        const { dest, property, value, remove } = plan.op;
+        return this.#host.styleCommand?.({ dest, property, value, remove }, el) ?? null;
       }
       case 'editRule': {
         const { rule, declarations } = plan.op;

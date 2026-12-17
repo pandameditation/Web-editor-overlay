@@ -4,6 +4,11 @@ import { labelFor, visualBox } from '../../core/dom.js';
 import type { RunOutcome } from '../../core/ai/session.js';
 import type { AiSentRequest } from '../../core/ai/transport.js';
 import { copyToClipboard } from '../../core/design-system.js';
+import { placeOutcome } from '../../core/cascade-places.js';
+import { mediaLabel } from '../../core/breakpoints.js';
+import type { AiReviewItem } from '../../core/editor.js';
+import { cardHeaderStyles } from '../panels/class-editor.js';
+import { ladderStyles, renderLadder, renderResult } from '../panels/styles/ladder.js';
 import { AI_CONTEXT_LABELS, AI_QUICK_ACTIONS, describeTransport } from '../../core/ai/types.js';
 import { listen, unlisten } from '../../core/shield.js';
 import { shallowArrayEquals, StoreController } from '../../core/store.js';
@@ -42,6 +47,9 @@ export class HeoAiMenu extends HeoElement {
   static override styles = [
     baseStyles,
     surfaceStyles,
+    // The review reuses the Styles panel's cascade ladder, its result line and its reach pills.
+    ladderStyles,
+    cardHeaderStyles,
     css`
       :host {
         position: fixed;
@@ -435,6 +443,33 @@ export class HeoAiMenu extends HeoElement {
       pre.sent-text:focus-visible {
         border-color: var(--heo-accent-line);
       }
+      /* The held style changes: each a property and the ladder of where it goes. */
+      .review {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin: 2px -10px 0;
+        padding: 8px 10px 0;
+        border-top: 1px solid var(--heo-line);
+      }
+      .pending {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .pending .change {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        color: var(--heo-text);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .pending .acts {
+        display: flex;
+        gap: 6px;
+        margin-top: 4px;
+      }
       .undo {
         align-self: flex-start;
       }
@@ -454,6 +489,9 @@ export class HeoAiMenu extends HeoElement {
         s.aiSettingsOpen,
         s.aiOutcome,
         s.aiRequests,
+        s.aiReview,
+        // The confirmation a shared place asks: the menu stays open beneath it.
+        s.confirm,
         s.aiBusy,
         // A fresh object per change, so reference comparison in the slice is enough. Omitting it
         // is the bug that made the menu render stale — see the note on the overlay root's slice.
@@ -469,6 +507,8 @@ export class HeoAiMenu extends HeoElement {
   @state() private popStyle = '';
   /** Whether "Sent to the model" is expanded. Kept across runs while the menu stays open. */
   @state() private sentOpen = false;
+  /** The place picked for each held style change, by its id; unpicked ones go to their default. */
+  @state() private reviewPicks = new Map<string, string>();
 
   @query('textarea') private field?: HTMLTextAreaElement;
 
@@ -515,7 +555,7 @@ export class HeoAiMenu extends HeoElement {
      * re-measured, and an error arriving after Send was cut off at the height measured before it.
      */
     const s = this.state.value;
-    const content = [s.aiOutcome, s.aiRequests, s.aiBusy, s.aiContextScope, s.registry, s.selection, s.aiMenuAnchor];
+    const content = [s.aiOutcome, s.aiRequests, s.aiReview, this.reviewPicks, s.aiBusy, s.aiContextScope, s.registry, s.selection, s.aiMenuAnchor];
     if (changed.has('draft') || changed.has('sentOpen') || !shallowArrayEquals(content, this.#measuredFor)) {
       this.#measuredFor = content;
       this.#placer.invalidate();
@@ -553,6 +593,8 @@ export class HeoAiMenu extends HeoElement {
 
   #outside = (event: Event): void => {
     if (event.composedPath().includes(this)) return;
+    // The confirmation a held change asks for is answered over this menu, not away from it.
+    if (this.state.value.confirm) return;
     // The settings dialog is modal and lives elsewhere in the tree; a click in it must not be
     // read as a click away from this.
     if (this.state.value.aiSettingsOpen) return;
@@ -560,7 +602,7 @@ export class HeoAiMenu extends HeoElement {
   };
 
   #key = (event: KeyboardEvent): void => {
-    if (event.key !== 'Escape' || this.state.value.aiSettingsOpen) return;
+    if (event.key !== 'Escape' || this.state.value.aiSettingsOpen || this.state.value.confirm) return;
     /*
      * Escape stops a run before it closes the menu.
      *
@@ -988,7 +1030,80 @@ export class HeoAiMenu extends HeoElement {
             change${outcome.applied === 1 ? '' : 's'}
           </button>`
         : nothing}
+      ${this.#renderReview()}
       ${this.#renderSent()}
+    </div>`;
+  }
+
+  /**
+   * The style changes held back because they would reach other elements: one per property, each
+   * with the Styles panel's cascade ladder for where it goes, the place it would go to picked, and
+   * the ladder's own result line under the pick (whether it applies there, what it beats, how many
+   * elements it changes). Apply writes it there, asking first when the place is shared; Skip drops
+   * it. The ladder is the same component the panel's cascade menu draws, so the two read alike.
+   */
+  #renderReview(): TemplateResult | typeof nothing {
+    const items = this.state.value.aiReview.filter((item) => item.element.isConnected);
+    if (!items.length) return nothing;
+    const many = new Set(items.map((item) => item.element)).size > 1;
+    return html`<div class="review" role="group" aria-labelledby="review-heading">
+      <div class="group" id="review-heading">Review style changes</div>
+      <p class="note">
+        These would change other elements too. Pick where each one goes; a shared place asks first.
+      </p>
+      ${items.map((item) => this.#renderReviewItem(item, many))}
+    </div>`;
+  }
+
+  #renderReviewItem(item: AiReviewItem, many: boolean): TemplateResult {
+    const { places, picked, cond } = this.editor.aiReviewPlaces(item);
+    const { property, value } = item.change;
+    const key = this.reviewPicks.get(item.id) ?? picked?.key ?? places[0]?.key ?? '';
+    const model = this.editor.elementModel(item.element);
+    const condition = [item.change.media ? mediaLabel(item.change.media) : '', item.change.state].filter(Boolean).join(' ');
+    const pick = (next: string): void => {
+      const picks = new Map(this.reviewPicks);
+      picks.set(item.id, next);
+      this.reviewPicks = picks;
+    };
+    return html`<div class="pending" data-review=${item.id} data-property=${property}>
+      <div class="request-head">
+        <span class="mono change" title=${`${property}: ${value || '(removed)'}`}>${property}: ${value || html`<i>removed</i>`}</span>
+        ${condition ? html`<span class="src">${condition}</span>` : nothing}
+        ${many ? html`<span class="src">${labelFor(item.element)}</span>` : nothing}
+      </div>
+      ${places.length
+        ? renderLadder({
+          property,
+          label: 'Where it goes',
+          places,
+          picked: key,
+          onPick: (place) => pick(place.key),
+          inactive: [],
+          open: (place) => html`${renderResult({
+            place,
+            outcome: placeOutcome(model, property, cond, place, /!\s*important\s*$/i.test(value)),
+            wouldApplyImportant: false,
+            important: /!\s*important\s*$/i.test(value),
+            onMakeImportant: () => undefined,
+          })}
+            <div class="acts">
+              <button
+                class=${`btn sm ${place.reach > 1 ? '' : 'primary'}`}
+                type="button"
+                data-apply
+                title=${place.reach > 1 ? `Asks first: ${place.reach} elements change` : 'Only this element changes'}
+                @click=${() => this.editor.applyAiReview(item.id, place.key)}
+              >
+                ${place.reach > 1 ? `Apply to ${place.reach} elements…` : 'Apply'}
+              </button>
+              <button class="btn ghost sm" type="button" data-skip @click=${() => this.editor.skipAiReview(item.id)}>
+                Skip
+              </button>
+            </div>`,
+        })
+        : html`<p class="note">Nowhere this request may write can hold it.
+            <button class="btn ghost sm" type="button" data-skip @click=${() => this.editor.skipAiReview(item.id)}>Skip</button></p>`}
     </div>`;
   }
 }
